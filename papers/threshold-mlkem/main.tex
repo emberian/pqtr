@@ -48,6 +48,7 @@
 \newcommand{\cpa}{\mathrm{cpa}}
 \newcommand{\CBD}{\mathrm{CBD}}
 \newcommand{\isa}[1]{{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}}
+\newcommand{\lean}[1]{{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}}
 \newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
 \newcommand{\shat}{\hat{s}}
 \newcommand{\that}{\hat{t}}
@@ -897,6 +898,39 @@ and leaf salts; Ligero pre-coin binding adds 56.7\,B/key and anchored release is
 666 corrupt votes wrong.\par}
 \end{table*}
 
+\para{Committees above $n = 2{,}000$: sparse dealing.} Two limits stop the packed protocol of
+Section~\ref{sec:packed} near $n = 3{,}000$, and ML-KEM forces neither. First, validator and slot points
+are distinct elements of $\GF(3329)$, so $n + \ell \le 3{,}329$. Sharing over the quadratic extension
+$\GF(3329^2) = \GF(3329)[u]/(u^2 - 3)$ offers $11{,}082{,}240$ nonzero points at 3\,bytes a share. Second, every
+validator deals to every other, so traffic per validator per key grows linearly in $n$ once the packing width $\ell$
+stops growing with it. But \emph{Deal} only has to supply sharings that no coalition knows, and the Vandermonde
+extraction of Section~\ref{sec:unpacked} turns $m$ dealings of which at most $t$ are corrupt into $m - t$ uniform
+ones for any $m$; nothing requires $m = n$. \texttt{crates/pqtr-sparse} therefore draws the dealers by sortition
+over one-time credentials whose owners an epoch shuffle of the roster hides, so that an adaptive adversary cannot
+turn its $f$ corruptions on the winners. At $n = 100{,}000$ an expected $3{,}242$ validators deal, more than
+$1{,}528$ of them are corrupt with probability at most $2^{-128}$, and one round of dealings (one polynomial per
+dealer) yields $1{,}714$ uniform sharings in expectation and at least $64$ when every corrupt winner stays silent. What still grows with $n$ is a
+dealer's own work, the evaluation of each polynomial at all $n$ validator points. The group $\GF(3329^2)^{\times}$
+has order $2^9 \cdot 3^2 \cdot 5 \cdot 13 \cdot 37$, so its largest radix-2 subgroup has only $512$ points; placing
+the validators on a geometric progression $G^{2j}$ lets Bluestein's identity~\cite{bluestein1970linear} $2jk = j^2 + k^2 - (j-k)^2$ turn the
+evaluation of a degree-$D$ polynomial into one convolution of length $n + 2D$, computed exactly modulo a 61-bit NTT
+prime (\texttt{BluesteinFp2Domain}; 23.9\,ms per polynomial at $n = 100{,}000$ on one core of an Apple M2~Max).
+
+The crate runs such a session end to end: sortition and the cut of winning tickets, the dealing, each seat's
+pre-coin commitment (Section~\ref{sec:packed}) to the shares it received, one opened random combination per seat,
+a public test that the opened values lie on one polynomial of degree $f + \ell - 1$ (six random dual-code checks; a
+set of values off every such polynomial passes with probability at most $3329^{-12} < 2^{-140}$), and the
+extraction, whose outputs reconstruct from disjoint sets of seats to the same Vandermonde combination of the dealers'
+secrets. With a 40-bit sortition target, sessions at $n = 64$ ($60$ dealers) and $n = 256$ ($196$ dealers) take
+0.31\,s and 2.07\,s for all seats in one process, and a seat receives 15.5\kB{} and 63.3\kB{} of envelopes and
+posts a 15.5\kB{} and 16.1\kB{} check. These runs show that \emph{Deal} can be replaced. They do not carry the
+later rounds of Section~\ref{sec:packed} to the extension field, and a rejected session does not say whether a
+dealer or a seat caused it. The cost at large $n$ is therefore \emph{modelled}, not measured
+(Appendix~\ref{app:sparse}): a key costs a validator $1{,}425$\,B at $n = 100{,}000$ ($3{,}724$\,B when every
+corrupt winner is silent), against 51.6\kB{} for all-validator dealing over the same field, a factor of $36$. The
+factor is $2.0$ at $n = 2{,}000$ and $1.0$ at $n = 100$, where nearly every validator wins the sortition, so below
+$n \approx 2{,}000$ the dense protocol of Section~\ref{sec:packed} remains the one to run.
+
 \para{Related work.} \emph{Exact lattice keys via MPC.} Rotaru et al.~\cite{rotaru2022actively}, Dahl et
 al.~\cite{dahl2023noah}, and Bootland et al.~\cite{bootland2025threshold} generate exact $\CBD$ BGV/BFV/TFHE keys from
 quadratic-residue bits; Bootland et al.\ tolerate $t < n/3$ via robust DN07~\cite{damgard2007scalable} computation,
@@ -941,10 +975,22 @@ validators when $f$ are silent; in packed \texttt{pqtr-mpc}, $> 11$ absent valid
 on-chain opening fallback. (3)~\emph{Assumptions and FIPS~203 scope:} \texttt{pqtr-mpc} outputs valid, exact-distribution
 ML-KEM-768 keys, not keys from a single module's NIST-approved seed DRBG; \texttt{pqtr-tske} rests on binomial
 Hint-MLWE with 512 hints and an unpredictable Phase-4 beacon $b_2$ in the QROM, and enabling \texttt{RoundBook::layer}
-lowers collusion privacy from $2f$ to $f$.
+lowers collusion privacy from $2f$ to $f$. (4)~\emph{Sparse dealing:} the cohort protocol of
+Section~\ref{sec:eval} is in none of the Isabelle sessions and is not composed with the 34-round packed session.
+\texttt{pqtr-sparse} runs the dealing step only, in one process, and has been run at $n \le 256$; its bytes per
+key at larger $n$ are a cost model, and it has no dispute path. Its secrecy against adaptive corruption assumes what the crate
+takes as interfaces: a shuffle of the ticket roster whose order no party knows, and delivery of dealings that does
+not reveal the dealer to the receiving seat. The bound on corrupt winners is a binomial tail computed in floating
+point with outward rounding. The Lean~4 module \texttt{PanZk.Bushel.SparseDealing} machine-checks a weaker counting
+fact about such cohorts, that of all sets of $81$ seats at most a $2^{-128}$ fraction lie inside any $f$ corrupt
+ones (\lean{anonymous\_sortition\_128bit\_survivor\_bound}, \lean{rank\_closed\_cut\_128bit\_survivor}),
+and a Chernoff bound for binomial tails (\lean{binTailW\_chernoff}) that is not instantiated at this cohort's
+thresholds; it has nothing about the extraction or the extension-field evaluator, which is tested against Horner
+evaluation.
 
 \para{Reproducibility and disclosure.} The companion archive provides all 12 Isabelle2026/CryptHOL sessions, both Rust
-crates (\texttt{pqtr-mpc}, \texttt{pqtr-tske}) with unit, fuzz, mutation, and SML conformance suites, lattice-estimator
+crates (\texttt{pqtr-mpc}, \texttt{pqtr-tske}) with unit, fuzz, mutation, and SML conformance suites,
+\texttt{pqtr-sparse} with the Lean~4 module \texttt{PanZk.Bushel.SparseDealing}, lattice-estimator
 scripts, and saved benchmark outputs. Under the IACR Policy on the Use of Artificial Intelligence Tools, this article
 is designated \textbf{Predominantly AI-generated work}: AI systems (Anthropic Claude, Google Gemini, and OpenAI Codex)
 performed the bulk of the mathematical derivations, Isabelle/CryptHOL mechanizations, Rust implementations, audits, and

@@ -246,6 +246,49 @@ $n$ & sil. & wrong & miss. & valid & time (outcome) \\
 \end{tabular}
 \end{table}
 
+\subsection{Sparse dealing above \texorpdfstring{$n = 2{,}000$}{n = 2,000}}\label{app:sparse}
+
+Table~\ref{tab:sparse} gives the cohort sizes (\emph{computed}: binomial tails evaluated in floating point with
+outward rounding) and the bytes per validator per key (\emph{modelled}) of sparse dealing in
+\texttt{crates/pqtr-sparse}. The sortition probability is the least one for which, except with probability
+$2^{-128}$ each, at most $t$ winners are corrupt and at least $t + 64$ honest validators win ($t + 17$ at $n = 100$);
+extraction then yields at least $64$ uniform sharings per round of dealings. The model (\texttt{SparsePackedKemCost::analyze}) charges, for
+a batch of $7{,}680$ keys: the shares a seat receives from each dealer with a Merkle path, a 32-byte salt and a
+16-byte header per link; one signed sortition ticket (1,184-byte one-time signature) and one 32-byte root per
+dealer on the chain; one pre-coin opening per validator; and the collector traffic of the later rounds, which are not
+implemented over the extension field. A chunk of $\ell$ keys is taken to consume $6{,}192$
+bit candidates, $768$ $\that$ masks, $34\ell$ $r$-rows, and about $372$ further sharings for storage triples and
+checks. The dense column is the same model with all $n$ validators dealing and one
+ML-DSA-65-signed round root each; it is not the measured traffic of Table~\ref{tab:compare}, which at $n = 2{,}000$
+is $\approx 1.04$\kB{} per key in a 1,536-key session. Shares take 12 bits while $n + \ell \le 3{,}329$ and 24 bits
+over $\GF(3329^2)$ above. Every figure of the table is printed by \texttt{sparse\_kem.py} of the archive, which
+follows the two functions of the crate line by line; the sparse column at $n \ge 4{,}096$ is also printed by the
+crate's benchmark. \emph{Measured} on one core of an Apple M2~Max, one \texttt{BluesteinFp2Domain} evaluation
+of a degree-$f$ polynomial at all $n$ points takes 0.49\,ms at $n = 4{,}096$, 2.35\,ms at $n = 16{,}384$, 5.30\,ms at
+$n = 32{,}768$ and 23.9\,ms at $n = 100{,}000$ (a second run with other work on the machine was within 4\%). The
+sessions run end to end (\emph{measured}, 40-bit sortition target, 8 data polynomials per dealer, all seats in one
+process) are $n = 64$, $\ell = 8$: 60 dealers, 39 extracted sharings per data polynomial, 312\,ms, 15,540\,B of
+envelopes received and a 15,528\,B check posted per seat; and $n = 256$, $\ell = 32$: 196 dealers, 111 sharings,
+2,073\,ms, 63,308\,B and 16,051\,B.
+
+\begin{table}[!ht]
+\caption{Sparse dealing: expected dealers and corrupt-winner bound $t$ (\emph{computed}), and bytes per validator
+per key (\emph{modelled},
+$7{,}680$-key batch). ``Silent'': every corrupt winner withholds its dealing.}\label{tab:sparse}
+\centering\footnotesize\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+$n$ & $\ell$ & dealers & $t$ & sparse & silent & dense & ratio \\
+\midrule
+100 & 16 & 99.9 & 33 & 2,772 & 3,315 & 2,795 & 1.0 \\
+2,000 & 256 & 1,323.5 & 587 & 606 & 995 & 1,214 & 2.0 \\
+4,096 & 384 & 1,920.4 & 880 & 922 & 2,045 & 2,378 & 2.6 \\
+16,384 & 384 & 2,819.9 & 1,321 & 1,220 & 3,152 & 8,557 & 7.0 \\
+100,000 & 384 & 3,242.0 & 1,528 & 1,425 & 3,724 & 51,644 & 36.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \subsection{Degree-\texorpdfstring{$2f$}{2f} projection constants, CPU breakdown, and precommit layer}\label{app:lemma}
 
 Table~\ref{tab:lemmas} compares Lemma~\ref{lem:detect} (\emph{proved}) against prior projection bounds, and

@@ -21,6 +21,7 @@ Read as statements in the theory files for this rewrite (not rebuilt):
 | Result 2, Theorem A.5 | locales `consensus`, `c1_pool`, the event type and every theorem named in A.5 (`C1_Pool`); `c1_pool_tendermint`, `c1_pool_decide_oracle`, `c1_pool_profiles`, `release_reachable` (`C1_Instances`) |
 | Result 4, Section 6, Appendix A.7 | `certified_is_honest`, `honest_is_certified`, `certificate_unique`, `off_polynomial_is_corrupt`, `inconsistent_shares_two_certificates`, `degree_2f_second_certificate`, `quorum_intersection_gen` (`C1_Quorum`); `decode_comb_exact`, `decode_comb_honest`, `decode_comb_complete` (`C1_Decoder`); `decode_comb_wrong_prob` (`C1_Decoder_Prob`) |
 | Result 7 (ii), identities | `star_relation`, `two_openings_kernel` (`C1_Algebra`) |
+| Section 6.1, "Committees above n = 2000"; limitation in Section 7; status table of Appendix A, cohort row | `rank_closed_cut_128bit_survivor`, `anonymous_sortition_128bit_survivor_bound`, `sparse_sum_exchangeable` (Lean 4, module `PanZk.Bushel.SparseDealing`, file `panzk/lean/PanZk/Bushel/SparseDealing.lean` of the workshop repository; statements read on 23 December, no `sorry` in the file). What is not mechanized (that the lowest-ranked seats are a uniform set independent of the final corrupt set) is as section 5.3 of `crates/pqtr-sparse/HANDOFF-SPARSE.md` states it |
 
 Read in the documents for this rewrite: `theorem.md` in full (game, lemmas, bound, proof, order of key generation,
 status table); `docs/c1/v2/spec.md` in full; `params.md` section 7; `docs/c1/v2/REFEREE.md` sections 0, 7 to 10; `small-dealing-proof.md`
@@ -102,12 +103,24 @@ with the earlier proof), `docs/c1/v2/scripts/bound_terms.out` (Table 3), `detect
 (decryption failure), the estimator runs (the `.jsonl` files that `OUTLINE-NOTES.md` lists; Table 6 gives the
 lowest estimate over the attacks, which in the Core-SVP model is the dual-hybrid one for the two RLWE rows).
 
+Committees above n = 2000. The 470.5 MiB per seat is the paper's own figure (the cost table of Section 6.1, exact
+formula). The cohort is the first table of section 5.4 of `crates/pqtr-sparse/HANDOFF-SPARSE.md`, printed by
+`crates/pqtr-sparse/examples/sparse_bench.rs` from `cohort_params` (`crates/pqtr-sparse/src/sortition.rs`): floor
+81, cap 674 and 390.1 expected at n = 100,000; floor 78, cap 598 and 357.9 expected at n = 2000; 2,888.5 expected
+at n = 100,000 when tickets may not reach the validators before the vote (`cohort_params_censored_leader`). The
+voting rule is `RankedCut` and `TicketView` of the same file. The crate's pool (`crates/pqtr-sparse/src/pool.rs`)
+is a Module-LWE signing pool; the paper says that no pool of this paper is dealt by a cohort. What the crate
+assumes (the ticket shuffle, delivery that hides the dealer, dissemination of tickets) is `crates/pqtr-sparse/README.md`,
+"Assumed or modelled", and section 5.5 of the handoff.
+
 ## 5. Sentences that depend on work in flight
 
 - "The pool of a height is an injective function of the height" (Result 2, A.10): true of `C1_Pool` as committed;
   it changes if the theory is restated for assignment by the chain.
 - "109 single-line mutations": the list at the crate's current commit.
 - The tests of the assignment rules "run seven validators at ring degree 256".
+- The cohort sizes are those the benchmark of `crates/pqtr-sparse` printed from the working tree of 23 December;
+  it saves no output file. To be run again at the commit archived.
 
 ## 6. References
 

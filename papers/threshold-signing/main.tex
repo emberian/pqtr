@@ -42,6 +42,7 @@
 \newcommand{\mlwe}{\mathrm{mlwe}}
 \newcommand{\msis}{\mathrm{msis}}
 \newcommand{\isa}[1]{\relax\ifmmode\text{\small\ttfamily #1}\else{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}\fi}
+\newcommand{\lean}[1]{\relax\ifmmode\text{\small\ttfamily #1}\else{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}\fi}
 \newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
 \newcommand{\RR}{\raggedright\arraybackslash}
 \newcommand{\rpart}[1]{\par\smallskip\noindent\emph{#1}\ }
@@ -74,8 +75,11 @@ signature before any validator decides. External verifiers without consensus fin
 decision rule, under which multi-slot unforgeability across $M$ slots and $f$ adaptive corruptions reduces in
 Isabelle/CryptHOL with loss $M$ to single-key EUF-CMA security. Second, we construct a one-post-decision-message
 Module-LWE threshold signature scheme with durable pre-sign lock quorums, an exact integer cyclotomic-trace challenge
-cap, BDLOP share attribution, and erasure-free adaptive dealer simulation; signatures are $9{,}256$~bytes and verify in
-$0.266$~ms independently of $n$ up to $n = 2{,}000$. Third, for committees avoiding distributed key generation and
+cap, BDLOP share attribution, and erasure-free adaptive dealer simulation; signatures are $9{,}256$~bytes at every
+committee size and verify in $0.266$~ms. For committees beyond $n = 2{,}000$, a cohort of about $390$ dealers drawn by
+anonymous sortition replaces all-validator dealing, which lowers the dealing messages a validator receives per pool at
+$n = 100{,}000$ from $1{,}198$ to $4.70$~MiB; the cohort's $2^{-128}$ survivor bound, erasure-free exchangeability, and
+number-theoretic transform share evaluation are machine-checked in Lean~4. Third, for committees avoiding distributed key generation and
 lattice assumptions, durable-puncture WOTS+C quorum signatures over $56$-byte epoch roots sign at $2{,}606$~bytes for
 $n = 4$.\par}
 \vspace{2.5ex}
@@ -90,7 +94,7 @@ batch $B$ instead, no valid signature on $(100, A)$ may ever exist. The treasury
 committee's rounds nor its internal votes: it stores one public verification key $\mathit{vk}$ and executes any
 voucher carrying a valid signature under $\mathit{vk}$. We ask when an honest validator may publish its partial
 signature, and how to instantiate the signature against quantum adversaries across committee sizes from $n = 4$ to
-$n = 2{,}000$.
+$n = 100{,}000$.
 
 Premature reconstruction of a threshold signature is more damaging than premature reconstruction of a threshold
 decryption key. In threshold key release~\cite{arlynx2026when,boneh2025context}, an early share leak is a passive
@@ -123,7 +127,9 @@ without consensus state therefore force the \emph{decision rule}: honest validat
 an $(n - f)$ durable lock quorum on an untrusted log). Section~\ref{sec:lattice} derives a compact Module-LWE
 threshold signature scheme that signs in one post-decision message of $11{,}562$~bytes, attributes bad shares via
 homomorphic BDLOP commitments~\cite{baum2018more}, prevents forked-board nonce reuse via durable locks, and achieves
-adaptive dealer security with zero randomness erasure. Section~\ref{sec:hash} presents a complementary setup-free
+adaptive dealer security with zero randomness erasure; beyond a few thousand validators, where every validator dealing
+to every other costs each of them hundreds of megabytes per pool, it deals from a cohort of a few hundred validators
+chosen by anonymous sortition, without changing the signature or its verifier. Section~\ref{sec:hash} presents a complementary setup-free
 hash-only quorum signature scheme using $56$-byte GGM/Merkle WOTS+C epoch roots and durable puncturing before send.
 Section~\ref{sec:security} proves the multi-slot CryptHOL reduction to single-key EUF-CMA and analyses Hint-MLWE,
 Module-SIS, and QROM bounds; Section~\ref{sec:proved} states all formal results in Klein's three-part discipline; and
@@ -316,6 +322,66 @@ c\mathbf{t}_{1,s,i} \pmod q$. Any altered $\tilde{\mathbf{z}}_i \ne \mathbf{z}_i
 vector $B_0(\tilde{\mathbf{r}}_{z,i} - \mathbf{r}_{z,i}) \equiv \mathbf{0} \pmod q$; invalid shares produce standalone
 blame proofs and are dropped before $\mathbf{r}_{z,i}$ is discarded from the $9{,}256$-byte combined signature.
 
+\para{Sparse dealing for large committees.} Everything an external verifier touches is already independent of $n$:
+the verification key, the signature and the verification equation involve only the sums $\mathbf{b}$ and
+$\mathbf{w}_\pi$. Dealing is not. With $2f + 1$ dealers each sending every seat a share, and every seat's commitment
+published, a validator receives $23.97$~MiB per pool at $n = 2{,}000$ and $1{,}198$~MiB at $n = 100{,}000$. Lemma~X,
+however, asks little of the dealer set: the transcript must depend on the honest contributions only through their
+sum, and one honest dealer must stay uncorrupted to absorb that sum. The $2f + 1$ dealers were only the simplest way
+to guarantee that one. A cohort of a few hundred dealers guarantees it as well, provided the adversary cannot aim its
+corruptions at the cohort.
+
+\para{An anonymous cohort and a rank-closed cut.} A public lottery does not provide this under adaptive corruption:
+at $n = 100{,}000$ the adversary may corrupt $f = 33{,}333$ validators, far more than a cohort of a few hundred, so
+it corrupts every announced winner. The cohort must therefore stay unlinkable to seats. Before a ceremony every
+validator derives a ticket secret and submits one $32$-byte leaf, committing to a sortition preimage and to a one-time
+WOTS+C key, to a verifiable shuffle~\cite{arlynx2026shuffle}; the shuffled leaves are published under one Merkle
+root, and only its owner can tell in which slot a leaf landed. Once a beacon is fixed after the shuffle, the owner
+of slot $a$ \emph{wins} if a hash of $a$, its preimage and the beacon lies below a public threshold. A winner deals,
+and signs the digest of its dealing with the slot's one-time key under a ticket that proves membership of the board
+and the win and names the slot, never the seat. Nothing is erased: the ticket secret and the dealing seed stay on
+disk, a restart reproduces the same ticket and dealing, and the validator persists the one digest its ticket key has
+signed. Two tickets of one slot on different dealings are evidence that anyone can check, and a validator that holds
+it excludes the slot.
+
+Which winners form the cohort cannot be left to a proposer, who would keep corrupt tickets and drop honest ones.
+Tickets are totally ordered by their sortition value. A \emph{cut} is a set of at least $m_{\min}$ and at most
+$m_{\max}$ winning tickets, and it becomes the cohort when $2f + 1$ validators vote for it; an honest validator
+refuses a cut that omits a ticket it has seen ranking below one of the cut's members. Every such quorum contains an
+honest voter, so a certified cut contains every ticket that reached all honest validators and ranks below its highest
+member, and hence every honest seat among the $m_{\min}$ lowest-ranked seats of the committee. Because the shuffle
+hides which seat holds which slot, those seats are a uniformly random $m_{\min}$-subset to the adversary, and all of
+them lie among its at most $f$ corruptions with probability $\binom{f}{m_{\min}} / \binom{n}{m_{\min}}$. Each further
+member of the subset is corrupt with conditional probability $(f - i)/(n - i) < 1/3$, so this is below
+$3^{-m_{\min}}$, and $3^{81} > 2^{128}$: a floor of $m_{\min} = 81$ leaves an uncorrupted honest dealer in the
+cohort except with probability $2^{-128}$, at every $n$ (Result~\ref{res:sparse}). The win threshold is then set so
+that at least $81$ honest validators win except with probability $2^{-128}$ even if every corrupt winner stays silent,
+which gives an expected cohort of $390$ at $n = 100{,}000$ and $358$ at $n = 2{,}000$; the cap $m_{\max}$ is the
+least number that the winners exceed with probability at most $2^{-128}$, $674$ at $n = 100{,}000$. Sortition pays
+only for large
+committees: at $n = 100$ the floor is $f + 1 = 34$ and nearly every validator deals, so a committee such as our
+four-validator bridge keeps the dense ceremony.
+
+\para{Dealing as a number-theoretic transform.} A cohort dealer still shares each of its $(\ell + k) d = 3{,}072$
+coefficients among all $n$ seats at degree $f$. By Horner's rule this is $nf$ multiplications per polynomial,
+$3.3 \times 10^{9}$ at $n = 100{,}000$. The seats' evaluation points were chosen multiplicative so that it need not
+be: $q - 1 = 4095 \cdot 2^{16}$, seat $i < 2^{16}$ evaluates at $\omega^i$ for $\omega$ of order $2^{16}$, and the
+values of a polynomial at all powers of $\omega$ are one radix-2 transform of its coefficients. Since $3 \mid 4095$
+there is $\gamma$ of order $3 \cdot 2^{16}$; seats $2^{16} + i$ and $2^{17} + i$ evaluate at $\gamma\omega^i$ and
+$\gamma^2\omega^i$, which the same transform reaches after scaling coefficient $c_j$ by $\gamma^j$ or $\gamma^{2j}$,
+for up to $196{,}608$ seats. That the iterative transform returns exactly $\sum_j c_j (\omega^i)^j$ at every seat,
+and the scaled one the values on the coset, is machine-checked (Result~\ref{res:sparse}).
+
+Each seat sums the shares it receives over the cut as before, so $\mathbf{b}$, $\mathbf{w}_\pi$, the challenge, the
+signature and its verifier are unchanged, and the norm bound in $\mathit{vk}$ is sized once from $m_{\max}$. Two
+things change in transit. Each dealer also Shamir-shares its $A\mathbf{s}^{(j)} + \mathbf{e}^{(j)}$, and $\mathbf{b}$
+is opened only as a sum, by interpolation from the summed shares of $f + 1$ seats, so that no dealer's own value is
+published and Lemma~X applies as stated; $\mathbf{w}_\pi$ is opened the same way. And since $n$ seat commitments no
+longer fit in a header ($896$~MB at $n = 100{,}000$), they are placed under a Merkle root and a partial signature
+carries its own two commitments with their paths: $30{,}580$~bytes at $n = 100{,}000$ in place of $11{,}562$. It is
+checked against them by the two equations and the norm bound above, so a wrong share is attributed exactly as in the
+dense scheme.
+
 \section{Setup-free durable-puncture hash quorum signatures}\label{sec:hash}
 
 Not every committee wants an interactive key-generation ceremony or structured-lattice hardness assumptions: small
@@ -419,7 +485,8 @@ Notice that $m_h$ cancels from the ratio of mask to secret variance: for every c
 \]
 signatures per epoch maintain $\sigma_0 \ge \sqrt{m_h}/2 \ge 1/\sqrt{2}$, where primal/dual BKZ lattice reduction on
 $(k, \ell) = (6, 6)$ requires block size $\beta \ge 510$ ($\ge 148.9$ classical and $\ge 135.1$ quantum Core-SVP bits,
-rising to $\beta = 678$, $179.7$ quantum bits at $n = 100$). Once masks hide the secret, a valid forgery $(\pi,
+rising to $\beta = 678$, $179.7$ quantum bits at $n = 100$). These estimates take $m_h \ge f + 1 \ge 2$; a sparse
+cohort is sized for $m_h \ge 1$ (Section~\ref{sec:limits}). Once masks hide the secret, a valid forgery $(\pi,
 \mathit{ctr}^*, \tilde{c}^*, \mathbf{z}^*, {\mathbf{z}'}^*)$ either collides SHAKE256 or yields via random-oracle
 forking two distinct challenges $c_1 \ne c_2$ at one reconstructed $\mathbf{w}'$ satisfying
 $[\,A \mid I_k \mid -\mathbf{b}\,](\mathbf{z}_1 - \mathbf{z}_2,\; \mathbf{z}'_1 - \mathbf{z}'_2,\; c_1 - c_2)^\top
@@ -441,8 +508,11 @@ signatures.
 
 Results~\ref{res:imposs} to~\ref{res:puncture} are machine-checked in Isabelle2026/HOL with
 CryptHOL~\cite{basin2020crypthol} in session \isa{Threshold\_Signing} (theory \isa{Threshold\_Signing.thy}), building
-on \isa{Consensus\_Coupling}. Appendix~\ref{app:statements} gives exact theorem statements and locale parameters, and
-Table~\ref{tab:status} lists verification status across both machine-checked and paper proofs.
+on \isa{Consensus\_Coupling}. Result~\ref{res:sparse} is machine-checked in Lean~4 (module
+\texttt{PanZk.Bushel.SparseDealing}, without \texttt{sorry}; each theorem named here is under the module's check that
+it depends on no axiom beyond Lean's three standard ones). Appendix~\ref{app:statements} gives exact theorem
+statements and locale parameters, and Table~\ref{tab:status} lists verification status across both machine-checked
+and paper proofs.
 
 \begin{res}[vote-attached signing impossibility]\label{res:imposs}
 (i)~In the four-validator Tendermint model ($f = 1$, strict timeout guards) composed with any $(k, 4)$-threshold
@@ -518,8 +588,43 @@ executable state machine (\isa{durable\_puncture\_quorum\_instance}).
 which are computational assumptions on the hash primitive.
 \end{res}
 
+\begin{res}[sparse cohort dealing]\label{res:sparse}
+(i)~Over every commutative ring, for every $k$ and every $\omega$ with $\omega^{2^{k-1}} = -1$, the iterative
+bit-reversed radix-2 transform of coefficients $c_0, \dots, c_{2^k - 1}$ returns $\sum_j c_j (\omega^i)^j$ at every
+index $i < 2^k$ (\lean{iterative\_fft\_eq\_shamir\_eval}), and the transform of the coefficients $c_j \gamma^j$ returns
+the values at $\gamma\omega^i$ (\lean{coset\_ntt\_eval\_eq\_shamir\_eval}); $\mathbb{Z}_{268369921}$ has such an
+$\omega$ for $k = 16$ (\lean{omega65536\_isRadix2Root}).
+(ii)~Let $m$ dealers draw independently from one finitely supported distribution with rational weights on a
+commutative ring. For every set $C$ of corrupted dealers with revealed contributions and every value $S$ of the
+public sum, any two uncorrupted dealers have the same conditional distribution given $S$ and the revealed
+contributions (\lean{sparse\_sum\_exchangeable}); and if some dealer is uncorrupted then, for any values of the
+others, one uncorrupted dealer's contribution is the unique value making the sum $S$
+(\lean{lazy\_designation\_survivor\_absorbs}).
+(iii)~For all $n$ and $f$ with $3f < n$ and all $81 \le m \le n$, $2^{128}\binom{f}{m} \le \binom{n}{m}$
+(\lean{anonymous\_sortition\_128bit\_survivor\_bound}): at most a $2^{-128}$ fraction of the $m$-subsets of $n$ seats
+lie inside a given set of $f$ seats; in particular $2^{128}\binom{33{,}333}{81} \le \binom{100{,}000}{81}$. A cut
+voted for by more than $f$ validators, at most $f$ of them corrupt, each honest one refusing a cut that omits a
+ticket it has seen ranking below a member of the cut, contains every ticket seen by all honest validators that ranks
+below one of its members (\lean{certified\_cut\_rank\_closed}); and a cut of at least $m$ winning tickets that omits
+no honest winner ranking below one of its members contains an honest seat whenever the $m$ lowest-ranked seats are
+not all corrupt (\lean{rank\_closed\_cut\_128bit\_survivor}).
+\rpart{Assumes.} For (ii), a fixed cohort size and a fixed corruption set. For (iii), at most $f < n/3$ corrupt
+seats, distinct ranks, every winner ranking below every non-winner, and the tickets of honest winners delivered to
+every honest validator before it votes.
+\rpart{Does not cover.} The probability space of (iii): that the $m$ lowest-ranked seats are a uniformly random
+$m$-subset independent of the final corrupt set is argued in Section~\ref{sec:lattice} from the independence of the
+sortition values and the hiding of the shuffle, which is assumed; the Lean statement quantifies over that subset and
+counts the bad ones. The composition of (ii) with the adaptive simulation of Result~\ref{res:lemmax} over a cohort of
+random size, on paper. The binomial tails that fix the win threshold and $m_{\max}$: the implementation computes them
+in floating point with outward rounding. For the cap at $n = 100{,}000$ the module certifies $2^{-123}$ at the exact
+threshold by a moment-generating bound (\lean{witness\_dealer\_cap\_tail\_100k}); the remaining five bits, and the
+tail of too few honest winners, rest on the floating-point computation. Any correspondence between the Lean
+definitions and the Rust code beyond what Section~\ref{sec:proved} lists.
+\end{res}
+
 \begin{table}[t]
-\caption{Verification status of formal claims in this paper.}\label{tab:status}
+\caption{Verification status of formal claims in this paper. ``Mechanized'': Isabelle/HOL, session
+\isa{Threshold\_Signing}. ``Lean~4'': module \texttt{PanZk.Bushel.SparseDealing}.}\label{tab:status}
 \centering\footnotesize\setlength{\tabcolsep}{2.6pt}
 \begin{tabular}{@{}lll@{}}
 \toprule
@@ -533,13 +638,17 @@ Lemma~X dealer simulation & Mechanized & Result~\ref{res:lemmax} \\
 Trace power root bound & Mechanized & Result~\ref{res:trace} \\
 Rule~P blame \& closed epochs & Mechanized & Result~\ref{res:puncture} \\
 Locale instances (all 4) & Mechanized & \texttt{Threshold\_Signing} \\
+Transform $=$ Shamir evaluation & Lean~4 & Result~\ref{res:sparse}(i) \\
+Exchangeability given the sum & Lean~4 & Result~\ref{res:sparse}(ii) \\
+Cohort survivor, cut closure & Lean~4 & Result~\ref{res:sparse}(iii) \\
+Uniformity of the cohort & Paper proof & Section~\ref{sec:lattice} \\
 Hint-MLWE + MSIS + BDLOP & Paper proof & Section~\ref{sec:security} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\para{Binding between models and code.} Four concrete bindings and gaps connect \isa{Threshold\_Signing.thy} to
-\texttt{crates/pqtr-sign}:
+\para{Binding between models and code.} Four concrete bindings and gaps connect \isa{Threshold\_Signing.thy} and
+the Lean module to \texttt{crates/pqtr-sign} and \texttt{crates/pqtr-sparse}:
 \begin{itemize}
 \item \emph{Consensus coupling.} The Rust test suite replays \texttt{pqtr-bft}'s signed six-round Tendermint execution
   at $n = 4$ under both \texttt{UnsafePrecommitSigningApp} (reproducing external signature forgery on undecided $u$)
@@ -552,6 +661,11 @@ Hint-MLWE + MSIS + BDLOP & Paper proof & Section~\ref{sec:security} \\
 \item \emph{Field and ring parameters.} The CryptHOL instance uses $\GF(3329)$ from the shared base heap, whereas
   Regime~A runs over $\mathbb{Z}_{268369921}[X]/(X^{256}+1)$; \isa{shamir\_shares\_uniform} and
   \isa{decision\_rule\_threshold\_euf\_cma} are polymorphic over every finite field $\mathbb{F}$.
+\item \emph{Sparse dealing.} The Lean transform is defined layer by layer in the order of the crate's transform and
+  with the index of its table of powers of $\omega$, and one eight-point transform over $\mathbb{Z}_{268369921}$ is
+  fixed in Lean and checked by a Rust test on both of the crate's code paths. Nothing else links
+  \texttt{crates/pqtr-sparse} to the Lean module. In the crate's tests and benchmark the shuffle is a permutation the
+  caller knows, and a ceremony runs in one process on typed records rather than over a network.
 \end{itemize}
 
 \section{Evaluation and related work}\label{sec:eval}
@@ -586,6 +700,55 @@ $n$ & $f$ & \multicolumn{4}{c}{Regime A (Module-LWE 1-message pool)} & \multicol
 \end{tabular}
 \end{table*}
 
+\para{Sparse dealing at scale.} Table~\ref{tab:sparse} reports the sparse ceremony of \texttt{crates/pqtr-sparse}
+from $n = 4{,}096$ to $n = 100{,}000$. Its byte counts are lengths of encoded messages computed by the crate, not
+measured traffic. From each cohort dealer a validator receives one envelope of twelve ring elements at $28$ bits per
+coefficient with a $32$-byte seed ($10{,}784$~bytes) and reads one ticket with the root of the dealing ($1{,}836$~bytes
+at $n = 100{,}000$), so its expected total per pool is flat in $n$ but for the Merkle path of the ticket: $4.70$~MiB
+at $n = 100{,}000$ against $1{,}198.33$~MiB for the dense ceremony, a factor of $255$. Times are single-threaded
+release-build runs of \texttt{examples/sparse\_bench.rs} on a Mac with other jobs running, not on the isolated core of
+Table~\ref{tab:bench}. One degree-$f$ polynomial is evaluated at all $100{,}000$ seats in $0.579$~ms (two transforms
+of length $2^{16}$), against $23.2$~s for Horner's rule, a figure measured on $32$ seats and extrapolated linearly
+($40{,}121\times$). A second run of the benchmark reproduced the per-polynomial times within $4\%$ and gives
+$1.74$~s for the $3{,}072$ polynomials of one dealing, as $3{,}072$ times its time for one. The Lagrange coefficients
+at zero for $f + 1 = 33{,}334$ seats take $77.95$~ms by a subproduct tree. The signature and its verification are
+those of Table~\ref{tab:bench}: the crate's test runs a key ceremony, a pool ceremony, partial signing, blame and
+combination end to end at $n = 16$, and its $9{,}256$-byte signature is accepted by the unmodified verifier of
+\texttt{pqtr-sign}. The benchmark runs both ceremonies in one process at $n = 64$ and $n = 256$ with cohorts sized for
+$2^{-40}$: cuts of $57$ and $104$ dealers take $238$ and $1{,}753$~ms for the key and cuts of $53$ and $90$ take
+$257$ and $1{,}798$~ms for a pool, a partial signature is $29{,}876$ and $30{,}004$~bytes, signed in $0.10$ and
+$0.12$~ms and checked in $0.15$ and $0.16$~ms, and the combined signature is $9{,}256$~bytes. No ceremony was executed
+at $n = 100{,}000$.
+
+\begin{table}[t]
+\caption{Sparse dealing of one Regime~A pool. $\mathbb{E}[M]$: expected cohort at floor $m_{\min}$ and $2^{-128}$
+(arithmetic). Transform and Lagrange times: measured, one thread. Per-validator megabytes: computed from message
+encodings, for the sparse cohort and for $2f + 1$ dense dealers.}\label{tab:sparse}
+\centering\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+$n$ & $m_{\min}$ & $\mathbb{E}[M]$ & Transform & Lagrange & Sparse & Dense \\
+ & & & (ms) & (ms) & (MiB) & (MiB) \\
+\midrule
+4,096 & 80 & 375.4 & 0.009 & 1.70 & 4.47 & 49.09 \\
+16,384 & 81 & 387.4 & 0.043 & 7.77 & 4.63 & 196.34 \\
+65,536 & 81 & 389.8 & 0.276 & 36.70 & 4.68 & 785.34 \\
+100,000 & 81 & 390.1 & 0.579 & 77.95 & 4.70 & 1,198.33 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Use in custody.} Both regimes serve as the threshold schemes of a multi-chain custody wallet (crate
+\texttt{wallet-authority}, not part of this paper's code): Regime~A behind pre-sign lock certificates and durable
+pool consumption, there with $m_r = 16$ and with key and pools dealt from one seed rather than by a ceremony, and
+Regime~B under Rule~P. The wallet itself, a state machine of device tiers, per-asset caps over a
+sliding window, freezes and guardian recovery, is modelled in Lean~4 (module \texttt{PanZk.Bushel.WalletAuthority}):
+along every run the outflow of each asset in every window stays within its cap (\lean{wallet\_vault\_safe}), and
+from every reachable state, given a quorum of live witnesses and clock authorities, the cold devices can send all
+funds to the wallet's fixed exit address or replace the device keys, and guardians can replace lost devices, within
+the freeze period plus the timelock (\lean{wallet\_vault\_live}). That model takes signature verification as an
+abstract predicate and contains neither signing regime.
+
 \para{Related work.}
 \emph{Lattice threshold signatures.} Ringtail~\cite{boschini2024ringtail} achieves two-round LWE threshold signatures
 via a multi-column nonce matrix and pairwise PRF masks for static corruptions where the first-round oracle knows the
@@ -610,6 +773,14 @@ puncturing and closed-epoch forward security. Every Draw Counts~\cite{wuyunsiqin
 secure stake-based threshold multisignatures in EasyCrypt (relevant to weighted BFT rosters such as
 Alpenglow~\cite{kniep2026alpenglow}), without modelling multi-round BFT consensus locking or timing attacks.
 
+\emph{Sortition and anonymous committees.} Cryptographic sortition~\cite{gilad2017algorand} selects a small
+committee that is unknown until its members speak, and YOSO protocols~\cite{gentry2021yoso} protect such a committee
+from adaptive corruption by letting each role speak once and discard its state; Benhamouda et
+al.~\cite{benhamouda2020can} hand a secret between anonymous committees in this way. Our cohort keeps its members
+unlinkable to seats after they have dealt, through a shuffled board of one-time ticket keys, so that nothing need be
+discarded and Lemma~X supplies the adaptive simulation; and it fixes which winners count by a quorum-certified cut
+that is closed downward in rank, which is what keeps the cohort floor at $81$ against a proposer that censors.
+
 \emph{Consensus timing.} Xiang et al.~\cite{xiang2024latency} and Boneh et al.~\cite{boneh2025context} couple share
 release to prefinalization/commit votes under per-block contexts, and Arlynx~\cite{arlynx2026when} mechanizes
 Tendermint's six-round decryption exposure; Lie and Marsh~\cite{lie2026finality} prove abstract finality-before-disclosure
@@ -623,7 +794,10 @@ $k = 2f + 1$); the CryptHOL reduction from multi-slot consensus-coupled unforgea
 single-key EUF-CMA; the exact integer cyclotomic-trace spectral-norm cap together with BDLOP attribution for non-short
 Shamir shares; and the countable-\texttt{spmf} CryptHOL mechanization of Lemma~X erasure-free dealer exchangeability.
 Durable pre-sign lock quorums and Rule~P GGM/WOTS+C puncturing adapt techniques from companion encryption and voting
-work~\cite{arlynx2026ceremony,arlynx2026tibe} to external committee signing. Hint-MLWE Gaussian rerandomization is due
+work~\cite{arlynx2026ceremony,arlynx2026tibe} to external committee signing. Sparse dealing is new in this setting:
+sortition and anonymous committees are known~\cite{gilad2017algorand,gentry2021yoso}, and what is added is their
+combination with sum-only dealing so that no state is erased, the rank-closed cut, and the Lean mechanization of
+Result~\ref{res:sparse}. Hint-MLWE Gaussian rerandomization is due
 to Hwang et al.~\cite{hwang2026proving}, BDLOP commitments to Baum et al.~\cite{baum2018more}, and WOTS+C to H{\"u}lsing
 et al.~\cite{hulsing2022sphincsc}.
 
@@ -644,14 +818,41 @@ messages off-chain without detection (matching BFT safety breakdown at $> f$ fau
 threshold $2f + 1$). While Lemma~X removes randomness erasure from key and pool dealing, single-use pool consumption and
 Rule~P puncturing still require \texttt{Durable} storage writes not to retain old blocks on copy-on-write media.
 
+\para{Sparse dealing.} The anonymity of the cohort rests on a verifiable shuffle of the ticket
+leaves~\cite{arlynx2026shuffle} and on envelopes reaching seats without identifying their sender: a seat that
+receives an envelope over a direct link learns its dealer. The implementation supplies neither; the shuffle and the
+signature scheme of the votes on a cut are interfaces. The floor of $81$ requires the tickets of honest winners to
+reach every honest validator before the vote on a cut. Without that the cohort must outnumber the corrupt winners,
+and the implementation's sizing for this case is a floor of $1{,}389$ and an expected cohort of $2{,}889$ at
+$n = 100{,}000$, $7.4$ times the cohort and the traffic. The cohort is sized for one uncorrupted honest dealer where the dense ceremony leaves $f + 1$: the residual
+width of Section~\ref{sec:security} is then $\sigma_0 \ge 1/2$ instead of $1/\sqrt{2}$, for which we give no lattice
+estimate; a floor of $86$ leaves two such dealers at $n = 100{,}000$ (exact tail $2^{-128.98}$). Reconstruction still
+takes $f + 1$ partial signatures: at $n = 100{,}000$ a combiner collects and checks $33{,}334$ of them, $1.02$~GB.
+A dealing is bound only to its signed header: a dealer does not prove that its shares lie on one polynomial of
+degree $f$ or that its public shares open to $A\mathbf{s}^{(j)} + \mathbf{e}^{(j)}$ with short
+$\mathbf{s}^{(j)}, \mathbf{e}^{(j)}$, so a bad dealer makes signing fail on the norm check and is not identified. The
+Merkle root over the seat commitments is computed in one process; a deployment needs the seats to agree on it, with
+complaints. Evidence of two tickets excludes a slot and does not name a seat. The sparse byte counts are computed from
+encodings, and a ceremony was run only in one process and at $n \le 256$.
+
+\para{Hiding of the share commitments.} BDLOP commitments hide the committed value only when $m_r > k_0 + \ell$. At
+$(k_0, \ell, m_r) = (4, 6, 8)$ the stacked matrix of $B_0$ over $B_1$ has ten rows and eight columns, so two
+$R_q$-linear combinations of a published commitment cancel its randomness and leave two linear forms of the committed
+share, the same two at every seat; interpolated over $f + 1$ seats they are two linear forms of $\mathbf{s}$. The
+Module-LWE estimates of Section~\ref{sec:security} are for rank six and do not account for these two equations, in
+the dense ceremony and in the sparse one alike. Removing them takes $m_r \ge k_0 + 2\ell = 16$, with which a dense
+partial signature is $17{,}706$~bytes in place of $11{,}562$ and the signature is unchanged; this paper's
+implementation and measurements are at $m_r = 8$.
+
 \para{Scope of mechanization.} Session \isa{Threshold\_Signing} mechanizes the consensus timing lower bounds, the
 multi-slot EUF-CMA reduction against an ideal Shamir key functionality, durable lock fork prevention, Lemma~X
-exchangeability, trace power bounds, and Rule~P accountability. The concrete Hint-MLWE, Module-SIS, BDLOP binding, and
+exchangeability, trace power bounds, and Rule~P accountability. The Lean module mechanizes the three parts of
+Result~\ref{res:sparse} and nothing of the lattice scheme. The concrete Hint-MLWE, Module-SIS, BDLOP binding, and
 QROM reductions for Regime~A are paper proofs (Table~\ref{tab:status}).
 
-\para{Reproducibility and AI disclosure.} All Rust sources, tests, benchmarks (\texttt{crates/pqtr-sign}), and Isabelle
-theories (\texttt{isabelle/signing/Threshold\_Signing.thy}) are included in the companion archive and registered in
-\texttt{scripts/archive/papers.json}. In accordance with the IACR Policy on AI-Assisted Contributions, this paper, its
+\para{Reproducibility and AI disclosure.} All Rust sources, tests, benchmarks (\texttt{crates/pqtr-sign},
+\texttt{crates/pqtr-sparse}), Isabelle theories (\texttt{isabelle/signing/Threshold\_Signing.thy}), and the two Lean
+modules are included in the companion archive and registered in \texttt{scripts/archive/papers.json}. In accordance with the IACR Policy on AI-Assisted Contributions, this paper, its
 Rust implementation, and its Isabelle2026/CryptHOL mechanization are disclosed as \emph{Predominantly AI-generated
 work}, directed, audited, and machine-checked under the author's specification and verification gates.
 

@@ -224,3 +224,50 @@ we know of.
   transaction ticket ... reserves some gas in one of the following blocks").
 - "Opened" is defined in Section 4 before it is used.
 - Table 2 lists the new theorem names beside the old ones.
+
+## 7. Construction S: the 10-byte wrap, the succinct proof and the Lean theorems (23 December)
+
+What was added to Section 6.3, Tables 1, 2, 3, 7 and 8, Result 7 and the limitations, and where each statement was
+read. I ran no test and no Lean build for this pass: sizes and margins are those of the two handoff reports, checked
+against the constants and the module documentation of the source files; theorem statements were read in the Lean files.
+The Lean modules are `PanZk.Bushel.ConstructionS` and `PanZk.Bushel.SuccinctOpening`, in `panzk/lean/PanZk/Bushel/`
+of the workshop repository; neither contains `sorry` (searched).
+
+| Paper | Source |
+|---|---|
+| 10 bytes per member: 8 of hints for 64 coefficients at stride 4, 2 of masked share; 14-bit `c_1` (2,240 B); 32-byte tape | `research/srpw/src/adaptive.rs` (module text; `COMPACT_STRIDE`, `COMPACT_HINT_BYTES`, `COMPACT_SHARE_BYTES`, `COMPACT_WRAP_BYTES`, `c1_bits`), `research/srpw/src/cipher.rs` (`tape_len_for`, `header_len_for`) |
+| Ciphertext overhead 3,536 / 7,376 / 22,736 B at n = 128 / 512 / 2,048; 8,240 / 26,672 / 100,400 B for the 48-byte wrap | `research/srpw/HANDOFF-ADAPTIVE.md` section 2; arithmetic 2,240 + 10n + 16; test `sizes_and_margins_at_reference_committees` |
+| 4,144 B on the critical path in ROM mode | arithmetic: 3,536 + 608 (the WOTS+C signature) |
+| Each (kept bits, hint) pair has q preimages; exact recovery for 16·abs(e) ≤ q − 7; 2,096,895 at q = 33,550,337 | `reconcile_seal_coord`, `reconcile_open_coord` in `research/srpw/src/adaptive.rs`; Lean `reconcile_fiber_exact_q`, `reconcile_B2_C1_exact_recovery` |
+| Spectral bound 2 · 4 / sin(π/128) = 325.98 < 327.0; factor 3.13 against 1,024 | `COMPACT_L_EFF` and the module text of `research/srpw/src/adaptive.rs`; `research/srpw/SOUNDNESS.md` section 8b; test `polyphase_spectral_bound_and_worst_key_margins_exceed_target`. Proved on paper only |
+| Worst admitted key: 18.63 standard deviations, below 2^-248 per wrap; honest key below 2^-472 | `research/srpw/HANDOFF-ADAPTIVE.md` section 2 (2^-248.98, 2^-249.02, 2^-248.97 at the three moduli); `compact_margin`; test `rom_compact_worst_admitted_key_roundtrip` |
+| Adaptive bound in the random-oracle model: at most t − 8 known shares, terms n·q_H·2^-128 and 3·q_H·2^-128, no factor in the opening patterns | Theorem S-ROM-Compact in `research/srpw/SOUNDNESS.md` section 8b (d = 8). Proved on paper; its exchange step is Lean `adaptive_rom_secret_swap_bijection`, with the instance `adaptive_rom_swap_fp61_witness` |
+| Table 2, privacy "70 / 78" | t − 16 and t − 8 at t = 86. The 48-byte wrap, which the old row described with 85, is now mentioned in Appendix B.5 and the limitations only |
+| Result 7 (i): the two range polynomials | Lean `prime_mod_cubic_ternary_iff`, `degree9_range_iff` |
+| Result 7 (ii): 2, 8 and 71 of 81 | Lean `sum3_posterior_partition_2_8_71` |
+| Result 7 (iii): at most f + k − 1 known keys | Lean `sibling_opened_shares_le_f_add_pred_k` |
+| Result 7 (vi): no Void verdict on a valid ciphertext | Lean `succinct_void_never_convicts_valid`, instance `succinct_void_fp61_witness`; the one-bit decoding lemma is `compress1_exact_recovery` |
+| Result 7 (vii): (33/64)^134 < 2^-128; N·2^128 < q^6 at the four parameter sets | Lean `rate32_query_soundness_lt_2_neg_128`, `succinct_tiers_soundness_lt_2_neg_128` |
+| The succinct proof: what it proves, the layout, 134 columns, rate 1/32, challenges in GF(q^6) | module text of `research/srpw/src/succinct.rs`; `research/srpw/HANDOFF-SUCCINCT.md` section 1 |
+| Proof sizes for one voided ticket, 183,554 / 293,595 / 532,093 B (ramp) and 190,991 / 315,830 / 589,240 B (ROM); rows 119 / 248 / 548; verification 28 ms, 98 ms, 1.3 s (ramp) and 0.90 s (ROM, n = 2,048); proving 7.8 s and 9.4 s at n = 2,048; "a laptop with other work running"; sizes vary by about 1% with the transcript; about 16 kB and 80 kB per further voided ticket; the crossing near n = 1,000 | `research/srpw/HANDOFF-SUCCINCT.md` section 2 as re-measured after the seat-pitch change, and its closing report, C1 (tests `full_strength_128bit_scaling_and_byte_sizes_n16_to_n2048` and `full_strength_rom_compact_and_opened_only_n128_to_n2048`) |
+| Ratios 1.65 and 1.49 at n = 2,048 | arithmetic: 876,974 / 532,093 and 876,974 / 589,240 |
+| A block carries nothing, a keyset or the proof, whichever is shorter | `VoidProof`, `ProofPolicy`, `open_block` in `research/srpw/src/succinct.rs`; test `an_opening_carries_a_proof_only_for_a_full_length_void` |
+| The spectral bound is attained by the key with every coefficient 4 | closing report of `research/srpw/HANDOFF-ADAPTIVE.md`, A1; test `stride4_operator_norm_is_attained_at_the_polyphase_bound_and_flooding_covers_it` |
+| Result 7 (vi), 10-byte wrap: no Void verdict on a valid ciphertext from the noise bound alone; the wrap equations determine the decoded bits | Lean `rom_compact_void_never_convicts_valid` with the instance `rom_compact_void_fp61_witness`; `rom_compact_wrap_equation_pins_seed`, `ramp_wrap_equation_pins_bit`. Not proved (closing report, D): that a tape reconstructed outside the noise bound fails re-encryption |
+| Keyset 55,214 / 219,566 / 876,974 B | Table 7 of the paper, unchanged; `research/srpw/out/void-bytes.txt` has 55,212 / 219,564 / 876,972 for the key set without its 2-byte count |
+| A validator without the directory needs all n columns to check the proof | `verify_block_with_columns` in `research/srpw/src/succinct.rs`, which refuses any number of columns other than n |
+
+State on 23 December after the prototype's closing reports (appended to the two handoff files):
+
+1. The sizes and times of the succinct proof are those of the final layout (seats at pitch t). They are single runs on
+   a laptop with other work running, as the handoff says; no record of the machine's state exists.
+2. The first version of the handoff compared the proof with the directory-free witness (1.72, 4.28 and 9.85 times
+   smaller). Its closing report withdraws that (B4), and the paper never made it: a validator without the directory
+   needs all n columns, and the proof is for validators that hold the directory.
+3. The 10-byte figures (3,536 / 7,376 / 22,736 B, 4,144 B with the signature, 18.63 standard deviations, t − 8) are
+   unchanged by the closing report of `research/srpw/HANDOFF-ADAPTIVE.md`, which gives 2^-249 per wrap where the
+   paper says "below 2^-248".
+4. Peikert's reconciliation is cited (`refs.bib`, `peikert2014lattice`).
+5. Not in the paper: the slot is now part of the proof's statement (closing report, B1), and an encrypted transaction
+   in the mempool prototype carries a 32-byte ticket-context tag inside its payload beside the 4,144 bytes (closing
+   report of the adaptive handoff, B).

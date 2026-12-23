@@ -303,10 +303,15 @@ and are not rate-limited. Two valid encrypted transactions for one ticket are no
 
 \para{Construction~S parameters, directory-free verification and prepaid \texttt{Void} settlement} (wire sizes exact
 from the prototype at rank $K = 5$, sum-of-3-ternaries mask, $d_u = 13$). Table~\ref{tab:srpw} reports exact wire lengths
-across $n \in \{128, 512, 2{,}048\}$ at threshold $t = \lceil 2n/3 \rceil$. Each ciphertext header consists of the
-compressed shared vector $c_1 \in R_q^5$ ($2{,}080$\,B at 13 bits/coefficient, keeping wrap failure below $2^{-157}$ per
-coefficient even for an extremal admitted key with $\|z\|_\infty = 4$) followed by $4n$ bytes of sliced wraps in ramp
-mode or $48n$ bytes in adaptive-ROM mode, plus the 16-byte AEAD tag. Each member's released vector
+across $n \in \{128, 512, 2{,}048\}$ at threshold $t = \lceil 2n/3 \rceil$. In ramp mode a ciphertext header consists of
+the compressed shared vector $c_1 \in R_q^5$ ($2{,}080$\,B at 13 bits/coefficient, keeping wrap failure below $2^{-157}$
+per coefficient even for an extremal admitted key with $\|z\|_\infty = 4$) followed by $4n$ bytes of sliced wraps. In
+adaptive-ROM mode $c_1$ takes 14 bits per coefficient ($2{,}240$\,B) and is followed by $10n$ bytes of wraps, 8 of
+reconciliation hints and 2 of masked share per member; an extremal admitted key then fails a wrap with probability
+below $2^{-248}$ at each of the three moduli (18.63 standard deviations), and reconciliation is exact up to an error of
+$\lfloor (q - 7)/16 \rfloor$, which is $2{,}096{,}895$ at $q = 33{,}550{,}337$. Both modes add the 16-byte AEAD tag. The
+prototype keeps a wider ROM wrap of 48 bytes per member, which transports a chosen seed with a share that hides the key
+from $t - 1$ members, at 8,240, 26,672 and 100,400\,B for the three committee sizes. Each member's released vector
 $z_i \in [-4, 4]^{1280}$ occupies 640\,B in 4-bit nibble packing (642\,B on wire with a 2-byte member index). In
 directory-free mode, validators store only $32n$ bytes of epoch roots (4.1\kB{} at $n = 128$), skip empty slots at zero
 byte and pair cost, and verify active slots from $t$ authenticated $(z_i, z'_i)$ releases ($1{,}826$\,B each) plus
@@ -317,7 +322,8 @@ reservations of the voided tickets while every \texttt{Opened} ticket receives a
 
 \begin{table}[t]
 \caption{Construction~S wire sizes at rank $K = 5$ with the sum-of-3-ternaries mask ($\ge 119.1$ Core-SVP bits after
-one release, $d_u = 13$, 16-byte AEAD tag included in CT overhead). Dir.-free witness is paid only on active slots;
+one release, $d_u = 13$ in ramp mode and 14 in ROM mode, 16-byte AEAD tag included in CT overhead; ROM is the 10-byte
+wrap). Dir.-free witness is paid only on active slots;
 \texttt{Void} keyset is paid at most once per slot (gas at 40\,gas/B).}\label{tab:srpw}
 \centering\footnotesize\setlength{\tabcolsep}{2.5pt}
 \begin{tabular}{@{}rrrrrrrr@{}}
@@ -325,9 +331,44 @@ one release, $d_u = 13$, 16-byte AEAD tag included in CT overhead). Dir.-free wi
 $n$ & $t$ & $q$ & Ramp & ROM & Dir.-free & \multicolumn{2}{c}{\texttt{Void} keyset} \\
  & & bits & CT (B) & CT (B) & witness & bytes & gas \\
 \midrule
-128 & 86 & 25 & 2,608 & 8,240 & 348.0\kB{} & 55,214 & 2.21\,M \\
-512 & 342 & 26 & 4,144 & 26,672 & 1.42\MB{} & 219,566 & 8.78\,M \\
-2,048 & 1,366 & 27 & 10,288 & 100,400 & 5.81\MB{} & 876,974 & 35.1\,M \\
+128 & 86 & 25 & 2,608 & 3,536 & 348.0\kB{} & 55,214 & 2.21\,M \\
+512 & 342 & 26 & 4,144 & 7,376 & 1.42\MB{} & 219,566 & 8.78\,M \\
+2,048 & 1,366 & 27 & 10,288 & 22,736 & 5.81\MB{} & 876,974 & 35.1\,M \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{The succinct proof for voided tickets} (sizes and times of single runs of the prototype, with a multi-threaded
+prover on a laptop with other work running; a size varies by about 1\% with the transcript, which decides how many
+distinct columns and shared Merkle nodes are sent). Table~\ref{tab:succinct} gives the proof of
+Section~\ref{sec:srpw} for a block with one opened and one voided ticket. The witness is a matrix of digits in $\{-4, \dots, 4\}$ whose rows are polynomials of
+degree below $\ell$: the $2 \cdot 1{,}280$ coefficients of $(z_j, z'_j)$ for each of the $t$ releasing members, and for
+each voided ticket the balanced base-9 digits that place every wrap coefficient in its decoding interval (16
+coefficients per member in ramp mode, 64 in ROM mode, which is why a voided ROM ticket costs more). A row holds
+$\lfloor \ell/t \rfloor$ digits of each member (23, 11 and 5 at the three sizes), so one voided ramp ticket needs 119,
+248 and 548 rows. The rows are encoded
+at rate $1/32$; the prover commits them, answers a challenge in $\GF(q^6)$ with the quotient of the combined $P_9$
+identity by $X^\ell - 1$ in eight pieces and a univariate sumcheck for the linear constraints, commits those ten
+polynomials, folds all rows into one polynomial of degree below $\ell$ under a second challenge, and opens 134 columns
+of both commitments. With unique-decoding radius $e = \lfloor (32\ell - \ell - 1)/2 \rfloor$ a false statement passes
+on at most $33/64$ of the columns, so the column test errs with probability at most $(33/64)^{134} < 2^{-128.05}$, and
+each algebraic stage with probability at most $32\ell/q^6 \le 2^{-134}$. The validator checks every \texttt{Opened}
+ticket by re-encryption from its tape and tests the candidate tape that the proof names for each \texttt{Void} ticket,
+so the proof itself only binds that candidate to the $t$ keys.
+
+\begin{table}[t]
+\caption{The succinct proof for one voided ticket, against the keyset it replaces (rate $1/32$, 134 opened columns,
+soundness error at most $2^{-128}$ per stage). Verification time is for ramp mode; in ROM mode at $n = 2{,}048$ it is
+0.90\,s. Proving at $n = 2{,}048$ takes 7.8\,s and 9.4\,s.}\label{tab:succinct}
+\centering\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+$n$ & $t$ & $\ell$ & \multicolumn{2}{c}{Proof (B)} & Keyset & Verify \\
+ & & & ramp & ROM & (B) & \\
+\midrule
+128 & 86 & 2,048 & 183,554 & 190,991 & 55,214 & 28\,ms \\
+512 & 342 & 4,096 & 293,595 & 315,830 & 219,566 & 98\,ms \\
+2,048 & 1,366 & 8,192 & 532,093 & 589,240 & 876,974 & 1.3\,s \\
 \bottomrule
 \end{tabular}
 \end{table}

@@ -1,0 +1,14 @@
+== constants read from the sources
+pre-coin opening: 128 slots, 39 columns, 32-byte column salts, q(Y) of 294 coefficients; K = GF(3329^13) in 20 bytes
+ticket signature (WOTS+C, w = 16, 24-byte chains): 1,184 bytes; ML-DSA-65 signature: 3,309 bytes
+GF(3329^2): 11,082,240 nonzero elements = 2^9 x 3^2 x 5 x 13 x 37: True
+== dealer cohort at 2^-128, and bytes per validator per key in a batch of 7,680 keys (model)
+      n      f  ell bits  dealers      t  m_min  E[yield]  yield>=  opening B   sparse   silent    dense  ratio
+    100     33   16   12     99.9     33     50      66.9       17  2,599,227   2771.8   3315.3   2795.4    1.0
+  2,000    666  256   12   1323.5    587    651     736.5       64    412,497    605.7    994.7   1213.6    2.0
+  4,096  1,365  384   24   1920.4    880    944    1040.4       64    705,114    921.6   2044.5   2377.9    2.6
+ 16,384  5,461  384   24   2819.9  1,321  1,385    1498.9       64    720,519   1220.4   3151.8   8556.5    7.0
+ 32,768 10,922  384   24   3060.1  1,439  1,503    1621.1       64    721,845   1316.1   3462.1  16886.5   12.8
+ 65,536 21,845  384   24   3193.0  1,504  1,568    1689.0       64    723,327   1383.1   3644.2  33692.6   24.4
+100,000 33,333  384   24   3242.0  1,528  1,592    1714.0       64    722,274   1424.7   3724.3  51644.3   36.2
+the cohorts at n = 2,000, 16,384 and 100,000 and the sparse bytes and ratios at n = 4,096, 16,384 and 100,000 equal those printed by the benchmark of the crate

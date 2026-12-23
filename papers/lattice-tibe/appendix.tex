@@ -234,8 +234,8 @@ least $(L\epsilon - 1)/(L - 1) - \delta - L^2((2\beta+1)/q)^d$.
 
 \begin{table*}[t]
 \caption{Verification status of every formal statement. ``Checked'': machine-checked in Isabelle/HOL or
-CryptHOL, session \isa{C1\_Release}. ``Paper'': proved on paper in this appendix or the named archive
-document.}\label{tab:status}
+CryptHOL, session \isa{C1\_Release}, or, where the row says so, in Lean~4. ``Paper'': proved on paper in this
+appendix or the named archive document.}\label{tab:status}
 \centering\footnotesize
 \begin{tabularx}{\textwidth}{@{}>{\RR}p{5.9cm}>{\RR}p{1.25cm}>{\RR}X@{}}
 \toprule
@@ -246,7 +246,7 @@ checked & \isa{C1\_Algebra}. Any commutative ring / centred integers; conformanc
 Degree-$f$ agreement, uniqueness, off-polynomial blame, inconsistent shares, degree-$2f$ steering &
 checked & \isa{C1\_Quorum}. Polynomials over any field \\
 3-combination Reed--Solomon decoder soundness &
-checked & \isa{C1\_Decoder}, \isa{C1\_Decoder\_Prob}. Seed uniformity in ROM; exported and tested against \texttt{gao\_decode} \\
+checked & \isa{C1\_Decoder}, \isa{C1\_Decoder\_Prob}. Seed uniformity in ROM; exported (\isa{decode\_comb}) and tested against \texttt{ShamirCtx::decode\_interleaved} \\
 Agreed-log pool invariants (Theorem~\ref{thm:pool}) &
 checked & \isa{C1\_Pool}, \isa{C1\_Instances}. Symbolic signatures; injective height-to-pool map \\
 Arbitrary-board \texttt{Lock} safety (\isa{lock\_quorum\_unique\_syndrome}, \isa{no\_pad\_on\_two\_pools}, \isa{arbitrary\_board\_budget\_bound}) &
@@ -255,6 +255,13 @@ Approve-time gate incarnation exclusivity (\isa{approve\_time\_incarnation\_excl
 checked & \isa{C1\_Usable}. Holds even when corrupt claimant extracts shares without visible completion \\
 Lemma~X core: erasure-free exchangeable lazy designation (\isa{exchangeable\_sum\_lazy\_designation}) &
 checked & \isa{C1\_Usable}. Exact \texttt{spmf}/\texttt{pmf} equality over any abelian group and distribution $\Phi$ \\
+Dealer cohorts above $n = 2000$ (Section~\ref{sec:cost-measured}): of all sets of $m \ge 81$ seats at most a
+$2^{-128}$ fraction lie inside $f$ corrupt ones, a cut closed under the voting rule then contains an honest dealer,
+and two uncorrupted dealers are exchangeable given the public sum &
+checked (Lean~4) & \texttt{PanZk.Bushel.SparseDealing}: \lean{rank\_closed\_cut\_128bit\_survivor},
+\lean{anonymous\_sortition\_128bit\_survivor\_bound}, \lean{sparse\_sum\_exchangeable}. Counting and
+finite-support statements; that the lowest-ranked seats are a uniform set independent of the corrupt one is assumed,
+and no pool of this paper is dealt by a cohort \\
 Aggregate share simulation (\emph{Hyb2}) and aggregate game chain (\emph{Hyb3--Hyb6}) &
 checked & \isa{C1\_Shamir\_Sim}, \isa{C1\_Hybrid}, \isa{C1\_Hint\_Hop}, \isa{C1\_Challenge\_Hop}, \isa{C1\_NTRU\_Hop}, \isa{C1\_Guess}, \isa{C1\_Secrecy} \\
 \midrule

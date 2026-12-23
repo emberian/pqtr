@@ -44,6 +44,7 @@
 
 \newcommand{\Adv}{\mathrm{Adv}}
 \newcommand{\isa}[1]{{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}}
+\newcommand{\lean}[1]{{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}}
 \newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
 \newcommand{\rpart}[1]{\par\smallskip\noindent\emph{#1}\ }
 \newcommand{\RR}{\raggedright\arraybackslash}
@@ -791,6 +792,19 @@ verifying all 67 dealings of an $n = 100$ pool takes 0.172\,s (0.062\,s elapsed 
 ($34{,}691 + 3{,}427 + 65{,}923 = 104{,}041$\,B at $n = 100$; $35{,}203 + 3{,}427 + 66{,}947 = 105{,}577$\,B at
 $n = 2000$), certifying $w$ in 8.3\,ms and combining $\zb$ in 20.6\,ms at $n = 100$.
 
+\para{Committees above $n = 2000$.} Dense dealing stops here: every seat receives and verifies a dealing from
+each of $2f+1$ dealers, so the 470.5\,MiB per seat at $n = 2000$ grows at least linearly in $n$ and the total at
+least quadratically. Lemma~X asks for far less than $2f+1$ dealers: its simulator needs one honestly dealt
+qualified dealer that is never corrupted ($r = 1$), so the dealers can be a cohort drawn by sortition, provided
+the adversary cannot aim its $f$ corruptions at the winners. \texttt{crates/pqtr-sparse} builds such a cohort
+for Module-LWE signing pools: validators win one-time tickets by sortition behind a shuffle of the roster, a pool
+is dealt by the lowest-ranked winners (at least $81$ and at most $674$ of an expected $390$ at $n = 100{,}000$;
+$358$ expected at $n = 2000$), and a validator votes only for a cut that omits no lower-ranked ticket it has seen,
+so that a proposer cannot choose the dealers. Of all sets of $81$ seats at most a $2^{-128}$ fraction lie inside
+any $f$ corrupt ones at every $n > 3f$, and a cut closed under the voting rule contains an honest dealer whenever
+its $81$ lowest-ranked seats are not all corrupt (\lean{rank\_closed\_cut\_128bit\_survivor}, machine-checked in
+Lean~4).
+
 \subsection{Limits of exact linear release, Theorem OM, and multi-pool extraction}\label{sec:variants}
 
 \para{Why dealt randomness per key is structural.} Can a threshold IBE with exact degree-$f$ polynomial shares,
@@ -888,7 +902,12 @@ reductions incur Zhandry's $Q_{\mathrm{id}}^4$ loss (Section~\ref{sec:qrom}). On
 ($2^{36}$ assignments at $n = 100$, $\approx 2{,}178$ years at $1$/s; $2^{30}$ at $n = 2000$, $\approx 34$ years)
 is exhausted, requests wait unless a new epoch DKG rotates the master key (not automated in the crate). No
 full-network run was executed at $n = 2000$ (sizes are exact formulas and timings are single-operation
-measurements), and the Rust code is not constant-time hardened. Classical hardness estimates
+measurements), and the Rust code is not constant-time hardened. The sortition cohort of
+Section~\ref{sec:cost-measured} is implemented for the Module-LWE signing pools of \texttt{crates/pqtr-sparse}
+only: no Gaussian pool of this paper has been dealt by a cohort, \emph{Theorem~A-large$'$} is not re-proved for
+anonymous dealers, a dealing header still grows linearly in $n$, and the cohort's secrecy assumes a ticket shuffle
+whose order no party knows, delivery of dealings that hides the dealer, and tickets that reach the validators
+before they vote (a cohort of $2{,}889$ expected dealers at $n = 100{,}000$ otherwise). Classical hardness estimates
 (Appendix~\ref{app:hardness}) evaluate unstructured RLWE/MSIS and Gaussian NTRU rather than $\mathrm{TrapGen}$'s
 rejection-conditioned law; announced quasi-polynomial quantum algorithms on small-rank power-of-two cyclotomic
 Module-LWE~\cite{anthropic2026galactic,kim2026quasi} are assessed well above $2^{1000}$ operations on smallest
@@ -896,7 +915,8 @@ benchmarks~\cite{cirg2026assessment} but have not been costed specifically on ra
 61--65-bit moduli.
 
 \para{Reproducibility and AI disclosure.} The companion archive bundles session \isa{C1\_Release} (including
-\isa{C1\_Usable}), \texttt{crates/pqtr-c1} with its 135-site mutation suite and conformance tests, and all
+\isa{C1\_Usable}), \texttt{crates/pqtr-c1} with its 135-site mutation suite and conformance tests,
+\texttt{crates/pqtr-sparse} with the Lean~4 module \texttt{PanZk.Bushel.SparseDealing}, and all
 parameter, bound, one-message, parity, and estimator scripts with saved outputs. Under the IACR Policy on the
 Use of Artificial Intelligence Tools, this article is designated \textbf{Predominantly AI-generated work}: AI
 systems (Anthropic Claude, Google Gemini, and OpenAI Codex) executed technical derivations, Isabelle/CryptHOL

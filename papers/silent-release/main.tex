@@ -34,6 +34,7 @@
 \newcommand{\GF}{\mathrm{GF}}
 \newcommand{\Adv}{\mathrm{Adv}}
 \newcommand{\isa}[1]{\texttt{\small #1}}
+\newcommand{\lean}[1]{{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}}
 \newcommand{\kB}{\,kB}
 \newcommand{\MB}{\,MB}
 \newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
@@ -72,9 +73,12 @@ IND-CPA. With per-ticket keys, omitted transactions remain confidential. Applied
 architecture, Reed--Solomon code-indexed schedules close same-slot proposer twin-block equivocation under unmodified
 FIPS~203 ML-KEM and collision resistance. Because interactive possession-voted private delivery forces
 $t + f \le t_h \le n - f$ and thus caps option-free thresholds at $t \le n - 2f$, we pair committed schedules with a
-compact common-matrix Module-LWE tier (Construction~S: 2.61\kB{} ramp and 8.24\kB{} adaptive-ROM ciphertexts at
-$n = 128$, $\ge 119$-bit one-release sibling security) reaching full $t = 2f+1$ with zero time-locks, zero stake, and a
-prepaid one-keyset-per-slot dispute bound.\par}
+compact common-matrix Module-LWE tier (Construction~S) reaching full $t = 2f+1$ with zero time-locks and zero stake:
+at $n = 128$ its ciphertexts are 2.61\kB{} for a static release schedule and 3.54\kB{} under adaptive corruption after
+the ciphertext in the random-oracle model, with $\ge 119$-bit one-release sibling security. A spoiled slot is settled by
+one prepaid keyset or, for large committees, by a succinct re-encryption proof (532--589\kB{} against an 877\kB{}
+keyset at $n = 2{,}048$); the range tests, challenge-agreement bound and adaptive hybrid step of Construction~S are machine-checked in
+Lean~4.\par}
 \vspace{2.5ex}
 }]
 
@@ -119,9 +123,11 @@ introduces per-ticket tree covers so transactions omitted from a decided block s
 Section~\ref{sec:mempool} applies the framework to Ethereum's encrypted mempool: we prove that Reed--Solomon
 code-indexed schedules close same-slot proposer twin-block equivocation under stock ML-KEM, prove that interactive
 possession-voted private delivery is bounded by $t \le n - 2f$ once endogenous reveal optionality is excluded, and
-present Construction~S, a common-matrix Module-LWE tier with zero-slack registration proofs and 2.61--8.24\kB{} public
-ciphertexts at full $t = 2f+1$ threshold and prepaid one-keyset-per-slot disputes. Section~\ref{sec:proved} states
-every formal result in one place, separating machine-checked Isabelle/CryptHOL theorems from paper proofs.
+present Construction~S, a common-matrix Module-LWE tier with zero-slack registration proofs and 2.61--3.54\kB{} public
+ciphertexts at $n = 128$ and full $t = 2f+1$ threshold, whose spoiled slots are settled by one prepaid keyset or, for
+large committees, by a succinct re-encryption proof. Section~\ref{sec:proved} states every formal result in one place,
+separating the machine-checked theorems (Isabelle/CryptHOL for committed schedules, Lean~4 for the algebra of
+Construction~S) from paper proofs.
 
 \section{The construction}\label{sec:scheme}
 
@@ -508,18 +514,20 @@ Each member computes its part alone & yes & One seed or ticket cover (Constructi
   per block hash (Construction~S), or signed delivered keys after one sender message (private delivery). \\
 Public combination & yes & Construction~A: 5\,ms per ticket at $n = 128$. Private delivery: 0.4\,ms plus 0.3\,ms
   re-encryption check. Construction~S: 7.7\,ms key combination once per block plus 3.8\,ms per transaction. \\
-Threshold a parameter & exact in A \& S; capped in private delivery & Construction~A and Construction~S (48-byte ROM
-  mode; $t - 16$ privacy ramp in 4-byte mode) reach full $t = 2f+1$. Option-free private delivery is capped at
+Threshold a parameter & exact in A; short ramp in S; capped in private delivery & Construction~A and
+  Construction~S reconstruct at full $t = 2f+1$. Construction~S hides the key from $t - 16$ shares in 4-byte mode and,
+  with 128 bits of margin, from $t - 8$ in 10-byte ROM mode. Option-free private delivery is capped at
   $t \le n - 2f$ ($t = f+1 = 43$ at $n = 128, f = 42$). \\
 Bandwidth & \textbf{yes} in S \& private delivery; \textbf{no} in public A & Public Construction~A: 143.6\kB{} per
   ciphertext at $n = 128$ ($1{,}120\,n$\,B). Private delivery: 4.3\kB{} public + 2.1\kB{} point-to-point per member.
-  Construction~S: \textbf{2.61\kB{}} public ciphertext (4-byte ramp wraps) or \textbf{8.24\kB{}} (48-byte ROM wraps) at
+  Construction~S: \textbf{2.61\kB{}} public ciphertext (4-byte ramp wraps) or \textbf{3.54\kB{}} (10-byte ROM wraps) at
   $n = 128$, zero point-to-point messages. \\
 Same-slot twin-block equivocation & closed in code-indexed A, S \& private delivery & Reed--Solomon
   \texttt{CodeIndex} bounds cross-block key agreement to $\le k - 1$, closing twin-block equivocation under collision
   resistance in stock ML-KEM and Construction~S alike. \\
 No batch decryption needed & yes & Per-ticket cover (ticketed A), per-block vector opening all included tapes
-  (Construction~S, with prepaid 1-keyset-per-slot \texttt{Void} disputes), or per-ticket key (private delivery). \\
+  (Construction~S, with prepaid 1-keyset-per-slot \texttt{Void} disputes or one succinct proof per block), or
+  per-ticket key (private delivery). \\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -562,7 +570,7 @@ signs a grant certificate. The sender fetches the $n$ keys for $(s, j)$, checks 
 key to $t$ of $n$ under the context $H(\text{hash of } B_0 \cat j \cat \text{ticket})$. The transaction itself
 is sent beforehand as a ticket-committed symmetric ciphertext sidecar, as the post proposes, so only the
 32-byte key encapsulation and the 608-byte WOTS+C ticket-spending signature sit on the half-slot critical path
-(3.22\kB{} total in Construction~S ramp mode, 8.85\kB{} in ROM mode). The bitfield is the instance's outcome. A
+(3,216\,B in total in Construction~S ramp mode, 4,144\,B in its adaptive-ROM mode). The bitfield is the instance's outcome. A
 member releases the cover of the set bits once it holds $B_1$ as confirmed, and erases the instance. Otherwise
 it signs a refusal bound to $B_1$'s beacon block hash and keeps the instance, so that the key can follow in a
 later block without allowing a rejected-block refusal to be replayed. $B_2$ contains $t$ releases that are
@@ -754,20 +762,54 @@ worst key admitted by the proof) and 2-bit sliced share wraps (4 bytes per membe
   $\mathbb{Z}_q[T]/(T^6 - T - a)$). Because the final error vectors are never committed, the proof achieves zero norm
   slack ($s = 1$), stage soundness $\le 2^{-128.65}$ per query stage, and perfect algebraic HVZK (3.39\MB{} per
   256-batch epoch at $n = 128$, or 13.2\kB{} amortized per active batch).
-\item \emph{4-byte ramp wraps and 48-byte adaptive-ROM wraps.} In ramp mode, the sender packs a 32-byte key and
+\item \emph{4-byte ramp wraps.} In ramp mode, the sender packs a 32-byte key and
   $t - 16$ uniform mask words (the $2t$-byte \emph{tape}) into $\GF(2^{16})$ polynomials so member $i$ receives one
   16-bit share encoded across 16 two-bit coefficients of $\langle u_i, r\rangle + \text{flood} + \lfloor q/2\rfloor
   \text{bit}$ (\textbf{4 bytes per member}): total ciphertext overhead including the 16-byte AEAD tag is
   \textbf{2,608\,B at $n = 128$} (4,144\,B at $n = 512$; 10,288\,B at $n = 2{,}048$), perfectly hiding the key against
   $t - 16 = 70 \ge f + 28$ shares at $n = 128, t = 86$. For a static release schedule, secrecy reduces to Module-LWE
-  via centered subgaussian replenishment (Lemma~CSR); for fully adaptive post-ciphertext openings without
-  $\binom{n}{|O|}$ guessing loss, a second mode wraps a 128-bit per-member seed $r_i$ in 32 bytes plus a 16-byte
-  random-oracle-masked share (\textbf{48 bytes per member}, \textbf{8,240\,B} total overhead and a 32-byte seed tape at
-  $n = 128$), reducing adaptively in the ROM with loss $n \cdot q_H$.
+  via centered subgaussian replenishment (Lemma~CSR).
+\item \emph{10-byte wraps for adaptive opening in the random-oracle model.} When the adversary chooses whom to open
+  after it has seen the ciphertext, a reduction for ramp wraps must guess the opened set, at a loss of
+  $\binom{n}{|O|}$. The remedy is a wrap that commits to nothing: member $i$ receives a random seed $r_i$ and its share
+  masked by a random-oracle value of $r_i$, so that a simulator decides the share only when $r_i$ is opened. Encrypting
+  a \emph{chosen} 128-bit seed at two bits per coefficient costs 32 bytes, and with a 16-byte masked share 48 bytes per
+  member (8,240\,B at $n = 128$; 100,400\,B at $n = 2{,}048$). But the seed need not be chosen, only agreed on, and
+  agreement is cheaper than transport. On each of the 64 coefficients $x$ of
+  $\langle u_i, r\rangle + \text{flood}$ at positions $0, 4, \dots, 252$, the sender draws $\beta$ uniformly from
+  $\{0, \dots, 7\}$, locates $8x + \beta \in \mathbb{Z}_{8q}$ in one of eight intervals of length $q$, publishes the low
+  bit of the interval's index as a hint and keeps the two high bits. Since $(x, \beta) \mapsto 8x + \beta$ is a bijection
+  onto $\mathbb{Z}_{8q}$, each pair of kept bits and hint has exactly $q$ preimages: the kept bits are exactly uniform
+  given the hint, and a member whose own value of the coefficient differs from $x$ by at most
+  $\lfloor (q - 7)/16 \rfloor$ recovers them with certainty; this is Peikert's reconciliation~\cite{peikert2014lattice}, with two bits kept per hint bit. Eight bytes of hints thus yield
+  a 128-bit $r_i$, and two more carry the member's share of the same $\GF(2^{16})$ ramp polynomial, masked by a
+  random-oracle value of $(\mathit{id}, i, r_i)$: \textbf{10 bytes per member}.
+
+  Sampling every fourth coefficient also narrows the flooding noise. That noise must cover what the wrap coefficients
+  reveal about the sender's short randomness once $z_i$ is released, namely that randomness multiplied by the rows of
+  the negacyclic matrix of $z_i$ at the sampled positions, so its width is proportional to the largest singular value
+  of those rows over all admitted keys. The 64 sampled rows split into four $64 \times 64$ negacyclic blocks, one per
+  residue of the column index modulo 4. All four are diagonalized by evaluation at the odd 128th roots of unity, where
+  a polynomial of degree below 64 with coefficients in $[-4, 4]$ has magnitude at most $4/\sin(\pi/128) = 162.99$, so
+  their squared singular values add (Parseval) and the sampled rows have norm at most
+  $\sqrt{4} \cdot 162.99 = 325.98$, a bound that the key with every coefficient equal to 4 attains. The prototype floods at $L_{\mathrm{eff}} = 327.0$
+  where the $\ell_1$ bound would require $4 \cdot 256 = 1{,}024$, a factor $3.13$ less noise. With $c_1$ at 14 bits
+  (2,240\,B), even the worst key that the registration proof admits ($\|z_i\|_\infty = 4$ in every coordinate) then
+  decodes with a margin of 18.63 standard deviations: a wrap fails with probability below $2^{-248}$ by a union bound
+  over its 64 coefficients (below $2^{-472}$ for an honestly generated key). Total ciphertext overhead is
+  \textbf{3,536\,B at $n = 128$} (7,376\,B at $n = 512$; 22,736\,B at $n = 2{,}048$), with a 32-byte tape in $B_2$ from
+  which the mask words, coins, dither, $c_1$ and all $n$ wraps are re-derived. The AEAD key is a hash of the tape, so
+  128 bits of residual entropy in the tape suffice: in the random-oracle model the scheme is secret against sequential
+  adaptive opening after the ciphertext as long as the shares known to the adversary, from corrupted members and from
+  members whose challenge agrees with a sibling block's, number at most $t - 8$ ($78$ at $n = 128$; the worst case
+  $f + 28 = 70 = t - 16$ leaves the tape all 256 bits). The bound is linear in $n$, with additive terms
+  $n\,q_H\,2^{-128}$ for guessing a seed and $3\,q_H\,2^{-128}$ for guessing the tape, and has no factor in the number
+  of opening patterns. The step of that proof which exchanges two candidate keys under identical
+  wraps and an identical opening transcript is a bijection and is machine-checked (Result~\ref{res:srpw}).
 \item \emph{Directory-free validator recomputation and empty-slot skipping.} Validators on chain hold only one 32-byte
   epoch Merkle root per member (4.1\kB{} total state at $n = 128$) and advance the batch index only on slots with at
   least one encrypted transaction (0 bytes and 0 consumed pairs on empty slots). In $B_2$ each consistent ticket carries
-  its $2t$-byte tape (172\,B at $n = 128$; 32\,B in 48-byte ROM mode), from which validators re-encrypt and compare all
+  its tape ($2t = 172$\,B at $n = 128$ in ramp mode; 32\,B in 10-byte ROM mode), from which validators re-encrypt and compare all
   $n$ wraps. Because $(z_i, z'_i)$ reconstructs $u_i = \bar{A}^{\!\top} z_i + z'_i \bmod q$ directly, supplying
   authenticated $(z_i, z'_i)$ for $t$ releasers and Merkle-opened $u_j$ for the $n - t$ silent members requires only
   \textbf{348.0\kB{} per active slot} at $n = 128$ (vs.\ 1.02\MB{} for the full pair directory, which resides in a
@@ -781,6 +823,32 @@ worst key admitted by the proof) and 2-bit sliced share wraps (4 bytes per membe
   22\kB{} \emph{per ticket}, 1.43\MB{} for 64). Every ticket pre-reserves one keyset's gas at $B_0$; consistent
   \texttt{Opened} tickets receive a full refund in $B_2$, while \texttt{Void} tickets split the single keyset's gas
   equally, bounding peak block overhead and eliminating free dispute griefing with zero stake.
+\item \emph{A succinct proof in place of the keyset for large committees.} The keyset grows as $642\,t$ bytes
+  (876,974\,B at $n = 2{,}048$). Everything it establishes concerns public data, so a proof of the same facts needs no
+  zero knowledge, only fewer bytes. The facts are three: $t$ members' released vectors are short,
+  $\|z_j\|_\infty, \|z'_j\|_\infty \le 4$; they are the registered keys, $\bar{A}^{\!\top} z_j + z'_j = u_j \bmod q$;
+  and under them each voided ciphertext decrypts to shares whose unique interpolant, a candidate tape that the proof
+  names and the validator tests itself, fails re-encryption. Decrypting one wrap coefficient is a rounding: the inner
+  product $\langle c_1, z_j\rangle$ lies in the interval of $\mathbb{Z}_q$ that belongs to the claimed bits. Writing its
+  offset in that interval in balanced base~9 turns interval membership into the statement that each digit lies in
+  $\{-4, \dots, 4\}$, which is also the norm bound on the keys. One polynomial therefore carries every non-linear
+  constraint of the proof, $P_9(v) = \prod_{b=-4}^{4}(v - b)$: over a prime $q > 9$ its roots are exactly those nine
+  residues, so no entry of magnitude 5 passes and the proof has zero norm slack, as the registration proof does with
+  $v^3 - v$. Everything else is linear in the committed digits. An interleaved Reed--Solomon
+  argument~\cite{ames2017ligero,ben2020proximity} at rate $1/32$ commits the digit rows under a Merkle root, checks
+  $P_9$ on a random combination of rows and the linear constraints by a univariate sumcheck with challenges in
+  $\GF(q^6)$, and opens 134 columns, for soundness error at most $2^{-128}$ in each stage
+  ($(33/64)^{134} < 2^{-128}$ for the column test). For one voided ticket the proof is \textbf{532,093\,B} in ramp mode
+  and \textbf{589,240\,B} in 10-byte ROM mode at $n = 2{,}048$, a factor 1.65 and 1.49 below the keyset, and verifies
+  in 0.9--1.3\,s on a laptop; at $n = 128$ and $n = 512$ it is 183,554--190,991\,B and 293,595--315,830\,B, larger than
+  the keysets of 55,214\,B and 219,566\,B, and the two cross near $n = 1{,}000$ (Table~\ref{tab:succinct}). Each
+  further voided ticket adds digit rows (about 16\kB{} in ramp mode and 80\kB{} in ROM mode at $n = 2{,}048$), where a
+  keyset serves any number of them, so $B_2$ carries whichever of the two is shorter, or nothing when no full-length
+  ticket is voided, and both yield the same verdicts.
+  A valid ciphertext is never voided by either: all sets of $t$ authentic keys reconstruct the same tape
+  (Result~\ref{res:srpw}). The proof is checked against the block's keys $u_i$, so it serves validators that hold the
+  pair directory. A directory-free validator would need all $n$ keys as Merkle-opened columns, and the releases
+  $(z_i, z'_i)$ of its witness, which already contain the keyset, are a shorter source of them.
 \end{itemize}
 
 \begin{table*}[t]
@@ -793,7 +861,7 @@ Scheme & PQ & Public CT & Option-free $t$ & Twin-block safe & Dispute / Griefing
 \midrule
 Code-indexed Construction~A (§\ref{sec:codeindex}) & yes & 143.6\kB{} & $t = 86$ ($2f{+}1$) & deterministic ($\le 31$) & re-encrypt from releases (0 extra) & Stock FIPS~203 ML-KEM IND-CPA, ROM/QROM; 56\,B silent root \\
 Private delivery (§\ref{sec:private}) & yes & 4.3\kB{} (+2.1\kB{} p2p) & $t = 43$ ($f{+}1$) & per-ciphertext keys & 22\kB{} \emph{per voided tx} & Stock ML-KEM IND-CCA; $n$ p2p sends in $\frac{1}{2}$ slot \\
-Construction~S, ramp / ROM (§\ref{sec:srpw}) & yes & \textbf{2.61\kB{}} / \textbf{8.24\kB{}} & $t = 86$ ($70$ / $85$ priv.) & deterministic ($\le 28$) & \textbf{55.2\kB{} once/slot}, prepaid gas & Rank-5 Module-LWE + hints, 3-ternary mask, hash-only Ligero proof \\
+Construction~S, ramp / ROM (§\ref{sec:srpw}) & yes & \textbf{2.61\kB{}} / \textbf{3.54\kB{}} & $t = 86$ ($70$ / $78$ priv.) & deterministic ($\le 28$) & \textbf{55.2\kB{} once/slot}, prepaid gas & Rank-5 Module-LWE + hints, 3-ternary mask, hash-only Ligero proof \\
 \addlinespace
 Hall-Andersen et al.~\cite{hallandersen2025silent} & yes & $\approx 431$\kB{} & soft ($(c\pm\varepsilon)n$) & per-ct partial dec. & per-ct partial dec. & IK-PKE + isogeny NIKE, ROM, one-shot adaptive \\
 He et al.\ \emph{c-STE}~\cite{he2026practical} & \textbf{no} & $O(1)$ ($\mathbb{G}_1,\mathbb{G}_2,\mathbb{G}_T$) & exact $t$ & epoch key & Eq-DL per share & Bilinear pairings, powers-of-$\tau$ CRS, AGM+PROM, static \\
@@ -831,9 +899,11 @@ for finality.
 
 \section{Formal results}\label{sec:proved}
 
-Table~\ref{tab:status} gives the status of each result. Machine-checked means a theorem of an Isabelle/HOL
+Table~\ref{tab:status} gives the status of each result. For Results~\ref{res:agree} to~\ref{res:ticket},
+machine-checked means a theorem of an Isabelle/HOL
 development with CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol}, in which every reduction is an
-explicit definition. The development is checked with Isabelle2026 and the Archive of Formal Proofs of 20 December
+explicit definition; for Result~\ref{res:srpw}, a theorem of one of two Lean~4 modules, which contain no
+\texttt{sorry} and depend on no axiom beyond Lean's three standard ones. The development is checked with Isabelle2026 and the Archive of Formal Proofs of 20 December
 2026, and the companion archive contains the record of a build of all its sessions. Appendix~\ref{app:statements} gives each statement in full, with those that the appendices use, and names its
 theory. The
 model is as follows. A formula is a tree of atoms and threshold gates. Shares are vectors over any finite field
@@ -844,9 +914,10 @@ re-encryption of every share, the body. Random oracles are classical, and a boun
 premise on the runs of the adversary.
 
 \begin{table*}[t]
-\caption{Status of the results. Machine-checked: a theorem of the Isabelle/CryptHOL development, named in the last
+\caption{Status of the results. Machine-checked: a theorem of the Isabelle/CryptHOL development or, in the last row,
+of the Lean~4 modules \texttt{PanZk.Bushel.ConstructionS} and \texttt{PanZk.Bushel.SuccinctOpening}, named in the last
 column. Proved on paper: a self-contained mathematical proof in Section~\ref{sec:mempool}, Appendix~\ref{app:qrom} or
-the companion archive's soundness report, not mechanized in Isabelle.}\label{tab:status}
+the companion archive's soundness report, not mechanized.}\label{tab:status}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}r>{\RR}p{3.5cm}>{\RR}p{4.6cm}>{\RR}X@{}}
 \toprule
@@ -871,6 +942,17 @@ the companion archive's soundness report, not mechanized in Isabelle.}\label{tab
   oracle & \isa{cover\_exact}, \isa{ticket\_static\_secrecy}, \isa{ticket\_adaptive\_secrecy},
   \isa{ticket\_multi\_secrecy}, \isa{hticket\_static}, \isa{hticket\_adaptive\_secrecy},
   \isa{hticket\_multi\_secrecy}, \isa{ticket\_policy\_secrecy} \\
+\ref{res:srpw} & Algebra of Construction~S & machine-checked in Lean~4: the two range polynomials, the
+  posterior of a released coordinate, the challenge-agreement count, reconciliation, the exchange step of the
+  adaptive proof, the absence of a \texttt{Void} verdict on a valid ciphertext, and the column-test arithmetic.
+  Proved on paper: Lemma~CSR, the spectral bound, proximity soundness and every reduction &
+  \lean{prime\_mod\_cubic\_ternary\_iff}, \lean{sum3\_posterior\_partition\_2\_8\_71},
+  \lean{sibling\_opened\_shares\_le\_f\_add\_pred\_k}, \lean{reconcile\_fiber\_exact\_q},
+  \lean{reconcile\_B2\_C1\_exact\_recovery}, \lean{adaptive\_rom\_secret\_swap\_bijection},
+  \lean{degree9\_range\_iff}, \lean{succinct\_void\_never\_convicts\_valid},
+  \lean{rom\_compact\_void\_never\_convicts\_valid}, \lean{rom\_compact\_wrap\_equation\_pins\_seed},
+  \lean{ramp\_wrap\_equation\_pins\_bit},
+  \lean{rate32\_query\_soundness\_lt\_2\_neg\_128}, \lean{succinct\_tiers\_soundness\_lt\_2\_neg\_128} \\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -994,6 +1076,46 @@ different outcomes of one instance. A member that did not erase. That the ticket
 the task of the reservation rule and is not modelled.
 \end{res}
 
+\begin{res}[algebra of Construction~S]\label{res:srpw}
+The following statements about Construction~S (Section~\ref{sec:srpw}) are theorems of Lean~4.
+\emph{(i)} For a prime $q > 3$ and $0 \le v < q$, $v^3 \equiv v \pmod q$ exactly when $v \in \{q - 1, 0, 1\}$; for a
+prime $q > 9$, $P_9(v) \equiv 0 \pmod q$ exactly when $v$ is one of the nine residues of $-4, \dots, 4$. The
+registration proof and the succinct proof therefore admit the intended ranges and nothing else.
+\emph{(ii)} Of the 81 equally likely values of three mask ternaries and one key ternary, the released sum determines
+the key ternary in 2, leaves it two values in 8 and all three in 71.
+\emph{(iii)} If at most $f$ members are corrupt and the honest members release for one sibling block whose challenge
+polynomial, of degree below $k$, differs from the target block's, then the keys of at most $f + k - 1$ members are
+known for the target block.
+\emph{(iv)} Each pair of two kept bits and one hint bit has exactly $q$ preimages among the $8q$ dithered values, and
+for $q \ge 17$ a receiver whose value differs from the sender's by $e$ with $16\,|e| \le q - 7$ recovers the kept bits.
+\emph{(v)} Over any field, for any sequential adversary that sees all $n$ masked shares and then opens members one at a
+time, each choice depending on what it has seen, up to the number of mask words: there is a map on pairs of a sharing polynomial and an oracle table, undone by the same map toward the first key,
+that sends every pair encoding one key to a pair encoding any other given key with the same masked shares and the same
+transcript of openings.
+\emph{(vi)} If a ciphertext is the deterministic encryption of a tape of degree below $t$, and decryption under an
+authentic key returns the tape's value at that member, then every set of $t$ authentic keys of distinct members
+reconstructs that tape, and no set of them witnesses a \texttt{Void} verdict. For the 10-byte wrap the premise on
+decryption is derived from (iv): it suffices that an authentic key reproduces each of the sender's coefficients within
+the reconciliation bound. For $q \equiv 1 \pmod{32}$, digits in $\{-4, \dots, 4\}$ that satisfy the proof's two linear
+equations for a wrap coefficient determine the bits that the receiver decodes from it, in both wrap modes.
+\emph{(vii)} For every even $\ell$, at code length $N = 32\,\ell$ and unique-decoding radius
+$e = \lfloor (N - \ell - 1)/2 \rfloor$, the number $P = \max(N - e - 1,\ \ell - 1 + e,\ 9\ell - 1)$ of columns on which
+a false statement can pass satisfies $(P/N)^{134} < 2^{-128}$; and at the four parameter sets of the prototype
+$N \cdot 2^{128} < q^6$.
+\rpart{Assumes.} Primality of $q$ in the form of Euclid's lemma. In (vi) for the 10-byte wrap, only the noise bound
+$16\,|e| \le q - 7$ on every coefficient, the event that fails with probability below $2^{-248}$ per wrap; for the
+4-byte wrap, that decryption is correct for authentic keys, which the one-bit analogue of (iv) gives within its noise
+bound but which is not composed with it. Each of (v) and (vi) has a concrete instance, (vi) at $q = 33{,}550{,}337$
+with the noise at its bound, so the hypotheses are satisfiable.
+\rpart{Does not cover.} The Rust code: these are theorems about definitions written in Lean, and they share the
+constants of the prototype and nothing else. Any reduction: (v) is the one step of the adaptive random-oracle argument
+in which the challenge key is exchanged, and the extraction of registered keys, the one-release Module-LWE bound,
+Lemma~CSR, the spectral bound $325.98$ and the proximity soundness of the two interleaved Reed--Solomon
+arguments~\cite{ben2020proximity}, including that $P$ in (vii) is the right count, are proved on paper in the archive's soundness report. That a tape reconstructed
+from a key outside the noise bound fails re-encryption. Zero knowledge of the succinct
+proof, which it does not have and does not need.
+\end{res}
+
 \para{The model and the code.} The model and the code are related by the following, and by nothing else.
 \begin{itemize}
 \item The model's definitions, exported from Isabelle, run alongside the library's functions on the same
@@ -1050,8 +1172,9 @@ a 1\MB{} payload at $< n/3$ corruptions) via IK-PKE and optional isogeny NIKE ov
 committee, trading exact thresholds for a soft $(c \pm \varepsilon)n$ gap (40-bit statistical security), one-shot
 adaptive corruption, and per-ciphertext partial decryptions. Construction~A retains exact monotone formulas, unmodified
 FIPS~203 ML-KEM and full post-ciphertext adaptive corruption at $168 + 1{,}120\,n$ bytes, while Construction~S reaches
-\textbf{2.61\kB{}} (ramp) and \textbf{8.24\kB{}} (adaptive-ROM) public ciphertexts at $n = 128$ under concrete 25--27-bit moduli
-by sharing over $\GF(2^{16})$ outside LWE, slicing 2-bit wraps, and proving exact ternary key bounds via Ligero~\cite{ames2017ligero,ben2020proximity}.
+\textbf{2.61\kB{}} (ramp) and \textbf{3.54\kB{}} (adaptive-ROM) public ciphertexts at $n = 128$ under concrete 25--27-bit moduli
+by sharing over $\GF(2^{16})$ outside LWE, slicing 2-bit wraps or reconciling per-member seeds, and proving exact
+ternary key bounds via Ligero~\cite{ames2017ligero,ben2020proximity}.
 
 \para{Selective opening and QROM.} Result~\ref{res:late} is receiver selective opening, which standard IND-CPA security
 does not imply~\cite{bellare2011standard} and which follows in the ROM from non-committing wrap
@@ -1092,8 +1215,9 @@ as an answer to pending transaction privacy; and a bound for share-and-encrypt a
 adaptively after the ciphertext, in both the classical ROM and (via direct $\mathrm{K\text{-}PKE}$ O2H) the QROM.
 \emph{New:} the machine-checked Isabelle/CryptHOL proofs; Reed--Solomon code-indexed schedules closing same-slot
 twin-block equivocation under stock ML-KEM and collision resistance; the $t \le n - 2f$ reveal-optionality bound for
-possession-voted private delivery; and Construction~S with zero-slack Ligero key proofs, 3-ternary masks and prepaid
-one-keyset-per-slot \texttt{Void} disputes.
+possession-voted private delivery; and Construction~S with zero-slack Ligero key proofs, 3-ternary masks, reconciled
+10-byte wraps for adaptive opening, prepaid one-keyset-per-slot \texttt{Void} disputes and a succinct proof in their
+place for large committees, with its algebra machine-checked in Lean~4.
 Among published papers and preprints other than the companion papers, we know of no earlier machine-checked
 security proof of a threshold encryption or threshold decryption scheme, with or without joint setup. The nearest machine-checked work is on
 other threshold primitives: EasyCrypt proofs for stake-based threshold multisignatures under adaptive
@@ -1125,10 +1249,14 @@ threshold scheme.
 \para{Scope of the secrecy proofs.} The Isabelle/CryptHOL theorems (\isa{Consensus\_Release\_A}) are in the classical
 random-oracle model for an abstract KEM; under post-ciphertext corruption the mechanized statements fix the policy or a
 one-shape family (the per-(key, position) bound used by Proposition~1 is argued on paper, and the QROM bound~\eqref{eq:qrom}
-is proved on paper in Appendix~\ref{app:qrom}). In Construction~S, the Ligero registration proof and 3-ternary
-one-release bound are paper/estimator results; encryption secrecy reduces via centered subgaussian replenishment
-(Lemma~CSR) for static release schedules in the 4-byte ramp mode and in the ROM (loss $n \cdot q_H$) in the 48-byte
-wrap mode, while a loss-free adaptive selective-opening reduction for 4-byte ramp wraps remains an open problem.
+is proved on paper in Appendix~\ref{app:qrom}). In Construction~S, the Lean~4 theorems of Result~\ref{res:srpw} are
+algebraic lemmas, not a security proof: the Ligero registration proof, the 3-ternary one-release bound, Lemma~CSR, the
+spectral bound behind the 10-byte wrap and the soundness of the succinct proof are paper or estimator results.
+Encryption secrecy reduces via centered subgaussian replenishment (Lemma~CSR) for static release schedules in the 4-byte
+ramp mode, and in the random-oracle model for adaptive opening in the 10-byte mode, which hides the key from $t - 8$
+shares and not from $t - 1$ (the 48-byte wrap does, at 8,240\,B for $n = 128$). An adaptive selective-opening reduction
+for 4-byte ramp wraps without the $\binom{n}{|O|}$ loss remains an open problem, as does any bound for Construction~S
+against quantum random-oracle queries.
 
 \para{Keys that decapsulate before release.} A member's key in Section~\ref{sec:scheme} never decapsulates before its
 seed is public, and needs IND-CPA security. Keys for summed release, pads, private delivery and recipient mode
@@ -1139,13 +1267,17 @@ recipient mode have machine-checked classical statements; pads and private deliv
 \para{The mempool.} Private delivery's half-slot point-to-point fan-out was not tested over a wide-area network, and
 the prototypes abstract away fork choice. In Construction~S, pre-reserving one keyset's gas (2.21\,M gas at $n = 128$,
 8.78\,M at $n = 512$) requires block capacity for one 55.2--219.6\kB{} keyset whenever an attacker pays to spoil a
-ticket; above $n \approx 250$, replacing that keyset by a succinct non-zero-knowledge re-encryption proof ($\approx 114$\kB{})
-is preferable and not yet built.
+ticket. The succinct proof that replaces the keyset is built and is not zero-knowledge. It is shorter than the keyset
+only for large committees and few voided tickets (532--589\kB{} against 877\kB{} at $n = 2{,}048$ for one ticket, and
+184--191\kB{} against 55.2\kB{} at $n = 128$), and it takes 7.8--9.4\,s to produce at $n = 2{,}048$ with a
+multi-threaded prover (single runs on a laptop with other work running). It saves nothing for a validator without the
+pair directory, which needs all $n$ Merkle-opened columns to check it where the directory-free witness needs $n - t$
+and already contains the keyset.
 
 \para{Reproducibility and disclosure.} The companion archive contains the Rust library and the mempool prototype
 with their tests, mutation runners, measurement programs and saved outputs, the scripts for the arithmetic in the
-text, the Isabelle theories with their session file, the Python reference vectors, and the reports and audits that
-this paper draws on. Under the IACR Policy on the Use of Artificial Intelligence Tools, this article is designated \textbf{Predominantly AI-generated work}: AI systems (Anthropic Claude, Google Gemini and OpenAI Codex) performed the bulk of the technical derivations, mechanized Isabelle/CryptHOL theories, Rust implementations, internal audits and drafting under Ember Arlynx's problem formulation, architectural direction and critique. Ember Arlynx takes full responsibility for the work's content and integrity. This preprint has not undergone external peer review or a
+text, the Isabelle theories with their session file, the two Lean~4 modules of Result~\ref{res:srpw} as source, the
+Python reference vectors, and the reports and audits that this paper draws on. Under the IACR Policy on the Use of Artificial Intelligence Tools, this article is designated \textbf{Predominantly AI-generated work}: AI systems (Anthropic Claude, Google Gemini and OpenAI Codex) performed the bulk of the technical derivations, mechanized Isabelle/CryptHOL theories, Rust implementations, internal audits and drafting under Ember Arlynx's problem formulation, architectural direction and critique. Ember Arlynx takes full responsibility for the work's content and integrity. This preprint has not undergone external peer review or a
 production security audit, and the software must not be used to protect anything of value.
 
 {\footnotesize

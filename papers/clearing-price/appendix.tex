@@ -299,7 +299,131 @@ $\mathsf{SETTLE}$ payout when resolved and listed, every pool transaction preser
 uniquely via $\mathsf{SETTLE}$ (within its limit order at certified $\ps$) or note-read $\mathsf{REFUND}$.
 \end{thm}
 
-\subsection{Machine-checked statements}\label{app:isabelle}
+\subsection{Unimodular order language, equilibrium certificate, and ledger model}\label{app:lean}
+
+The three theorems of this subsection are machine-checked in the Lean~4 module \texttt{PanZk.Bushel.UnimodularClearing}
+(Table~\ref{tab:lean}). The module uses integers, lists, and determinants defined by cofactor expansion along the first
+row; it imports no library of linear algebra.
+
+\begin{thm}[total unimodularity of interval baskets]\label{thm:tu}
+Call an integer column a \emph{network column} if its entries lie in $\{-1, 0, 1\}$ and it has at most one $+1$ and at
+most one $-1$.
+(a)~For every $n$, an $n \times n$ integer matrix whose columns are all network columns has determinant $-1$, $0$ or
+$1$.
+(b)~Let $K, m \ge 0$, let $g_1 < \dots < g_m$ be goods, and let $b_1, \dots, b_m$ be baskets, each a single good, the
+complete set, or an interval $[l, r]$; a basket that names a good outside $0,\dots,K-1$ has the zero indicator. Then
+the matrix $(\ind{g_i \in b_j})_{i,j}$ has determinant $-1$, $0$ or $1$.
+(c)~$\det\bigl(\begin{smallmatrix}1 & 1\\ -1 & 1\end{smallmatrix}\bigr) = 2$.
+\end{thm}
+\begin{proof}
+(a)~By induction on $n$ with the three cases of Section~\ref{sec:unimodular}; the case of a column with one nonzero
+entry needs the determinant's invariance, up to sign, under moving a row to the top, which is proved from multilinearity
+and the vanishing of a determinant with two equal rows. (b)~Subtracting each row from the next preserves the
+determinant and maps every column of consecutive ones on the chosen rows to a network column; then~(a) applies.
+(c)~By evaluation.
+\end{proof}
+
+\begin{thm}[soundness of the equilibrium certificate]\label{thm:cert}
+An order $o$ has a basket $b_o$ as in Theorem~\ref{thm:tu}, a side, and a list of tiers $(\lambda_t, c_t)$ of limit
+price and quantity; $q_o = \sum_t c_t$, $u_o(z)$ is the value of filling the tiers in listed order with $z \le q_o$
+units, and $f_o(\beta) = \sum_t c_t\max(0, \lambda_t - \beta)$. For prices $p$, the basket price is
+$\beta_o = \sum_{k \in b_o} p_k$. The supply of good $k$ at set flow $y$ is $S_k(y) = E_k + \sum_{o\ \mathrm{sells},\,k \in b_o} q_o + y$
+for external supply $E$. A certificate $(p, x, \hat{f}, y, d)$ is \emph{accepted} for a book, $E$, and an optional
+facility $(R_s, U)$ if $K > 0$; $p_k \ge 0$ and $d_k > 0 \Rightarrow p_k = 0$ for every good; $y = 0$ without a
+facility, and otherwise $R_s \ge 0$, $|y| \le U$, $y < U \Rightarrow \sum_k p_k \le R_s$, and
+$y > -U \Rightarrow \sum_k p_k \ge R_s$; for every order, $b_o$ names only goods below $K$, $x_o \le q_o$,
+$\hat{f}_o = f_o(\beta_o)$, and $u_o(x_o) - x_o\beta_o = \hat{f}_o$; and for every good, $S_k(y) \ge 0$ and
+$\sum_{o:\,k \in b_o} x_o + d_k = S_k(y)$. Then:
+(a)~$u_o(z) - z\beta \le f_o(\beta)$ for every tier list, every $\beta$, and every $z \le q_o$, with equality attained
+by the greedy fill when limits are non-negative and non-increasing;
+(b)~for an accepted certificate, $u_o(z) - z\beta_o \le u_o(x_o) - x_o\beta_o$ for every order and every $z \le q_o$;
+$y'(\sum_k p_k - R_s) \le y(\sum_k p_k - R_s)$ for every $|y'| \le U$; $p_k d_k = 0$ for every good; and
+$\sum_o u_o(x_o) = \sum_k p_k S_k(y) + \sum_o f_o(\beta_o)$;
+(c)~for an accepted certificate and any fills $x'$ with $x'_o \le q_o$ and $\sum_{o:\,k \in b_o} x'_o \le S_k(y)$ for
+every good, $\sum_o u_o(x'_o) \le \sum_o u_o(x_o)$;
+(d)~if $(p, x, \hat{f}, y, d)$ and $(p', x', \hat{f}', y', d')$ are accepted for the same book, supply, and facility,
+then so is $(p, x', \hat{f}'', y', d')$ with $\hat{f}''_o = f_o(\beta_o)$ at $p$; and if the first carries a list of
+tight constraints, each leaving a prefix node already reached from node $0$, that reaches every node $0,\dots,K$, then
+$\sum_{k<j} p_k \le \sum_{k<j} p'_k$ for every $j \le K$.
+\end{thm}
+\begin{proof}
+(a)~is Fenchel--Young for a piecewise-linear function, by induction on the tiers. (b)~follows from~(a) and the
+acceptance conditions; the welfare identity is the sum of the per-order equalities with
+$\sum_o x_o\beta_o = \sum_k p_k(S_k(y) - d_k)$ and $p_k d_k = 0$. (c)~sums~(a) at $p$ over the orders and uses
+$p_k \ge 0$. (d)~Weak duality at $p$, applied to the second
+allocation, is an equality by the two welfare identities, so each of its terms is tight: every order of the second
+allocation is a best response at $p$, its unsold goods have price zero at $p$, and its set flow is optimal at $p$,
+which is the exchange. Each tight constraint of the witness is a difference constraint on prefix sums that $p'$ also
+satisfies, by the exchange, and summing along the path from node $0$ gives the bound.
+\end{proof}
+
+\begin{thm}[ledger conservation, exits, and the $>f$ boundary]\label{thm:ledger}
+A ledger state is a list of notes, a set of spent positions, a status per batch (open, posting, resolved with a price
+and a list, or dead), and a vault per asset. A note is ordinary, with an asset, an amount, and an owner, or a deposit,
+with its own asset and amount and its terms $(b, L, q, \varsigma, \mathit{holder}, \omega)$. The steps are: shield;
+deposit, which splits an unspent ordinary note while batch $b$ is open; post a result before $T_{\mathrm{res}}$;
+resolve before $T_{\mathrm{res}} + T_{\mathrm{post}}$; mark dead, at the deadline of the batch's current status or on a
+certified stop, and never after resolution; settle, for an unspent deposit that is listed in its resolved batch and
+holds exactly its worst-case collateral $w(L, q, \varsigma)$ in asset $A(\varsigma)$; and refund, for an unspent
+deposit whose batch is dead, or resolved without listing it, or resolved while it lacks that collateral. The claim of a
+deposit is its payout if it could settle and its own face otherwise.
+(a)~If every resolve step lists distinct, unspent deposits of its batch that hold their worst-case collateral, with
+fills $x_o \le q_o$, a buyer filled only at $\ps \le L_o$, and $\sum_o \delta_o = 0$, then in every state reachable
+from the empty ledger and for every asset the claims of the unspent notes sum to the vault.
+(b)~Every refund step appends exactly one ordinary note with the deposit's own asset and amount; and no settle step
+exists for a deposit whose asset and amount differ from its worst-case collateral.
+(c)~If no confirmed reservation naming a deposit is held by anyone but the holder in its terms, then the holder's
+confirmed slot is among the admitted slots regardless of how many other reservations name the deposit before it.
+(d)~At any time from $T_{\mathrm{res}} + T_{\mathrm{post}}$ on, every unspent deposit can settle, or refund, or refund
+after one mark-dead step.
+(e)~Replace the resolve step by one that accepts every price and every list, and let settle pay the fill
+$x_o = q_o$ if $\ps < L_o$, $x_o = 0$ if $\ps > L_o$, and otherwise the listed value if it is at most $q_o$ and $0$ if
+not. Then every step from every state either leaves a given unspent deposit in place, or refunds its own asset and
+amount to $\omega$, or settles it with $x_o \le q_o$, $x_o > 0 \Rightarrow \ps \le L_o$,
+$x_o < q_o \Rightarrow L_o \le \ps$, a fill that maximizes $(\pi(L_o) - \pi(\ps))\,x$ over $x \le q_o$, and payouts
+equal to $(1 - \varsigma_o)\pi(L_o)q_o - \pi(\ps)\delta_o$ in money and $\varsigma_o u q_o + u\delta_o$ in goods without
+truncation; (d) holds unchanged; (a) holds on the runs whose lists are fixed points of the fill rule and satisfy the
+conditions of~(a); and there is a run with one buyer, no seller, and $\ps < L_o$ after which the claims in goods exceed
+the vault.
+\end{thm}
+\begin{proof}
+(a)~By induction on the run with the invariant that spent positions are in range, using the accounting of
+Section~\ref{sec:solvency}: only resolve changes claims without moving tokens, by $-\pi(\ps)\sum_o\delta_o$ in money
+and $u\sum_o\delta_o$ in goods. (b)--(e)~By case analysis on the step relation; for~(e), on runs with fixed-point and
+netted lists every step of the altered ledger is a step of the original one.
+\end{proof}
+In the terms of the model, a deposit's holder and payout owner are public keys named by number, the hypothesis
+of~(c) is the admission rule that $\mathsf{BIND}$ enforces, and a note is named by its position. The commitments,
+nullifiers, and Merkle paths of the implemented ledger, and the hiding of amounts, are outside the model and are covered
+by Lemma~\ref{lem:bind} and Theorem~\ref{thm:settle}.
+
+\begin{table*}[t]
+\caption{Machine-checked theorems of the Lean~4 module \texttt{PanZk.Bushel.UnimodularClearing}. Every theorem listed
+is under the module's closing axiom check, which admits only the three axioms of Lean's standard library.}\label{tab:lean}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}>{\RR}p{2.6cm}>{\RR}p{7.4cm}>{\RR}X@{}}
+\toprule
+Statement & Machine-checked theorems & Mathematical content \\
+\midrule
+Theorem~\ref{thm:tu} & \lean{network\_incidence\_det\_tu}, \lean{interval\_complete\_set\_tu}, \lean{ann\_bo\_not\_tu}, \lean{witness\_interval\_complete\_set\_4x4} &
+  Determinant $-1$, $0$ or $1$ for network columns of every size and for every square submatrix of interval, single-good, and complete-set baskets; determinant $2$ for Ann/Bo; a $4 \times 4$ instance \\
+\addlinespace[2pt]
+Theorem~\ref{thm:cert}(a)--(c) & \lean{fenchel\_young\_le}, \lean{fenchel\_young\_tight}, \lean{basketPrice\_eq\_prefix\_diff}, \lean{venue\_maximizes\_profit}, \lean{walrasian\_certificate\_sound}, \lean{walrasian\_welfare\_optimal}, \lean{witness\_walrasian\_k3\_equilibrium} &
+  Fenchel--Young inequality and its tightness; basket price as a difference of prefix sums; venue optimality; certificate soundness and welfare optimality; an accepted $K = 3$ certificate with a facility \\
+\addlinespace[2pt]
+Theorem~\ref{thm:cert}(d) & \lean{equilibrium\_exchange}, \lean{tight\_demand\_interval}, \lean{least\_prefix\_witness\_sound}, \lean{witness\_mixed\_alt\_has\_no\_least\_prefix\_witness} &
+  Exchange of prices between certificates; a tight fill lies in the demand interval; least prefix sums from a tight-arc witness; a second equilibrium of one book that admits no witness \\
+\addlinespace[2pt]
+Theorem~\ref{thm:ledger}(a)--(d) & \lean{payout\_accounting\_identity}, \lean{settle\_refund\_conserves\_value}, \lean{cs1\_no\_refund\_or\_settle\_minting}, \lean{cs2\_squatter\_cannot\_block\_honest\_holder}, \lean{cs3\_no\_dead\_batch\_lockup}, \lean{witness\_settle\_refund\_run} &
+  Exact payouts; per-asset conservation on every run with valid netted lists; refunds of the deposit's own face and no settlement without collateral; admission of the holder's slot; an exit for every deposit after the deadline; a concrete run \\
+\addlinespace[2pt]
+Theorem~\ref{thm:ledger}(e) & \lean{corrupt\_committee\_individual\_trader\_safe}, \lean{corrupt\_committee\_exit\_always\_enabled}, \lean{mismatched\_deposit\_cannot\_settle\_but\_refunds}, \lean{netted\_corrupt\_run\_conserves\_value}, \lean{witness\_corrupt\_committee\_breaks\_conservation} &
+  Limit-respecting settlement and exit liveness when resolution is unconstrained; conservation when lists net, and a run on which it fails when they do not \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Machine-checked statements in Isabelle}\label{app:isabelle}
 
 \begin{table*}[t]
 \caption{Machine-checked theorems in the 18-theory Isabelle/CryptHOL session \isa{Function\_Release}. Theory names
@@ -394,7 +518,7 @@ Coupled $K=8, T=256, R_s=200$ & bisection & 8 & 96 & 3,169 / 33,745 & 116.5 & 32
 
 \begin{table}[t]
 \caption{Per-order sizes at $n = 100$ with $1{,}000$ reservations sharing one block (\emph{measured} for clearing,
-\emph{estimated} for the unbuilt settlement extension).}\label{tab:size}
+\emph{estimated} for the settlement proof and list encodings, whose circuits and wire format are not built).}\label{tab:size}
 \footnotesize
 \begin{tabularx}{\columnwidth}{@{}>{\RR}Xrr@{}}
 \toprule

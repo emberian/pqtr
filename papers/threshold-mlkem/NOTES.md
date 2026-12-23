@@ -51,6 +51,21 @@ Tests named by what they show (all in `PQTR/crates/pqtr-mpc/src/`):
 - wrong shares hidden together: `wrong_votes_that_hide_together_cost_a_draw_and_each_multiplicity_has_eight`,
   `hidden_wrong_votes_that_decode_to_another_polynomial_are_drawn_again`.
 
+Sparse dealing (Section 7, "Committees above n = 2,000"; Appendix B.2; limitation 4), added 23 December. The crate
+is `PQTR/crates/pqtr-sparse`; its state is section 5 of `PQTR/crates/pqtr-sparse/HANDOFF-SPARSE.md`, which
+supersedes the sections before it.
+| Paper | Source |
+|---|---|
+| n + ℓ <= 3,329 over GF(3329); 11,082,240 nonzero points of GF(3329^2), order 2^9 · 3^2 · 5 · 13 · 37, 3 bytes a share | `PQTR/crates/pqtr-sparse/src/packed_kem.rs` (module text, `FP2_MUL_ORDER`, `Fp2`); test `fp2_generator_order_codec_and_vandermonde_extraction`; `PQTR/docs/threshold-mlkem-checks/sparse_kem.out` |
+| Bluestein evaluation as one convolution of length n + 2D modulo a 61-bit NTT prime | `PQTR/crates/pqtr-sparse/src/packed_kem.rs` (`BluesteinFp2Domain`, `Q_LIFT61`); test `fp2_bluestein_matches_horner_and_fast_lagrange_interpolates_packed_slots` |
+| the cohort of the key-generation path is the one sized for extraction (`vandermonde_cohort_params`), not the cohort of 390 of the signing pools (`cohort_params`) | `SparsePackedKemCost` and `SparsePackedKemSession` in `PQTR/crates/pqtr-sparse/src/packed_kem.rs`, read on 23 December after the crate's last change |
+| expected dealers, corrupt-winner bound t, yields (3,242.0, 1,528, 1,714 and 64 at n = 100,000) and every entry of Table 11 | `PQTR/docs/threshold-mlkem-checks/sparse_kem.py`, output `PQTR/docs/threshold-mlkem-checks/sparse_kem.out`: it follows `vandermonde_cohort_params` (`PQTR/crates/pqtr-sparse/src/sortition.rs`) and `SparsePackedKemCost` line by line, reads the constants from the sources, and asserts that it equals what the crate's benchmark `PQTR/crates/pqtr-sparse/examples/sparse_bench.rs` printed (sections 2.1 and 5.4 of `HANDOFF-SPARSE.md`: the cohorts, and 921.6, 1,220.4, 1,424.7 B with factors 2.6, 7.0, 36.2). The silent column and the rows n = 100 and n = 2,000 are printed by the script only |
+| the session the crate executes, its degree test (3329^-12 < 2^-140), what is rejected | `PQTR/crates/pqtr-sparse/src/packed_kem.rs` (module text; `verify_packed_check`, `reconstruct_packed_slots`, `vandermonde_extract_fp2`); tests `sparse_packed_session_deals_checks_extracts_and_reconstructs`, `packed_check_rejects_bad_dealers_bad_envelopes_and_bad_openings` |
+| the runs at n = 64 and n = 256 (60 and 196 dealers, 39 and 111 sharings, 312 and 2,073 ms, 15,540 and 63,308 B, 15,528 and 16,051 B) | last table of section 5.4 of `HANDOFF-SPARSE.md`, printed by `sparse_bench` |
+| 23.9 ms at n = 100,000, and 0.49, 2.35, 5.30 ms; "within 4 %" | sections 2.2 and 5.4 of `HANDOFF-SPARSE.md` (single thread; the machine is an Apple M2 Max). A run of an earlier build of the benchmark on the same machine under heavier load gave 75.7 ms at n = 100,000 |
+| what the crate assumes (the ticket shuffle, delivery that hides the dealer, one process, no dispute path) | `PQTR/crates/pqtr-sparse/README.md`, "Assumed or modelled"; section 5.5 of `HANDOFF-SPARSE.md` |
+| the Lean statements in limitation 4 | `anonymous_sortition_128bit_survivor_bound`, `rank_closed_cut_128bit_survivor`, `binTailW_chernoff` of the Lean 4 module `PanZk.Bushel.SparseDealing` (workshop repository, `panzk/lean/PanZk/Bushel/SparseDealing.lean`), statements read on 23 December; the file has no `sorry`. It has no certificate for the corrupt-winner tail at the thresholds of this cohort, and no theorem about the extraction or the Bluestein evaluator; the paper says so |
+
 Theorems. Every name in typewriter in `main.tex` and `appendix.tex` was looked up in `CR/isabelle/` on
 22 December and its statement read. What ties models to code is `PQTR/docs/CONFORMANCE.md`, sections "Threshold
 release over GF(3329)" and "Key bits and the shared z".
@@ -94,3 +109,6 @@ The old draft (`old/main-2026-12-22.tex`) keeps the text. A reader who looks for
   added (Table 3 says so).
 - The staged game for corruption between the rounds of an attempt is not built; Theorem A.16 is proved on paper.
 - The packed session as an instance of the theorem for ℓ keys: written, two proof steps failing.
+- The dense column of Table 11 is the model's, not a measurement; no dense session can run above n + ℓ = 3,329.
+- `sparse_kem.out` and the benchmark's output are of the working tree of 23 December; `sparse_bench` saves no
+  output file. Both are to be run again at the commit archived.

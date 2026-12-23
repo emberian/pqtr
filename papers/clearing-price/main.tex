@@ -4,6 +4,7 @@
 \usepackage[utf8]{inputenc}
 \usepackage{amsmath,amsthm}
 \usepackage{newtxtext,newtxmath}
+\usepackage{textcomp}
 \usepackage{microtype}
 \usepackage{booktabs,array,tabularx}
 \usepackage{enumitem}
@@ -56,6 +57,7 @@
 \newcommand{\kB}{\,kB}
 \newcommand{\MB}{\,MB}
 \newcommand{\isa}[1]{\texttt{\small #1}}
+\newcommand{\lean}[1]{{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}}
 \newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
 \newcommand{\RR}{\raggedright\arraybackslash}
 \newcommand{\rpart}[1]{\par\smallskip\noindent\emph{#1}\ }
@@ -87,12 +89,17 @@ $\min(\Bge(\ps),\Ale(\ps))$, while an inside-MPC $O(\sqrt{B})$ block search over
 every fill before opening and closes multi-unit sandwich leakage; in certified unit-order mode, pre-committed beacon
 sharings weight an $\F_{8191^{13}}$ equilibrium check ($2^{-169}$ soundness error, 22\,B per validator). Extending to
 multiple goods on Baldwin and Klemperer's unimodular demand boundary, we clear $K$ conversion-coupled books by a scalar
-threshold search over minted complete sets whose counterfactual base prices are counted under shares, and design a
-shielded JoinSplit settlement protocol with recursive Legendre--Fenchel duality certificates. Price optimality,
-side-aware volume maximization, telescoped clamping, and single-good protocol security are machine-checked in
-Isabelle/CryptHOL, with coupled markets, preprocessing, adaptive corruption, quantum random-oracle bounds, and
-settlement proved on paper. At $n = 100$, $1{,}000$ unit orders, and $256$ levels, each validator sends $539.7$\kB{}
-($561.4$\kB{} certified) for one good and $7.1$--$9.5$\MB{} across $8$ coupled goods, with $94$\,B per order on chain.\par}
+threshold search over minted complete sets whose counterfactual base prices are counted under shares. For settlement
+we give a shielded JoinSplit ledger and a Legendre--Fenchel duality certificate that is verified in time linear in the
+number of orders and goods, so that neither the solver nor the committee is trusted for the optimality of prices and
+fills. Price optimality, side-aware volume maximization, telescoped clamping, and single-good protocol security are
+machine-checked in Isabelle/CryptHOL. Total unimodularity of single-good, interval, and complete-set orders, soundness
+and welfare optimality of the certificate, and per-asset vault conservation of the settlement ledger are machine-checked
+in Lean~4 and implemented; coupled-market privacy, preprocessing, adaptive corruption, quantum random-oracle bounds, and
+settlement privacy are proved on paper. At $n = 100$, $1{,}000$ unit orders, and $256$ levels, each validator sends
+$539.7$\kB{} ($561.4$\kB{} certified) for one good and $7.1$--$9.5$\MB{} across $8$ coupled goods, with $94$\,B per
+order on chain; the equilibrium of $4{,}000$ orders over $32$ goods is solved in $50$\,ms and its certificate verified
+in $0.1$\,ms.\par}
 \vspace{2.5ex}
 }]
 
@@ -132,9 +139,11 @@ volume while characterizing what an exact price inherently reveals. Section~\ref
 order submission, multi-way digit search, the inside-MPC $O(\sqrt{B})$ telescoped block-search clamp that closes
 multi-unit sandwich leakage, and the $\F_{8191^{13}}$ equilibrium certificate. Section~\ref{sec:multigood} characterizes
 the unimodular multi-good demand boundary and extends leak-free clearing to complete-set conversion markets and
-capacity-limited transmission trees. Section~\ref{sec:settlement} designs shielded note-pool settlement and recursive
-Legendre--Fenchel duality certificates that remove committee trust for price correctness. Sections~\ref{sec:proved}
-to~\ref{sec:limits} state all formal results, measured costs, related work, and limitations.
+capacity-limited transmission trees. Section~\ref{sec:settlement} gives the shielded note-pool settlement ledger and
+the Legendre--Fenchel duality certificate that removes committee trust for price correctness; the ledger and the
+certificate verifier are implemented, and conservation of the ledger, soundness of the certificate, and unimodularity of
+the order language are machine-checked in Lean~4. Sections~\ref{sec:proved} to~\ref{sec:limits} state all formal
+results, measured costs, related work, and limitations.
 
 \section{Single-good format, maximal-volume crossing, and price leakage}\label{sec:price}
 
@@ -472,9 +481,35 @@ cumulative claims $c_k = \ind{\text{outcome} \le k}$, each interval basket $c_j 
 edge $e_j - e_{i-1}$ on a network matrix, and adjoining any further primitive vector in $[-3,3]^3$ or $[-2,2]^4$
 destroys unimodularity (Table~\ref{tab:markets}).
 
+\para{Why consecutive ones force determinant $0$ or $\pm 1$.} Write the order language as a matrix with one row per
+good, in outcome order, and one column per basket: a single claim, a contiguous range, and the complete set each put
+one unbroken run of ones in their column. Subtracting from every row the row above it preserves the determinant and
+replaces a run on rows $l,\dots,r$ by a single $+1$ in row $l$ and a single $-1$ in row $r+1$ (none if the run reaches
+the last row), so every column becomes one arc of a directed graph whose nodes are the rows. A square matrix of arcs
+has determinant in $\{-1, 0, 1\}$ by induction on its size: a zero column gives $0$; a column with a single nonzero
+entry is expanded along, leaving a smaller matrix of arcs; and if every column carries both a $+1$ and a $-1$, the rows
+sum to the zero vector. Deleting goods or baskets keeps the structure, because a run restricted to a subset of the rows
+is still a run in that subset's order. Every square submatrix of the demand matrix therefore has determinant $-1$, $0$
+or $1$ for any number of goods, which is total unimodularity of interval and network
+matrices~\cite[\S19.3]{schrijver1986theory}; Ann's either-or normal $(1,-1)$ has entries of both signs, is not a run,
+and with Bo's complete set gives determinant $2$. Both facts are machine-checked in Lean~4 for every $K$ and every
+$m \times m$ submatrix (Result~\ref{res:cert}; \lean{network\_incidence\_det\_tu},
+\lean{interval\_complete\_set\_tu}, \lean{ann\_bo\_not\_tu}).
+
+The same differencing makes whole-unit clearing of this language a network problem. Taking differences of the
+per-good clearing equations turns welfare maximization into a minimum-cost flow on the \emph{prefix network} with nodes
+$0,\dots,K$: an order for basket $[l, r]$ is an arc $l \to r+1$ whose capacity is its quantity and whose cost is minus
+its limit, free disposal of good $k$ is an arc $k \to k+1$ of cost zero, and minting or merging a complete set is an
+arc between $K$ and $0$ at cost $\pm R_s$. An integral optimal flow is an allocation in whole units, and integral
+optimal node potentials $\Phi_j$ are the cumulative prices $p_0 + \dots + p_{j-1}$. Our reference solver
+(\texttt{solve\_unimodular\_equilibrium}) computes both in exact integer arithmetic. It works on an opened book: it is
+the computation that the certificate of Section~\ref{sec:semvm} checks, whereas the protocols of
+Sections~\ref{sec:coupled} and~\ref{sec:trees} find an equilibrium of such a book under shares, without opening it.
+
 \begin{table}[t]
 \caption{Multi-good market structures on and across the unimodular boundary ($n = 100$, $1{,}000$ unit orders,
-$T = 256$ levels unless noted).}\label{tab:markets}
+$T = 256$ levels unless noted). Unimodularity of the first and third rows is machine-checked for every $K$
+(Result~\ref{res:cert}).}\label{tab:markets}
 \footnotesize\setlength{\tabcolsep}{3.5pt}
 \begin{tabularx}{\columnwidth}{@{}>{\RR}p{0.36\columnwidth}c>{\RR}X@{}}
 \toprule
@@ -574,8 +609,12 @@ note before reserving a slot and proves off-chain ($\mathsf{BIND}$) that $n$ sal
 polynomial pair encoding the same order as its public masked difference $\Delta_o$; once $2f+1$ validators check their
 own leaves, $f+1$ honest confirmations pin both polynomials without adding a single gate to the MPC clearing.
 
-We specify this shielded settlement layer as a formal protocol design and security proof (Result~\ref{res:settle}; the
-$\mathsf{BIND}$ and $\mathsf{SETTLE}$ circuits and bridge verifier are not implemented). The underlying pool stores all
+The settlement layer is specified below and implemented as a reference ledger (crate \texttt{pqois-clearing}): note
+commitments, the 184-byte terms, the $\mathsf{BIND}$, $\mathsf{SETTLE}$ and $\mathsf{REFUND}$ relations as executable
+predicates over public input and witness (\texttt{verify\_bind\_relation}, \texttt{verify\_settle\_relation},
+\texttt{verify\_refund\_relation}), slot admission, the live list, and the per-asset conservation check. Compiling
+$\mathsf{BIND}$ and $\mathsf{SETTLE}$ into zero-knowledge circuits and building the bridge verifier remain to be done,
+so the proof sizes quoted below are estimates (Result~\ref{res:settle}). The underlying pool stores all
 assets in one depth-12, 4-ary Merkle tree of commitments
 $\mathsf{note5Commit}(A, w, \omega, \mathsf{app\_tag}, s)$ hashed in one 135-byte TurboSHAKE256 block; standard
 2-in-2-out JoinSplits enforce $\mathsf{app\_tag} = 0$ on inputs and hide the asset whenever public withdrawal and fee
@@ -627,7 +666,9 @@ that close all three attacks, while characterizing the exact $f$-threshold solve
 \item \emph{Explicit live-deposit list $M_b$.} Anyone posts the entries of $M_b$ ($\approx 38$\,B per live slot, $38$\kB{}
   for $1{,}000$ orders) checked against $h(M_b)$ before deadline $T_{\mathrm{res}} + T_{\mathrm{post}}$ to mark $b$
   \emph{resolved}; otherwise $b$ becomes \emph{dead}. Lookup in $M_b$ guarantees that \emph{every} deposit has exactly
-  one valid exit ($\mathsf{SETTLE}$ if resolved and listed, $\mathsf{REFUND}$ otherwise) against an arbitrary committee.
+  one valid exit against an arbitrary committee: $\mathsf{SETTLE}$ if its batch is resolved and it is listed with its
+  worst-case collateral, and $\mathsf{REFUND}$ otherwise, including when a committee lists a deposit that never passed
+  $\mathsf{BIND}$.
 \item \emph{Exact $f$-threshold solvency boundary.} With $\le f$ corrupt validators, $f+1$ honest confirmers and signers
   enforce $\sum_o \delta_o = 0$, preserving exact per-asset vault conservation (Result~\ref{res:settle}). Above $f$
   corrupt validators, an honest trader still trades strictly within its own limit order at the certified $\ps$, but pool
@@ -636,6 +677,31 @@ that close all three attacks, while characterizing the exact $f$-threshold solve
   $\pi(N-1)$ money via $\mathsf{SETTLE}$ with $\delta_0 = -1$ against unpaid vault reserves. Bounding damage above $f$
   without homomorphic note commitments requires public per-batch vaults that disclose the multiset of $\delta_o$.
 \end{itemize}
+
+\para{Why conservation reduces to netting.} Assign every unspent note a claim per asset: an ordinary note claims its
+face; a deposit claims its own face $(A, w)$ until its batch is resolved with the deposit in $M_b$ and holding its
+worst-case collateral, and its $\mathsf{SETTLE}$ payout from then on. Shielding adds the same amount to a vault and to
+the claims. A deposit splits a note, $\mathsf{SETTLE}$ and $\mathsf{REFUND}$ replace a deposit by ordinary notes of
+exactly its claim, and marking a batch dead changes no claim. Resolution is the only step that moves claims without
+moving tokens: it replaces the faces of the listed deposits by their payouts, which changes total claims by
+$-\pi(\ps)\sum_o\delta_o$ in money and $u\sum_o\delta_o$ in goods. Per-asset conservation therefore holds along every
+run exactly as long as each resolved list nets, $\sum_o \delta_o = 0$, and the three invariants above are what remains
+true of a single deposit when it does not. We machine-check this on a ledger model with the seven actions shield,
+deposit, post result, resolve, mark dead, settle, and refund (Result~\ref{res:settle}): on every run whose resolved
+lists are distinct, collateralized, within each order's limit, and netted, the claims in every asset equal the vault
+(\lean{settle\_refund\_conserves\_value}); a refund returns the deposit's own $(A, w)$ whatever its terms say, and a
+deposit without its worst-case collateral cannot settle even when listed (\lean{cs1\_no\_refund\_or\_settle\_minting});
+reservations by other holders in front of the owner's slot do not keep that slot from being admitted
+(\lean{cs2\_squatter\_cannot\_block\_honest\_holder}); and after $T_{\mathrm{res}} + T_{\mathrm{post}}$ every unspent
+deposit has an enabled exit (\lean{cs3\_no\_dead\_batch\_lockup}). The boundary is checked from both sides. When the
+resolve step accepts any price and any list, $\mathsf{SETTLE}$ still reads the fill by a total rule---the whole
+quantity strictly in the money, nothing strictly out of it, and at $L_o = \ps$ the opened value if it is at most $q_o$
+and $0$ otherwise---so each step leaves a deposit untouched, refunds its own face, or settles it within its limit at
+the published price with exact payouts (\lean{corrupt\_committee\_individual\_trader\_safe}), and every deposit still
+has an exit after the deadline (\lean{corrupt\_committee\_exit\_always\_enabled}); conservation holds on such runs when
+the lists net (\lean{netted\_corrupt\_run\_conserves\_value}), and a concrete run with one buyer, no seller, and a
+price below the bid leaves claims in goods that the vault never received
+(\lean{witness\_corrupt\_committee\_breaks\_conservation}).
 
 \subsection{\texorpdfstring{Public price correctness via Legendre--Fenchel duality certificates}{Public price correctness via Legendre-Fenchel duality certificates}}\label{sec:semvm}
 
@@ -652,6 +718,37 @@ with equality if and only if every $x_o$ maximizes $u_o(x) - \langle p, x\rangle
 (or $\sum_o x_o = S + \ys\mathbf{1}$ with $\langle p, \mathbf{1}\rangle = R_s$ in coupled books). Competitive
 equilibrium is therefore an existential positive statement---no search trace or $T^K$ grid enters its verification!
 
+\para{The certificate and its linear-time verifier.} For a book of $M$ orders over $K$ goods in the interval-basket
+language, with valuations given as tiers of non-increasing limit price, a certificate consists of the prices $p$, the
+fills $x_o$, one claimed conjugate value $\hat{f}_o$ per order, the venue's set flow $y$, and the unsold quantity
+$d_k$ of each good. The verifier (\texttt{verify\_walrasian\_certificate}) checks three things. For each order,
+$\hat{f}_o$ equals $f_o$ evaluated at the order's basket price, and $u_o(x_o) - \langle p, x_o\rangle = \hat{f}_o$:
+since $u_o(x) - \langle p, x\rangle \le f_o(p)$ for every feasible $x$ (Fenchel--Young), the equality says that $x_o$
+is a best response, without enumerating alternatives. For each good, $p_k \ge 0$, demand plus $d_k$ equals supply, and
+$p_k d_k = 0$.
+For the venue, $y$ is within its bound and no admissible change of $y$ is profitable at $\sum_k p_k$ against $R_s$. A
+basket price is the difference of two prefix sums of $p$, and per-good demand is accumulated in a difference array, so
+the check costs $O(M + K)$ integer operations regardless of the number of price levels. We machine-check that every
+certificate satisfying these conditions is a Walrasian equilibrium of the book---individual optimality over all
+feasible integer fills, venue optimality, clearing with complementary slackness, and equality in~\eqref{eq:lyapunov}
+(\lean{walrasian\_certificate\_sound})---and that its allocation maximizes total welfare among all feasible integer
+allocations within the same supply (\lean{walrasian\_welfare\_optimal}). No hypothesis of either theorem refers to
+the party that produced the certificate, so a solver or committee that is corrupt in its entirety cannot have a
+non-equilibrium accepted.
+
+Equilibrium prices of a multi-good book are not unique, and because interval baskets are complements there is in
+general no componentwise least price vector. In the prefix coordinates $\Phi_j = p_0 + \dots + p_{j-1}$ the equilibrium
+prices are cut out by difference constraints $\Phi_u - \Phi_v \le c(u, v)$, one per residual arc of an equilibrium
+allocation, so they form a lattice with a least element: the price vector whose every prefix sum is minimal, which for
+$K = 1$ is the least clearing price of Section~\ref{sec:price}. The solver returns this vector with a witness of
+constraints that hold with equality and reach every node from node $0$; checking the witness costs $O(K)$
+(\texttt{verify\_least\_prefix\_witness}), and it is machine-checked that a certificate carrying such a witness has
+every prefix sum at most that of any other certificate for the same book (\lean{least\_prefix\_witness\_sound}, by the
+exchange property \lean{equilibrium\_exchange}: the prices of one equilibrium support the allocation of any other). The
+verifier does not require the least-prefix vector: every equilibrium price vector passes, so the lexicographically
+greatest one that the coupled protocol of Section~\ref{sec:coupled} opens is checked the same way, and the least-prefix
+vector is the canonical choice of the solver.
+
 Under a recursive zero-knowledge state-machine architecture (SemVM~\cite{arlynx2026whenmay}, where a hiding state turn
 proves in $\approx 32$\,ms into a $101$--$105$\kB{} proof verifying in $\approx 7$\,ms, amortizing to $344$\,B per call
 across $720$ calls, and circuit upgrades are gated by kernel-checked $\mathsf{VaultSafe}$ / $\mathsf{VaultLive}$
@@ -661,7 +758,11 @@ conservation floors),~\eqref{eq:lyapunov} removes trust in the committee for \em
   collaborative or committed-polynomial hiding proof that every admitted slot's fill $x_o$ lies in its demand correspondence
   at $\ps$ (and $\Dg(\ps - 1) > S$ when $\ps > 0$ for least-price uniqueness) together with $\sum_o \delta_o = 0$, the
   $f$-threshold solvency failure of Section~\ref{sec:solvency} disappears: a $>f$ coalition can read orders early, but
-  cannot certify an invalid clearing price or unbacked payout.
+  cannot certify an invalid clearing price or unbacked payout. For a single-good book the statement such a turn must
+  prove is implemented as an executable audit over the opened book (\texttt{audit\_cleared\_batch}): a posted
+  $(\mathsf{RES}_b, M_b)$ is accepted only if the fills that $\mathsf{SETTLE}$ will compute from it form the
+  least-price equilibrium with no external supply and no disposal, which implies $\sum_o \delta_o = 0$. Proving that
+  statement in zero knowledge over the validators' shares is not built.
 \item \emph{Trader-proved local optimality and the voiding trade-off.} Alternatively, each trader (or an agent holding
   its order opening) can prove $x_o \in \arg\max_x(u_o(x) - \langle\ps, x\rangle)$ privately while the cell's
   $\mathsf{VaultSafe}$ floor checks $\sum_o \delta_o = 0$, requiring zero cryptographic proof over validator shares. If
@@ -671,13 +772,15 @@ conservation floors),~\eqref{eq:lyapunov} removes trust in the committee for \em
 
 \section{Formal results}\label{sec:proved}
 
-Table~\ref{tab:status} summarizes all six formal results, separating machine-checked theorems in the Isabelle/HOL
+Table~\ref{tab:status} summarizes all seven formal results, separating theorems machine-checked in the Isabelle/HOL
 session \isa{Function\_Release} (built on CryptHOL~\cite{basin2020crypthol}, 18 theories including
-\isa{Function\_Release\_Clamp}, zero \texttt{sorry}) from paper proofs. Appendix~\ref{app:statements} gives the full
-mathematical and Isabelle statements.
+\isa{Function\_Release\_Clamp}, zero \texttt{sorry}) and in the Lean~4~\cite{demoura2021lean4} module
+\texttt{PanZk.Bushel.UnimodularClearing} (no \texttt{sorry}, and no axiom beyond the three of Lean's standard library)
+from paper proofs. Appendix~\ref{app:statements} gives the full mathematical statements with their Isabelle and Lean
+names.
 
 \begin{table}[t]
-\caption{Status of formal results across Isabelle/CryptHOL and paper proofs.}\label{tab:status}
+\caption{Status of formal results across Isabelle/CryptHOL, Lean~4, and paper proofs.}\label{tab:status}
 \footnotesize\setlength{\tabcolsep}{3.5pt}
 \begin{tabularx}{\columnwidth}{@{}r>{\RR}p{0.38\columnwidth}>{\RR}X@{}}
 \toprule
@@ -688,7 +791,8 @@ mathematical and Isabelle statements.
 \ref{res:correct} & Single-good correctness, robustness, and $\F_{8191^{13}}$ check & pre-clamp machine-checked (\isa{malicious\_correct}); clamp and $2^{-169}$ extension check proved on paper \\
 \ref{res:built} & Implemented preprocessing, channel, adaptive \& QROM bounds & product check machine-checked (\isa{product\_check\_sound}, \isa{word\_exact}); composition, adaptive, and QROM proved on paper \\
 \ref{res:coupled} & Coupled conversion books and transmission trees & proved on paper (Lemma~\ref{lem:tiling}, Theorem~\ref{thm:coupled}, Lemma~\ref{lem:link}) \\
-\ref{res:settle} & Shielded settlement privacy and $f$-threshold conservation & proved on paper for unbuilt design (Lemma~\ref{lem:bind}, Theorem~\ref{thm:settle}) \\
+\ref{res:cert} & Unimodular order language and equilibrium certificate & machine-checked in Lean~4 (Theorems~\ref{thm:tu} and~\ref{thm:cert}); existence of a certificate for every book on paper \\
+\ref{res:settle} & Shielded settlement privacy and $f$-threshold conservation & ledger conservation, exits, and the $>f$ boundary machine-checked in Lean~4 (Theorem~\ref{thm:ledger}); privacy and share binding proved on paper (Lemma~\ref{lem:bind}, Theorem~\ref{thm:settle}) \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -759,22 +863,53 @@ Result~\ref{res:privacy}.
 bids at high treewidth.
 \end{res}
 
-\begin{res}[shielded settlement design]\label{res:settle}
+\begin{res}[unimodular order language and equilibrium certificate]\label{res:cert}
+(a)~For every number of goods $K$, every choice of $m$ goods, and every $m$ baskets that are each a single good, a
+contiguous interval of goods, or the complete set, the $m \times m$ matrix of basket indicators has determinant $-1$,
+$0$ or $1$; the Ann/Bo matrix has determinant $2$. (b)~For every book of such orders, every external supply, and an
+optional complete-set facility, a certificate that satisfies the verifier's conditions of Section~\ref{sec:semvm} is a
+Walrasian equilibrium: every fill maximizes its order's utility net of payment over all feasible integer fills, the
+set flow maximizes the venue's profit within its bound, every good clears with unsold units only at price zero, and
+total welfare equals $\langle p, S\rangle + \sum_o f_o(p)$; moreover the certified allocation maximizes total welfare
+among all feasible integer allocations whose demand for each good does not exceed the same supply. (c)~The prices of
+one certificate support the allocation of any other certificate for the same book, and a certificate with a witness of
+tight constraints reaching every prefix node from node $0$ has each prefix sum of its prices at most that of any other.
+\rpart{Assumes.} Integer limits and quantities; valuations as lists of (limit, quantity) tiers, with (b) and (c)
+stated for the acceptance predicate \lean{CertValid} of the Lean development.
+\rpart{Does not cover.} Existence of a certificate for every book, which follows on paper from (a) by the
+Unimodularity Theorem~\cite{baldwin2019understanding} and which the solver constructs; equality of the Rust verifier
+and the Lean predicate, which is tested and not proved; which of several tied marginal orders is rationed; order
+languages outside interval baskets; and privacy, since a certificate contains every fill and is checked either by a
+party that holds the opened book or inside a hiding proof.
+\end{res}
+
+\begin{res}[shielded settlement]\label{res:settle}
 Under the shielded settlement design of Sections~\ref{sec:joinsplit}--\ref{sec:solvency}, off-MPC $\mathsf{BIND}$
 confirmations by $2f+1$ validators and on-chain $\mathsf{SETTLE}$ / note-read $\mathsf{REFUND}$ circuits over the
 explicit live list $M_b$ realize $\mathcal{F}_{\mathrm{settle}}$ against up to $f$ corrupt validators, hiding order
 side, quantity, limit, fill, and batch volume while preserving exact per-asset vault conservation. Against $>f$ corrupt
 validators, every honest deposit still exits cleanly within its limit order at the certified $\ps$ or refunds in full,
 while pool solvency in the market's two assets can fail by at most $BQ\,\pi(N-1)$ per batch unless price correctness is
-proved via Section~\ref{sec:semvm}.
+proved via Section~\ref{sec:semvm}. On the ledger model of Section~\ref{sec:solvency}, the following are
+machine-checked in Lean~4 (Theorem~\ref{thm:ledger}): per-asset conservation on every run whose resolved lists are
+valid and netted; that a refund returns the deposit's own face and that an under-collateralized deposit cannot settle;
+that reservations by other holders do not block the owner's slot; that every unspent deposit has an exit after the
+posting deadline; and, when resolution accepts an arbitrary price and list, that each trader's settlement stays within
+its own limit while conservation holds exactly when the lists net.
 \rpart{Assumes.} Random-oracle hiding/binding of $\mathsf{note5Commit}$ and salted leaves, zero-knowledge and knowledge
 soundness of JoinSplit, $\mathsf{BIND}$, and $\mathsf{SETTLE}$, finalized pool roots, and $2f+1$-signed bridge records.
-\rpart{Does not cover.} Implementation or measurement of $\mathsf{BIND}$, $\mathsf{SETTLE}$, or the signature bridge, or
-settlement-timing metadata if wallets settle selectively.
+The Lean model identifies a note by its position in the ledger and takes a confirmed slot to satisfy the
+$\mathsf{BIND}$ admission predicate, so commitment collisions and proof soundness enter only through the paper proof.
+\rpart{Does not cover.} Compilation of $\mathsf{BIND}$ and $\mathsf{SETTLE}$ into zero-knowledge circuits and the
+signature bridge, which are neither implemented nor measured (the reference ledger accepts a posted result without
+checking signatures on it); a proof that the Rust ledger refines the Lean model; or settlement-timing metadata if
+wallets settle selectively.
 \end{res}
 
 \para{Model-to-code correspondence.} All single-good and coupled-book clearing protocols run in a standalone Rust crate
-(\texttt{research/function-release-rs}). Three explicit bindings and boundaries link the Isabelle theories to the Rust code:
+(\texttt{research/function-release-rs}); the equilibrium solver, the certificate verifier, and the settlement ledger
+are a second crate (\texttt{pqois-clearing}). Neither is extracted from a proof assistant. Four explicit bindings and
+boundaries link the Isabelle theories and the Lean module to the Rust code:
 \begin{itemize}
 \item \emph{Mechanized clamp algebra vs.\ round-program restatement.} The clear theorems underlying inside-MPC clamping
   and side-aware crossing---\isa{fills\_telescoped}, \isa{nothing\_left\_at\_equilibrium}, \isa{clip} (with instance
@@ -794,6 +929,15 @@ settlement-timing metadata if wallets settle selectively.
 \item \emph{Unpacked model abstractions.} Reply unpacking in \isa{Function\_Release\_Malicious} models one field element
   per component rather than bit-packed answers, and \isa{product\_check\_sound} takes the folding level equations
   symbolically rather than verifying the Rust loop directly.
+\item \emph{Lean predicates vs.\ the Rust verifier and ledger.} The Lean module defines its own acceptance predicate
+  \lean{CertValid}, by indicator vectors, and its own ledger step relation. The Rust verifier computes with prefix
+  sums and difference arrays, and the test suite compares it with a direct transcription of \lean{CertValid} on solver
+  outputs and on single-field mutations of them, for acceptance and for rejection; the solver is compared with
+  exhaustive search over allocations and prices on small random books, and its output is passed through the verifier
+  before it is returned. The Rust ledger hashes commitments and nullifiers where the Lean model uses positions; its
+  tests replay the three attacks of Section~\ref{sec:solvency} and evaluate the conservation predicate
+  (\texttt{verify\_conservation\_invariant}) between steps, and the fill rule \texttt{compute\_total\_order\_fill}
+  mirrors the Lean definition \lean{totalOrderFill}.
 \end{itemize}
 
 \section{Evaluation and related work}\label{sec:cost}
@@ -841,12 +985,24 @@ Across $66$ library tests, a probing-allocator heap-erasure test, and $68$ syste
 $62$ mutations are killed by named tests and the remaining $6$ (two redundant coupled range guards and four single-process
 display/board invariants) are documented with zero unexpected survivors.
 
+\para{Solving and verifying a certificate.} For a book of $M = 4{,}000$ two-tier buy and sell orders over $K = 32$
+goods with single-good, interval, and complete-set baskets and a complete-set facility, the solver computes the
+least-prefix equilibrium in $48$--$52$\,ms, and the certificate together with its least-prefix witness verifies in
+$90$--$98$\,\textmu s (release build, one core of an Apple Silicon laptop; the ranges are over repeated runs of one
+timed test, not benchmark medians). Verification costs $O(M + K)$ integer additions and comparisons and does not depend
+on the number of price levels, whereas the coupled clearing protocol that reaches an equilibrium under shares sends
+megabytes per validator (Table~\ref{tab:cost}). The unimodularity checker of the same crate evaluates exact fraction-free determinants and
+confirms the proved bound on all $210$ bases formed from the $10$ interval baskets over $K = 4$ goods, while
+reporting determinant $\pm 2$ and one unreachable supply point for the Ann/Bo pair.
+
 \para{Related work.} Frequent batch auctions~\cite{budish2013hft} eliminate continuous-time sniping by publishing
 aggregate curves that disclose the resting book. Product-mix auctions and unimodular demand theory---developed by
 Klemperer~\cite{klemperer2018product}, Baldwin and Klemperer~\cite{baldwin2019understanding}, Tran and
 Yu~\cite{tran2017tropical}, Baldwin et al.~\cite{baldwin2023solving}, Murota~\cite{murota2022dca}, and Fujishige and
 Yang's universal dynamic auction for all unimodular demand types~\cite{fujishige2025universal}---establish when sealed
-concave bids admit integral Walrasian equilibria, without cryptographic privacy. In MPC auctions, Bogetoft et
+concave bids admit integral Walrasian equilibria, without cryptographic privacy; total unimodularity of interval and
+network matrices is classical~\cite{schrijver1986theory}, and we mechanize it only to make the boundary of the order
+language checkable alongside the certificate. In MPC auctions, Bogetoft et
 al.~\cite{bogetoft2008live} introduced binary search with public comparison signs across three passive servers that
 opened every bidder's marginal quantity at $\ps$. Jutla~\cite{jutla2015upending} proposed periodic MPC double auctions
 revealing price and matched volume while noting that rationing fractions leak informed flow. Cartlidge, Smart and Talibi
@@ -876,17 +1032,22 @@ batches.} Deterministic slot priority leaves a 1-bit boundary residue to a trail
 batches let an active trader probe resting limits (and cross-book staircases through $\ys$ in coupled markets).
 (3)~\emph{Exclusion and offline deadlines.} Delaying an honest trader past batch close omits its slot ($o \in R$), which
 can thin a batch, and excluding an honest validator during synchronous offline preprocessing at $n = 3f+1$ degrades
-online liveness to abort-with-no-output. (4)~\emph{Unbuilt components.} All parties run in one process without network
-transport or consensus vote embedding, and the shielded settlement circuits ($\mathsf{BIND}$, $\mathsf{SETTLE}$, bridge)
-and SemVM equilibrium books of Section~\ref{sec:settlement} are architectural designs proved on paper, not implemented
-code.
+online liveness to abort-with-no-output. (4)~\emph{Unbuilt components.} All clearing parties run in one process without network
+transport or consensus vote embedding. The settlement ledger, the $\mathsf{BIND}$, $\mathsf{SETTLE}$ and
+$\mathsf{REFUND}$ relations, the equilibrium solver, and the certificate verifier are implemented as ordinary programs
+over opened values, and their ledger and certificate properties are machine-checked in Lean~4; the relations are not
+compiled into zero-knowledge circuits, so $\mathsf{BIND}$ and $\mathsf{SETTLE}$ proof sizes are estimates, and the
+bridge verifier and the recursive equilibrium books of Section~\ref{sec:semvm} are designs. The leak-free protocols for
+interval baskets, tree-linked zones, and two-good either-or bids (Table~\ref{tab:markets}) are derived and not
+implemented.
 
 \para{Reproducibility and disclosure.} The companion archive includes all 18 Isabelle theories of session
 \isa{Function\_Release}, the paper proof manuscript, the Rust crate with its 66 unit tests, erasure harness, 68-entry
 mutation runner, browser demonstration, and saved benchmark outputs (\texttt{traffic.out}, \texttt{coupled.out}, \texttt{goods-tests.out},
-\texttt{clamp-mutations.out}). Under the IACR Policy on the Use of Artificial Intelligence Tools, this article is designated
+\texttt{clamp-mutations.out}), together with the crate \texttt{pqois-clearing} (solver, certificate verifier, and
+settlement ledger with their tests) and the Lean~4 module \texttt{PanZk.Bushel.UnimodularClearing}. Under the IACR Policy on the Use of Artificial Intelligence Tools, this article is designated
 \textbf{Predominantly AI-generated work}: AI systems (Anthropic Claude, Google Gemini, and OpenAI Codex) performed the
-bulk of the technical derivations, mechanized Isabelle/CryptHOL theories, Rust implementations, internal security
+bulk of the technical derivations, mechanized Isabelle/CryptHOL theories and Lean~4 proofs, Rust implementations, internal security
 audits, and manuscript drafting under Ember Arlynx's problem formulation, architectural direction, and critique. Ember
 Arlynx takes full responsibility for the work's content and integrity. This preprint has not undergone external peer
 review or a production audit, and the software must not be used to protect anything of value.

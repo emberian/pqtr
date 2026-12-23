@@ -2,7 +2,8 @@
 
 This appendix states every machine-checked result of session \isa{Threshold\_Signing} (theory
 \isa{Threshold\_Signing.thy}, building on \isa{Consensus\_Coupling} and \isa{Threshold\_MLKEM\_Release}) in full,
-together with its locale assumptions and non-vacuity instances.
+together with its locale assumptions and non-vacuity instances, and then the Lean~4 statements of
+Result~\ref{res:sparse}.
 
 \subsection{Vote-attached timing impossibility}
 
@@ -101,11 +102,62 @@ instances for every locale: \isa{threshold\_sig\_scheme\_4\_instance} ($\forall 
 corruption and Byzantine lock equivocation), and \isa{durable\_puncture\_quorum\_instance} (executable puncturing machine
 \isa{pu\_step}).
 
+\subsection{Sparse cohort dealing (Lean~4)}
+
+The statements below are theorems of the Lean~4 module \texttt{PanZk.Bushel.SparseDealing}. The module defines its
+own commutative-ring class, finite sums $\sum_{j < n}$ over $\mathrm{Fin}\ n$, powers $a^k$, binomial coefficients
+$\binom{n}{k}$ by Pascal's rule, and Boolean masks $\mathrm{Fin}\ n \to \mathrm{Bool}$ for sets of seats with
+cardinality $|\cdot|$; it uses no library of analysis or probability, so every probability below is a ratio of two
+counted natural numbers.
+
+\begin{athm}[\lean{iterative\_fft\_eq\_shamir\_eval}, \lean{coset\_ntt\_eval\_eq\_shamir\_eval}]\label{thm:leanntt}
+Let $R$ be a commutative ring, $k$ a natural number and $\omega \in R$ with $\omega^{2^{k-1}} = -1$ ($\omega = 1$ if
+$k = 0$). For every $c : \mathrm{Fin}\ 2^k \to R$ and $i < 2^k$:
+(i)~\lean{iterativeFft}, which permutes $c$ by bit reversal and then applies $k$ layers of butterflies with
+twiddles $(\omega^{2^{k-s-1}})^j$ in layer $s$, satisfies
+$\lean{iterativeFft}\ k\ \omega\ c\ i = \sum_{j < 2^k} c_j\,(\omega^i)^j$;
+(ii)~for every $\gamma \in R$, the recursive radix-2 transform \lean{radix2Ntt} of the coefficients
+$c_j\gamma^j$ at index $i$ equals $\sum_{j < 2^k} c_j\,(\gamma\omega^i)^j$.
+Over $\mathbb{Z}_{268369921}$, \lean{omega65536\_isRadix2Root} gives $\omega = 234155630$ with
+$\omega^{2^{15}} = -1$.
+\end{athm}
+
+\begin{athm}[\lean{sparse\_sum\_exchangeable}, \lean{lazy\_designation\_survivor\_absorbs}]\label{thm:leanexch}
+Let $G$ be a commutative ring with decidable equality, $\mathit{supp} : \mathrm{Fin}\ s \to G$ a finite support and
+$w : G \to \mathbb{N}$ a weight. For $m$ dealers, a corruption mask $C$, revealed values $\mathit{rev}$, a sum $S$, a
+dealer $u$ and a value $x$, let $W(u, x)$ be the sum of $\prod_{j < m} w(\varphi_j)$ over all
+$\varphi \in \mathit{supp}^m$ with $\sum_{j < m} \varphi_j = S$, $\varphi_j = \mathit{rev}_j$ for every corrupted $j$,
+and $\varphi_u = x$ (\lean{condWeight}).
+(i)~If $u_1$ and $u_2$ are uncorrupted then $W(u_1, x) = W(u_2, x)$ for every $x$.
+(ii)~If fewer than $m$ dealers are corrupted, then for every assignment $v$ of values to the dealers and every $S$
+there are an uncorrupted dealer $u$ and exactly one value $\delta$ such that replacing $v_u$ by $\delta$ gives
+$\sum_j \varphi_j = S$.
+\end{athm}
+
+\begin{athm}[\lean{anonymous\_sortition\_128bit\_survivor\_bound}, \lean{certified\_cut\_rank\_closed},
+\lean{rank\_closed\_cut\_128bit\_survivor}]\label{thm:leancut}
+(i)~For all natural numbers $n, f, m$ with $3f < n$ and $81 \le m \le n$: $2^{128}\binom{f}{m} \le \binom{n}{m}$.
+(ii)~Let at most $f$ of $n$ validators be corrupt and more than $f$ have voted for a cut. If every honest voter $v$
+satisfies: for all tickets $t, u$ with $u$ in the cut, $t$ seen by $v$ and $t$ ranked below $u$, $t$ is in the cut;
+then every ticket seen by all honest validators and ranked below a member of the cut is in the cut.
+(iii)~Let at most $f$ of $n$ seats be corrupt, $3f < n$ and $81 \le m \le n$. Then $2^{128}$ times the number of
+$m$-sets of seats inside the corrupt set is at most the number of $m$-sets of seats. Moreover, for every injective
+ranking of the seats, every set of winners closed downward in rank, every cut of at least $m$ winners that contains
+each honest winner ranked below one of its members, and every $m$-set $L$ of seats closed downward in rank: if $L$ is
+not inside the corrupt set, the cut contains an honest seat.
+\end{athm}
+
+\para{Instances.} The module proves each statement on a concrete instance as well: the eight-point transform of a
+fixed polynomial over $\mathbb{Z}_{268369921}$ (\lean{witness\_fft8\_known\_answer}), three dealers with weights
+$1, 3, 7$ of whom one is corrupted (\lean{witness\_sparse\_sum\_exchangeable\_lopsided}), and
+$2^{128}\binom{33{,}333}{81} \le \binom{100{,}000}{81}$ (\lean{witness\_128bit\_cohort\_100k}).
+
 \section{Parameters and secondary measurements}\label{app:params}
 
-Table~\ref{tab:params} records the fixed algebraic parameters and security estimates of Regime~A, and
+Table~\ref{tab:params} records the fixed algebraic parameters and security estimates of Regime~A,
 Table~\ref{tab:hashw} gives secondary measurements comparing Winternitz bases $w = 256$ (compact) and $w = 16$ (fast
-verification) in Regime~B across committee sizes.
+verification) in Regime~B across committee sizes, and Table~\ref{tab:cohort} gives the cohort parameters of sparse
+dealing.
 
 \begin{table}[h]
 \caption{Regime~A parameters, wire sizes (exact), and BKZ Core-SVP estimates (argued from primal uSVP and MSIS root
@@ -141,6 +193,27 @@ $n$ & Quorum & \multicolumn{2}{c}{$w = 256$ (compact)} & \multicolumn{2}{c}{$w =
 16 & 11 & 9,478 & 19.42 ms & 15,814 & 2.30 ms \\
 100 & 67 & 57,582 & 118.27 ms & 96,174 & 14.13 ms \\
 2,000 & 1,333 & 1,145,076 & 2,351.22 ms & 1,912,884 & 278.26 ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\caption{Cohort parameters of sparse dealing at $2^{-128}$ with $f = \lfloor (n-1)/3 \rfloor$ (arithmetic, computed by
+\texttt{crates/pqtr-sparse}). $m_{\min}$: least cohort of which not all members are corrupt; $\mathbb{E}[M]$,
+$\mathbb{E}[M_{\mathrm{hon}}]$: expected winners and honest winners at the threshold for which at least $m_{\min}$
+honest validators win. Last two columns: the same when tickets may not reach the voters before the vote.}\label{tab:cohort}
+\centering\footnotesize\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+$n$ & $f$ & $m_{\min}$ & $\mathbb{E}[M]$ & $\mathbb{E}[M_{\mathrm{hon}}]$ & $m_{\min}$ & $\mathbb{E}[M]$ \\
+ & & \multicolumn{3}{c}{rank-closed cut} & \multicolumn{2}{c}{no dissemination} \\
+\midrule
+100 & 33 & 34 & 97.9 & 65.6 & 34 & 97.9 \\
+2,000 & 666 & 78 & 357.9 & 238.7 & 551 & 1,180.8 \\
+4,096 & 1,365 & 80 & 375.4 & 250.3 & 811 & 1,710.6 \\
+16,384 & 5,461 & 81 & 387.4 & 258.2 & 1,204 & 2,511.5 \\
+65,536 & 21,845 & 81 & 389.8 & 259.9 & 1,367 & 2,843.8 \\
+100,000 & 33,333 & 81 & 390.1 & 260.0 & 1,389 & 2,888.5 \\
 \bottomrule
 \end{tabular}
 \end{table}
