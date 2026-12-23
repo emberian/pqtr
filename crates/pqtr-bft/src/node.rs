@@ -388,10 +388,11 @@ impl<A: App> Node<A> {
             valid_round: p.valid_round,
         };
         let m = self.at(height)?;
-        m.receive_proposal(p.round, prop).map_err(Reject::Full)?;
+        // The polka first: it is what lets the proposal past the caps.
         for v in polka.unwrap_or_default() {
             let _ = m.receive_vote(v.kind, v.round, v.seat, v.value, v.clone(), true);
         }
+        m.receive_proposal(p.round, prop).map_err(Reject::Full)?;
         self.note_ahead(height, out);
         Ok(())
     }

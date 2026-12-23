@@ -1,7 +1,8 @@
 //! pqtr-bft's `Machine` against the Tendermint models of session `Consensus_Models` (export
 //! `models`, driver `runner/models.sml`).
 //!
-//! A seeded scheduler runs one height on n machines with `Limits::NONE`: it delivers any sent
+//! A seeded scheduler runs one height on n machines, with `Limits::NONE` and with tight limits
+//! (`TIGHT`, below the defaults so that the caps bite): it delivers any sent
 //! message to any honest process at any time, late and again; fires any enabled rule or any
 //! scheduled timer; corrupts seats adaptively within F; and lets corrupt seats send proposals
 //! and votes for any round and value, equivocating. Every action is an event of the model.
@@ -14,6 +15,12 @@
 //!   against `wtstep` of `Tendermint_Weighted`, CometBFT v0.38 against `cstep` of
 //!   `CometBFT_Model`. The loose model (`strict = False`) accepts every action and the round,
 //!   step, lock and decision are equal; the strict model is run beside it.
+//!
+//! Under limits a message the log refuses is not delivered to the models either, and a log
+//! that drops a far round's messages for later ones holds less than the model. So there the
+//! comparison with Algorithm 1 is one of refinement: the variables, timers and first-time
+//! records are equal, the code's log is part of the model's, and a guard the code holds the
+//! model holds. The abstract models are compared as without limits.
 use pqtr_bft::machine::{
     Effect, Kind, Limits, LockRule, Log, Machine, Once, Params, Prop, Rule, Step, Timer,
 };
@@ -105,8 +112,18 @@ impl Abs {
     }
 }
 
+/// Below the defaults, so that a few corrupt messages meet every cap.
+const TIGHT: Limits = Limits {
+    round_window: 2,
+    far_rounds: 2,
+    values: 2,
+    proposals: 2,
+};
+
 #[derive(Default, Debug)]
 struct Counts {
+    /// Messages the log refused under limits.
+    refused: usize,
     steps: usize,
     fired: usize,
     decided: usize,
@@ -122,6 +139,7 @@ struct Counts {
 
 struct World {
     rule: LockRule,
+    limits: Limits,
     powers: Arc<Powers>,
     weights: Vec<u64>,
     machines: Vec<Machine<u64, ()>>,
@@ -143,7 +161,14 @@ struct World {
 }
 
 impl World {
-    fn new(runner: Runner, weights: &[u64], height: u64, rule: LockRule, seed: u64) -> Self {
+    fn new(
+        runner: Runner,
+        weights: &[u64],
+        height: u64,
+        rule: LockRule,
+        limits: Limits,
+        seed: u64,
+    ) -> Self {
         let powers = Arc::new(Powers::new(weights.to_vec(), None).unwrap());
         let n = weights.len() as u32;
         let machines = (0..n)
@@ -153,13 +178,14 @@ impl World {
                     height,
                     seat: Some(p),
                     rule,
-                    limits: Limits::NONE,
+                    limits,
                 };
                 Machine::new(params, Log::default())
             })
             .collect();
         let mut w = Self {
             rule,
+            limits,
             powers: powers.clone(),
             weights: weights.to_vec(),
             machines,
@@ -213,6 +239,10 @@ impl World {
 
     fn comet(&self) -> bool {
         self.rule == LockRule::CometV038
+    }
+
+    fn capped(&self) -> bool {
+        self.limits.far_rounds != Limits::NONE.far_rounds
     }
 
     fn fail(&self, what: String) -> ! {
@@ -284,7 +314,11 @@ impl World {
                 id: id(v),
                 valid_round: vr,
             };
-            m.receive_proposal(r, prop).expect("no limits");
+            if m.receive_proposal(r, prop).is_err() {
+                assert!(self.capped(), "refused with no limits");
+                self.counts.refused += 1;
+                return;
+            }
             format!("dprop {p} {q} {r} {v} {}", opt(vr))
         } else {
             k -= self.props.len();
@@ -296,8 +330,11 @@ impl World {
                     *self.pc.iter().nth(k - self.pv.len()).unwrap(),
                 )
             };
-            m.receive_vote(kind, r, q, x.map(id), (), false)
-                .expect("no limits");
+            if m.receive_vote(kind, r, q, x.map(id), (), false).is_err() {
+                assert!(self.capped(), "refused with no limits");
+                self.counts.refused += 1;
+                return;
+            }
             let tag = if kind == Kind::Prevote { "dpv" } else { "dpc" };
             format!("{tag} {p} {q} {r} {}", opt(x))
         };
@@ -392,7 +429,9 @@ impl World {
             // Line 49 on an invalid value: the model's rule fires and changes nothing, the
             // code's guard asks for a valid proposal. Same state either way.
             let invalid_decide = matches!(rule, Rule::L49 { id, .. } if !valid(&val(id)));
-            if code != model && !(invalid_decide && model && !code) {
+            // Under limits the code may hold less than the model, never more.
+            let less = self.capped() && model && !code;
+            if code != model && !(invalid_decide && model && !code) && !less {
                 self.fail(format!(
                     "guard of {rule:?} at {p}: the code says {code}, the model ({ev}) says {model}"
                 ))
@@ -657,6 +696,19 @@ impl World {
             (started, round, stp, lv, lr, vv, vr, dec),
             (props, pvs, pcs, timers, once),
         );
+        if self.capped() {
+            let part = |a: &[(i128, i128, Option<i128>)], b: &[(i128, i128, Option<i128>)]| {
+                a.iter().all(|x| b.contains(x))
+            };
+            let (c, m) = (&code.1, &model.1);
+            let held = part(&c.0, &m.0) && part(&c.1, &m.1) && part(&c.2, &m.2);
+            if code.0 != model.0 || c.3 != m.3 || c.4 != m.4 || !held {
+                self.fail(format!(
+                    "process {p} under limits does not refine Algorithm 1\n code:  {code:?}\n model: {model:?}"
+                ))
+            }
+            return;
+        }
         if code != model {
             self.fail(format!(
                 "process {p} differs from Algorithm 1\n code:  {code:?}\n model: {model:?}"
@@ -691,15 +743,21 @@ const ROSTERS: &[&[u64]] = &[&[1, 1, 1, 1], &[1, 1, 1, 1, 1, 1, 1], &[3, 1, 2, 1
 
 /// Seeds for one lock rule and roster: the totals over them, which must show that the
 /// schedules reach what the comparison is about.
-fn sweep(rule: LockRule, roster: &[u64], seeds: std::ops::Range<u64>) -> Option<Counts> {
+fn sweep(
+    rule: LockRule,
+    roster: &[u64],
+    limits: Limits,
+    seeds: std::ops::Range<u64>,
+) -> Option<Counts> {
     let mut total = Counts::default();
     let mut runner = Runner::start(NEEDS)?;
     for seed in seeds {
         let height = seed % 5;
-        let mut w = World::new(runner, roster, height, rule, seed);
+        let mut w = World::new(runner, roster, height, rule, limits, seed);
         w.run(if roster.len() > 4 { 4000 } else { 2500 });
         let c = std::mem::take(&mut w.counts);
         runner = w.runner;
+        total.refused += c.refused;
         total.steps += c.steps;
         total.fired += c.fired;
         total.decided += c.decided;
@@ -712,7 +770,7 @@ fn sweep(rule: LockRule, roster: &[u64], seeds: std::ops::Range<u64>) -> Option<
         total.corrupt += c.corrupt;
         total.max_round = total.max_round.max(c.max_round);
     }
-    eprintln!("{rule:?} {roster:?}: {total:?}");
+    eprintln!("{rule:?} {roster:?} {limits:?}: {total:?}");
     Some(total)
 }
 
@@ -729,33 +787,37 @@ fn reaches(c: &Counts, rule: LockRule) {
     }
 }
 
+/// Without limits and with `TIGHT`; under `TIGHT` the caps must have refused something.
+fn both(rule: LockRule, seeds: std::ops::Range<u64>, more: impl Fn(&Counts)) {
+    for limits in [Limits::NONE, TIGHT] {
+        for roster in ROSTERS {
+            let Some(c) = sweep(rule, roster, limits, seeds.clone()) else {
+                return;
+            };
+            reaches(&c, rule);
+            assert_eq!(
+                c.refused > 0,
+                limits.far_rounds != Limits::NONE.far_rounds,
+                "{c:?}"
+            );
+            more(&c);
+        }
+    }
+}
+
 #[test]
 fn algorithm_1_is_astep() {
-    for roster in ROSTERS {
-        let Some(c) = sweep(LockRule::Algorithm1, roster, 0..40) else {
-            return;
-        };
-        reaches(&c, LockRule::Algorithm1);
-        assert!(c.guards > 10_000, "{c:?}");
-    }
+    both(LockRule::Algorithm1, 0..40, |c| {
+        assert!(c.guards > 10_000, "{c:?}")
+    });
 }
 
 #[test]
 fn comet_v1_is_wtstep() {
-    for roster in ROSTERS {
-        let Some(c) = sweep(LockRule::CometV1, roster, 100..140) else {
-            return;
-        };
-        reaches(&c, LockRule::CometV1);
-    }
+    both(LockRule::CometV1, 100..140, |_| {});
 }
 
 #[test]
 fn comet_v038_is_cstep() {
-    for roster in ROSTERS {
-        let Some(c) = sweep(LockRule::CometV038, roster, 200..240) else {
-            return;
-        };
-        reaches(&c, LockRule::CometV038);
-    }
+    both(LockRule::CometV038, 200..240, |_| {});
 }

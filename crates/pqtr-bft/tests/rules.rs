@@ -602,3 +602,104 @@ fn the_log_keeps_what_the_limits_say() {
     vote(&mut m, 12, 3, 1, false).unwrap();
     assert!(m.can(Rule::L55 { round: 12 }));
 }
+
+/// The audit's BFT-1 at the log. A proposer that signs many valid rounds for
+/// one value, or many values, fills the round's places; the proposal whose
+/// valid round has a quorum of prevotes for its value (what L28 needs) still
+/// gets in, after its polka has been logged.
+#[test]
+fn a_proposal_with_its_polka_passes_the_caps() {
+    let mut m = with(
+        LockRule::Algorithm1,
+        1,
+        Powers::equal(4).unwrap(),
+        Limits::default(),
+    );
+    m.fire(Rule::Start);
+    let cap = Limits::default().proposals;
+    // Round 1's proposer (seat 2 at height 0) floods it.
+    for vr in 0..cap as u32 {
+        m.prop(5, A, Some(vr + 1)).unwrap();
+    }
+    assert_eq!(m.prop(5, A, Some(9)), Err(LogError::Proposals));
+    for v in 3..3 + cap as u8 {
+        m.prop(6, [v; 32], None).unwrap();
+    }
+    assert_eq!(m.prop(6, B, Some(0)), Err(LogError::Proposals));
+    // Without a polka at the valid round nothing changes; with one it gets in.
+    m.votes(Prevote, 0, &[0, 3], Some(A));
+    assert_eq!(m.prop(5, A, Some(0)), Err(LogError::Proposals));
+    m.votes(Prevote, 0, &[2], Some(A));
+    assert_eq!(m.prop(5, A, Some(0)), Ok(true));
+    m.votes(Prevote, 0, &[0, 2, 3], Some(B));
+    assert_eq!(m.prop(6, B, Some(0)), Ok(true));
+    // A valid round that is not below the round justifies nothing.
+    m.votes(Prevote, 7, &[0, 2, 3], Some(A));
+    assert_eq!(m.prop(6, A, Some(7)), Err(LogError::Proposals));
+}
+
+/// The audit's BFT-2. A seat that has filled its places for far rounds with
+/// the highest rounds there are cannot keep its prevote out of a polka: a
+/// vote that comes with a quorum takes no place.
+#[test]
+fn a_certified_vote_takes_no_far_place() {
+    let limits = Limits::default();
+    let mut m = with(LockRule::Algorithm1, 1, Powers::equal(4).unwrap(), limits);
+    m.fire(Rule::Start);
+    for k in 0..limits.far_rounds as u32 {
+        m.0.receive_vote(Prevote, u32::MAX - k, 3, Some(B), (), false)
+            .unwrap();
+    }
+    let far = limits.round_window + 5;
+    assert_eq!(
+        m.0.receive_vote(Prevote, far, 3, Some(A), (), false),
+        Err(LogError::Round)
+    );
+    for s in [0, 2, 3] {
+        assert_eq!(
+            m.0.receive_vote(Prevote, far, s, Some(A), (), true),
+            Ok(true)
+        );
+    }
+    assert!(m.0.log.power(&m.0.params.powers, Prevote, far, Some(A)) >= 3);
+}
+
+/// The audit's BFT-3, under CometBFT v0.38's unlock. Seat 1 is locked on A
+/// from round 0. In round 1 seat 3 signs prevotes for two other values first,
+/// then nil; seats 0 and 2 prevote nil. The nil prevotes of 0, 2 and 3 are a
+/// quorum, and the lock goes: a nil vote is not held to the cap on values.
+#[test]
+fn a_nil_vote_passes_the_cap_on_values() {
+    let mut m = with(
+        LockRule::CometV038,
+        1,
+        Powers::equal(4).unwrap(),
+        Limits::default(),
+    );
+    m.fire(Rule::Start);
+    m.prop(0, A, None).unwrap();
+    m.votes(Prevote, 0, &[0, 2, 3], Some(A));
+    m.fire(Rule::L22 { id: A });
+    m.fire(Rule::L36 { id: A });
+    assert_eq!(m.0.control.locked, Some((0, A)));
+    m.votes(Precommit, 0, &[0, 2, 3], None);
+    m.fire(Rule::L47);
+    m.fire(Rule::Timeout {
+        timer: Timer::Precommit,
+        round: 0,
+    });
+    assert_eq!(m.0.control.round, 1);
+    m.votes(Prevote, 1, &[3], Some([5; 32]));
+    m.votes(Prevote, 1, &[3], Some([6; 32]));
+    assert_eq!(
+        m.0.receive_vote(Prevote, 1, 3, Some([7; 32]), (), false),
+        Err(LogError::Votes)
+    );
+    m.votes(Prevote, 1, &[0, 2, 3], None);
+    m.fire(Rule::Unlock { round: 1, to: None });
+    assert_eq!(m.0.control.locked, None);
+    // Nor does a nil vote take one of the places for values.
+    m.votes(Prevote, 2, &[0], None);
+    m.votes(Prevote, 2, &[0], Some([5; 32]));
+    m.votes(Prevote, 2, &[0], Some([6; 32]));
+}

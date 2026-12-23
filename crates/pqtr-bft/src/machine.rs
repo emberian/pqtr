@@ -382,6 +382,12 @@ impl<V, T: Clone> Machine<V, T> {
     }
 
     /// Log a proposal of the round's proposer. False if it was known.
+    ///
+    /// A proposal whose valid round is below its round and has a quorum of
+    /// prevotes for its value in the log is what line 28 needs, and passes
+    /// every cap: a proposer that signs many proposals cannot crowd it out.
+    /// There are few: with at most F faulty, one round has a quorum of
+    /// prevotes for at most one value. Log its polka first.
     pub fn receive_proposal(&mut self, round: u32, prop: Prop<V>) -> Result<bool, LogError> {
         let (p, l) = (&self.params.powers, &self.params.limits);
         let held = self.log.proposals(round);
@@ -391,25 +397,34 @@ impl<V, T: Clone> Machine<V, T> {
         {
             return Ok(false);
         }
-        let backed = |k| self.log.power(p, k, round, Some(prop.id)) > p.faults();
-        if held.len() >= l.proposals && !backed(Kind::Prevote) && !backed(Kind::Precommit) {
-            return Err(LogError::Proposals);
+        let polka = prop.valid_round.is_some_and(|vr| {
+            vr < round && self.log.power(p, Kind::Prevote, vr, Some(prop.id)) >= p.quorum()
+        });
+        if !polka {
+            let backed = |k| self.log.power(p, k, round, Some(prop.id)) > p.faults();
+            if held.len() >= l.proposals && !backed(Kind::Prevote) && !backed(Kind::Precommit) {
+                return Err(LogError::Proposals);
+            }
+            // A backed value may come with any valid round: keep one of each few.
+            if held.iter().filter(|q| q.id == prop.id).count() >= l.proposals {
+                return Err(LogError::Proposals);
+            }
+            let seat = p.proposer(self.params.height, round);
+            self.log
+                .place(&self.params, seat, round, self.control.round)?;
         }
-        // A backed value may come with any valid round: keep one of each few.
-        if held.iter().filter(|q| q.id == prop.id).count() >= l.proposals {
-            return Err(LogError::Proposals);
-        }
-        let seat = p.proposer(self.params.height, round);
-        self.log
-            .place(&self.params, seat, round, self.control.round)?;
         self.log.proposals.entry(round).or_default().push(prop);
         Ok(true)
     }
 
     /// Log a vote. `certified` says it came with a quorum for its value,
-    /// which the caller has checked; such votes pass the cap, or a seat that
-    /// signs many values could keep one process from ever seeing a quorum
-    /// the others saw. False if it was known.
+    /// which the caller has checked; such votes pass every cap and take no
+    /// place among their seat's far rounds, or a seat that signs many values,
+    /// or fills its far places, could keep one process from ever seeing a
+    /// quorum the others saw. A nil vote is not held to the cap on values:
+    /// it is one more at most, and a seat that has signed two values must
+    /// not keep its nil vote out of a nil quorum (CometBFT v0.38's unlock).
+    /// False if it was known.
     pub fn receive_vote(
         &mut self,
         kind: Kind,
@@ -428,11 +443,14 @@ impl<V, T: Clone> Machine<V, T> {
         if held.is_some_and(|vs| vs.iter().any(|v| v.0 == id)) {
             return Ok(false);
         }
-        if held.map_or(0, Vec::len) >= self.params.limits.values && !certified {
+        let values = held.map_or(0, |vs| vs.iter().filter(|v| v.0.is_some()).count());
+        if id.is_some() && values >= self.params.limits.values && !certified {
             return Err(LogError::Votes);
         }
-        self.log
-            .place(&self.params, seat, round, self.control.round)?;
+        if !certified {
+            self.log
+                .place(&self.params, seat, round, self.control.round)?;
+        }
         let seats = self.log.votes[kind as usize].entry(round).or_default();
         seats.entry(seat).or_default().push((id, with));
         Ok(true)

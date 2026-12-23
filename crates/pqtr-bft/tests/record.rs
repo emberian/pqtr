@@ -4,9 +4,10 @@ use common::*;
 use pqtr_bft::chain::{BlockError, Chain, Config, Decided};
 use pqtr_bft::evidence::{Evidence, Fork, Split};
 use pqtr_bft::follow::{Entry, FollowError, Follower};
+use pqtr_bft::machine::LogError;
 use pqtr_bft::machine::{Kind, Value};
 use pqtr_bft::msg::*;
-use pqtr_bft::node::{App, Idle};
+use pqtr_bft::node::{App, Idle, Node, Reject};
 use pqtr_bft::roster::Threshold;
 use pqtr_bft::sim::{Members, Rng, Sim};
 use pqtr_core::auth::{self, Address, Roots, Transcript};
@@ -240,6 +241,76 @@ fn the_record_of_a_heights_ratifies_closes() {
     push(&mut chain, vec![ratify(0)]);
     push(&mut chain, vec![ratify(1), ratify(2), ratify(3)]);
     assert!(chain.closed(1));
+}
+
+/// The audit's BFT-1 at the node. The proposer of round 1 (seat 2) fills
+/// the round's places for block u with valid rounds it has no polka for;
+/// then it proposes u with valid round 0 and the polka of round 0 (three
+/// prevotes for u). The node logs the polka first, and the proposal with it.
+#[test]
+fn a_node_takes_a_proposal_with_its_polka_after_a_flood() {
+    let (cfg, members) = config(4, |_| {});
+    let mut node = Node::new(
+        cfg.clone(),
+        members.secret[0].clone(),
+        members.public[0].clone(),
+        Idle,
+    )
+    .unwrap();
+    let _ = node.start();
+    let roster = cfg.roster(1).unwrap().clone();
+    assert_eq!(roster.powers().proposer(1, 1), 2);
+    let header = Header {
+        instance: cfg.instance,
+        epoch: 0,
+        height: 1,
+        parent: node.chain().head(),
+        maker: 2,
+        round: 1,
+    };
+    let u = Arc::new(Block::new(header, vec![b"u".to_vec()], Record::default(), None).unwrap());
+    let propose = |valid_round: Option<u32>, polka: Vec<Vote>| {
+        let p = Proposal {
+            round: 1,
+            block: u.clone(),
+            valid_round,
+            seat: 2,
+            polka,
+            sig: vec![],
+        };
+        Msg::Proposal(p.signed_by(&members.secret[2]))
+    };
+    let cap = cfg.limits.proposals as u32;
+    for vr in 0..cap {
+        node.handle(&propose(Some(vr + 2), vec![])).unwrap();
+    }
+    assert_eq!(
+        node.handle(&propose(Some(9), vec![])).err(),
+        Some(Reject::Full(LogError::Proposals))
+    );
+    let polka: Vec<Vote> = [0u32, 1, 3]
+        .iter()
+        .map(|&s| {
+            Vote::new(
+                Kind::Prevote,
+                cfg.instance,
+                0,
+                1,
+                0,
+                Some(u.id()),
+                s,
+                Extension::default(),
+            )
+            .signed_by(&members.secret[s as usize])
+        })
+        .collect();
+    node.handle(&propose(Some(0), polka)).unwrap();
+    let log = &node.machine().log;
+    assert!(log.proposals(1).iter().any(|p| p.valid_round == Some(0)));
+    assert_eq!(
+        log.power(roster.powers(), Kind::Prevote, 0, Some(u.id())),
+        3
+    );
 }
 
 // Blocks that a corrupt proposer could make: each breaks one rule of
