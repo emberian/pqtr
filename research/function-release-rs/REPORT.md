@@ -1,6 +1,6 @@
 # Function release in Rust
 
-**Read the last section first**; it describes the code as it is. On 22 December orders became mask tickets. Items 1, 4, 5 and 6 of the section "Real delivery, signed rounds, …", the validity proof of the section before it, and the cost tables of both describe the previous format, which is deleted. The section "Mask tickets" still describes the orders; its cost table, its answer authenticator and its list of what is open are superseded.
+**Read the last section first**; it describes the code as it is. The section of 23 December changes what an owner learns (its fill, in both modes) and adds coupled books. On 22 December orders became mask tickets. Items 1, 4, 5 and 6 of the section "Real delivery, signed rounds, …", the validity proof of the section before it, and the cost tables of both describe the previous format, which is deleted. The section "Mask tickets" still describes the orders; its cost table, its answer authenticator and its list of what is open are superseded.
 
 ## 2026-12-21 — Price-only clearing and checked preprocessing
 
@@ -433,3 +433,250 @@ The sealed lane's mutations are in pqtr-sched's own list.
 - **Preprocessing is the largest cost**, and the owner's 131 kB is one ciphertext and path per validator.
 - **Conformance with the Isabelle model** (`tests/conformance.rs`): run on 22 December at 6611c06 with a runner built from the committed theories. All three tests pass, on 54 books for the openings [RAN, `conformance.out`]. The view tests ran at the same sources [RAN, `view-tests.out`]. Both files now print the counts they check.
 - Adaptive corruption is the proof lane's subject; what is erased when is stated above for it.
+
+## 2026-12-23 — Each owner learns its fill and nothing else; several books tied by one conversion
+
+Three pieces of work, each answering a finding: the audit of 23 December (finding 13, the neighbour's
+fill; section 2A, the settlement design) and the horizon note on multi-good clearing
+(`docs/horizon/02-multigood-clearing.md`). Code: `src/clear.rs` (`clamp`, `allocate`), `src/turning.rs`
+(new), `src/goods.rs` (new), `src/lib.rs` (`Clamp`, `Coupling`, the counts), tests in `src/frel_tests.rs`,
+`src/goods_tests.rs` (new) and `tests/erasure.rs`. Proof: PROOF.md §§2, 3, 5.1, 7.2, 11.6, 12 and 13.
+Settlement: `docs/clearing-settlement.md`, revised, §6.
+
+### 1. The leak, carried out
+
+In mode `Value` the committee opened, for each order at the price, `z_o = q_o·turn_o + π_o`, and the
+owner divided by its quantity and clamped. So each owner at the price learned `turn_o`, the units left
+at its turn. Tickets are reserved in public before orders exist, so an adversary can hold the tickets
+on either side of a victim's. The test `sandwich` (in `frel_tests.rs`) does exactly that: seven units
+for sale at limit 0; the adversary's one-unit buy at 5; the victim's buy of `q` units at 5; the
+adversary's second one-unit buy at 5; fillers after it, so that the price is 5 for every `q`. On the
+code as it was, the adversary's two owners decoded 7 and `6 − q`, and `7 − (6 − q) − 1 = q`: the victim's
+quantity, exactly, for `q = 1..7` (`sandwich.out`, first half: the test `sandwich_reads_the_victims_quantity`, run once on the code
+before the change, passed; it then became the test of the next paragraph).
+
+The functionality said this was allowed: PROOF.md §3 gave each owner `[L_o = p*]·q_o·turn_o` in mode
+`Value`. It had been written to state what the code opened, so the simulation went through and the
+leak stayed. That is the failure the audit names.
+
+### 2. The repair: the fill computed inside
+
+The fill is `x_o = q_o·[L_o > p*] + M_o − M_{o+1}`, `M_o = max(R_o, 0)`, where `R_o` is the units left at
+`o`'s turn (Lemma 13 of PROOF.md: the clamp telescopes, and in one book the residual after the last
+order is at most 0 because a seller bids for its own units). `R_o` only falls, so the signs `[R_o > 0]`
+are ones and then zeros, and the place where they turn names an order at the price. It is found with
+hidden answers (`turning.rs`, Lemma 14): cut the `B` slots into about `√B` blocks; compare each block's
+first residual (`u_j`); `u_j − u_{j+1}` marks the block where the signs turn; select that block's
+residuals by one product per slot and compare them (`v_q`); then `M_o = u_{j+1}·R_o + v_q·P_o`, two
+products per slot. That is `⌈√B⌉ + ⌈B/⌈√B⌉⌉ − 1` comparisons (63 at `B = 1,000`) and about `3B` products,
+in six rounds, none of whose results is opened. Both modes now use it; mode `Bit` keeps its certificate,
+whose coins open with the certificate's products, after every product that fixes the fills. The owner
+reads `z_o − π_o`, its fill (`Order::read(k, z, pad)`; the old signature with mode and price is gone).
+
+The attack test now reads only the adversary's own fills: 1 and 1 while the victim leaves a unit for
+the second ticket, 1 and 0 from `q = 6` on (`sandwich_reads_only_its_own_fills`; `sandwich.out`,
+second half).
+
+**What each remaining opened value gives a trader who places orders around a victim.** I went through
+every label the batch posts (PROOF.md §5.1):
+- `quantity`, `digit` (the reach), `masked`, `high`, `low` (the search's comparisons), `block`,
+  `block-high`, `block-low`, `select`, `slot`, `slot-high`, `slot-low`, `keep`, `clip` (the clamp),
+  `coin`, `argmax`: each is a value plus a fresh preprocessed secret used once (a ticket's scalar, a
+  table's mask, a triple's `a` or `b`, or the coin itself). Its distribution is uniform whatever the
+  orders, with the adversary's own orders included, so it gives nothing.
+- `sign`: `[level < p*]` at a level that earlier signs fix, a function of the price.
+- `certificate`: 0.
+- `fill` of another owner: masked by that owner's pad; of its own orders: their fills.
+
+So what the adversary computes is a function of the price, the count, the blank tickets and its own
+fills. The exact view test `view_around_a_victim_depends_only_on_its_own_fills` checks that for the
+sandwich in the multi-unit mode at toy size: a corrupt validator's whole view, with the secrets of the
+adversary's two owners, over every victim order of four levels, both sides and quantities 0 to 3. It
+found 4 classes of (price, the two fills); all 32 books agree with their class, and books with the
+same price and other fills do not. On the old code the victim's bids of 2 and 3 units at the price (both
+giving the second owner 0, with residuals 0 and −1) were told apart. `view_with_the_adversarys_own_orders`
+now has the same 5 classes `(p*, fill)` in both modes; the residual mode had 6.
+
+**What is left is the rule's, not the protocol's.** Under any rule that serves tickets in order, the
+owner of a later ticket learns from its own fill whether the units ran out before its turn: here, two
+views over seven victim quantities instead of seven. Removing it means another rule (a random order
+among the orders at the price, drawn after they are fixed), not another protocol. I did not design it.
+
+### 3. What it costs
+
+[RAN `cargo run --release -- 1000 33` on the build box; output in `traffic.out`, which replaces the
+previous record: n = 100, f = 33, 1,000 orders, 256 levels, seed 20261221, no faults; the driver checks
+the price and every fill against clear arithmetic.] Per validator per batch, kB, "before" from the
+section of 22 December:
+
+| Mode | `fan` | `digit` | Rounds before | Rounds | Comparisons | Products | Total before | Total | Change | Total, roots in votes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B, unit | 1 | 8 | 26 | 31 | 71 | 3,101 | 1,939.4 | 2,068.7 | +129.3 | 1,877.6 |
+| B, unit | 1 | 4 | 27 | 32 | 71 | 3,101 | 585.6 | 722.3 | +136.7 | 531.2 |
+| B, unit | 1 | 2 | 29 | 34 | 71 | 3,101 | 445.4 | 575.3 | +129.9 | 384.2 |
+| B, unit | 2 | 2 | 17 | 22 | 75 | 3,108 | 409.9 | **539.7** | +129.8 | 388.9 |
+| B, unit | 4 | 4 | 9 | 14 | 93 | 3,145 | 553.9 | 690.6 | +136.7 | 559.8 |
+| A, unit | 1 | 4 | 31 | 34 | 71 | 4,101 | 1,937.8 | 743.6 | −1,194.2 | 545.8 |
+| A, unit | 2 | 2 | 21 | 24 | 75 | 4,108 | 1,762.9 | **561.4** | −1,201.5 | 403.8 |
+| A, unit | 4 | 4 | 13 | 16 | 93 | 4,142 | 1,905.5 | 711.9 | −1,193.6 | 574.4 |
+| B, blocks | 1 | 4 | 28 | 33 | 71 | 3,102 | 1,167.8 | 2,144.9 | +977.1 | 1,940.3 |
+| B, blocks | 1 | 2 | 30 | 35 | 71 | 3,102 | 840.9 | 1,825.4 | +984.5 | 1,614.2 |
+| B, blocks | 2 | 2 | 18 | 23 | 75 | 3,110 | 858.7 | 1,843.1 | +984.4 | 1,672.1 |
+| B, blocks | 4 | 4 | 10 | 15 | 93 | 3,146 | 1,427.6 | 2,405.0 | +977.4 | 2,260.8 |
+
+Per order and per validator: about **130 B for unit orders** (mode `Value`, the clamp's 63 comparisons
+of 192 table entries and its 3,000 products, amortized), and about **980 B for blocks**, where a
+comparison's table at 19 bits has 1,536 entries (63 × 1,536 × 6.4 B ≈ 620 kB of the 980). Mode `Bit` is
+**1.2 kB per order cheaper**, because its one comparison per order is gone: at fan 2 and two-bit digits
+the certified mode now costs 561 kB, against 540 kB for the uncertified one. Rounds grow by five in both
+modes. The horizon note's estimate for blocks (+1.0 MB with two levels) is what was measured. A
+comparison table in four digits instead of two would cut the blocks' addition to about 0.15 MB; not
+built.
+
+### 4. The ideal functionality and the machine-checked statements
+
+PROOF.md §3 now gives each owner its fill in both modes, §5.1 classifies the clamp's openings (rows 7
+to 9), §7.2 restates what owners and coalitions learn, with the sandwich, and Lemmas 13 and 14 carry
+Theorem 3(d). §11.6 lists what must be restated in Isabelle (`isabelle/function_release`), because each
+of these is about the old fill computation or the old output:
+- `Function_Release_Rounds`: `rslt` (the ideal result), `rfill` and `sfill` (the fill program and its
+  simulation), `fill_sim`, `clear_sim`;
+- `Function_Release_Malicious`: `real_ideal`, `malicious_private`, `malicious_correct`, `real_lossless`,
+  `owner_reads_fill`, `stock_suffices` (the new counts);
+- `Function_Release_Clearing`: `res`, `clr`, `tau`, `tau0`, `simout`, `clr_out`, `opened_simulated`,
+  `clearing_view`;
+- `Function_Release_Openings`: `opens`, `simout_opens`, and the export `Conf_Frel`;
+- the two instances.
+None is wrong about what it models; what it models is no longer the code. I did not restate them.
+Until they are, `openings_are_the_models` in `tests/conformance.rs`, run against a built runner, stops
+at the first clamp opening ("an opening the model does not have: block"); without a runner it passes
+by not comparing, as before. I left that test as it was rather than narrow it.
+
+### 5. Several books tied by one conversion
+
+`Config::coupling = Some(Coupling { goods, set })`: each order names its book (`Order::in_good`; public,
+the slot names it), and a venue converts `set` units of money into one unit of every good and back.
+The rule, with the reasons in PROOF.md §13 (Lemma 15):
+- y* is the least number of sets minted (negative: merged) at which the books' least clearing prices
+  add up to at most `set`; it is found by a multi-way search whose every opened bit is `[y < y*]` at a
+  public point;
+- each book's least clearing price with `y` more units for sale is counted under shares: it is the
+  number of levels at which the excess less `y` is positive, a sequence that only falls, so the block
+  search of `turning.rs` gives the count with no opened sign;
+- at y* the prices are raised, in the goods' public order, up to the tops of their intervals until
+  they add up to `set`; the raise is the telescoped clamp again, with `K − 1` comparisons, and only the
+  final prices are opened;
+- each book's fills are the clamp with `S_i + y*` for sale.
+
+Public: y*, the K prices and the number of orders in each book. Each owner learns its fill.
+
+**What the note had wrong or left out**, found by building against a solver that tries every price
+vector and every `y`:
+1. *Free disposal.* Its prose says a book clears at any price in `[lo_i(y), lo_i(y − 1)]`. That is false
+   for a book whose total demand is below its supply plus the sets minted: no price clears it. The
+   note's script assumes free disposal at price 0 (units nobody bids for stay with the venue) and its
+   prose does not say so. I adopted that rule and say it (PROOF.md §13): with it the interval statement
+   is exactly right (Lemma 15(a)). In 53 to 63 of 120 random books units were left unsold at price 0, so
+   it is not an edge case. It also breaks one step of the one-good clamp, "nothing is left after the
+   last order": for coupled books the clamp computes the leftover from one more place in each book's
+   sequence instead of assuming 0.
+2. *A secret bound.* The script searches `y` from `−min_i S_i`, which is secret. The protocol searches
+   from `−U`, `U` the public bound on units; leastness puts y* above `−min_i S_i` anyway, because `set` is
+   below the number of levels (Lemma 15(b)).
+3. *Opening the base prices.* The note proposes to find the prices by K public one-good searches at
+   supply `S_i + y*`, whose bits are functions of `lo_i(y*)`. But `lo_i(y*)` is not an output when the
+   slack rule raises good `i`: it is the bottom of book `i`'s interval, a counterfactual price. Here it is
+   counted under shares and never opened; the raise needs `K − 1` hidden comparisons instead of the
+   note's `2K`.
+4. *Cost.* The note estimated, for K = 8 goods at 256 levels and 1,000 orders, about 4 MB at 240 rounds
+   or 35 MB at 48 rounds. With the block count per book it is 7.1 MB at 96 rounds, or 9.5 MB at 64
+   (below).
+
+[RAN `cargo run --release -- 1000 33 S` for the four coupled settings; output in `coupled.out`.]
+Per validator per batch, n = 100, f = 33, 1,000 unit orders, orders spread over the books in turn:
+
+| Goods | Levels | `set` | `fan` | Rounds | Comparisons | Products | Online values | Offline values | Total | Total, roots in votes |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 64 | 50 | 1 | 104 | 706 | 6,824 | 25.0 | 1,452.7 | 1,948.9 | 1,516.3 |
+| 3 | 64 | 50 | 2 | 64 | 936 | 8,234 | 29.9 | 1,887.9 | 2,253.6 | 1,955.2 |
+| 8 | 256 | 200 | 1 | 96 | 3,169 | 33,745 | 116.5 | 6,508.1 | 7,072.1 | 6,663.0 |
+| 8 | 256 | 200 | 2 | 64 | 4,663 | 49,015 | 168.5 | 8,943.9 | 9,458.4 | 9,149.9 |
+
+Most of it is the preprocessing of the comparison tables: 3,169 tables of 192 entries at 8 goods and fan 1, against 33,745 products. The cost
+grows with `K·√T` per step of the search over `y` and does not grow with the number of orders beyond the
+clamp's `√B` per book.
+
+**Tests.** `coupled_books_match_the_reference`: 120 books, 2 to 4 goods, 4 to 16 levels, units and
+blocks, both modes, 2-, 4- and 8-way search, each against the brute-force solver (the least `y` with an
+equilibrium, the lexicographically greatest equilibrium price vector at it, the tie rule's fills), and
+every opened bit of the search equal to `[y < y*]`; sets minted, none and merged each at least ten
+times. `coupled_books_with_the_checked_stock`: the real preprocessing, all orders in one book and
+spread, so that the stock's count for the worst split is exercised. `coupled_view_depends_only_on_the_outputs`:
+the exact view, two books, four levels, three unit orders with public books (0, 1, 1), every limit and
+side: 12 classes of (prices, y*), every sampled book agrees with its class and every pair of classes
+differs; with an adversary's own order in front, 14 classes of (prices, y*, its fill) over 512 books.
+`coupled_parameters_are_checked`. `coupled_prices_add_up_under_crooked_preprocessing`: with a crooked
+level vector the prices still add up to `set`, by construction. `nothing_of_a_batch_outlives_it` now
+runs coupled books too.
+
+The functionality and the privacy theorem for coupled books are written on paper (PROOF.md §13,
+Theorem 6, by Lemma 9 with the classification of its openings); nothing of it is mechanized.
+
+### 6. The settlement design
+
+`docs/clearing-settlement.md` is marked as a design that is not built, and its three holes are
+repaired (its §6 has each attack and repair):
+1. *A refund that minted value*: REFUND paid from the terms and nothing compared them with the note;
+   SETTLE now checks the deposit's asset and amount against the terms, and REFUND pays back the note's
+   own asset and amount.
+2. *Squatting*: a second slot naming a deposit was refused, so whoever named a public deposit first
+   locked its owner out; now any number may name it, the decision keeps the first confirmed one, and
+   confirmation needs BIND, which needs the opening and (new statement 7) that the slot's holder be the
+   one in the terms.
+3. *Freezing*: a certified record of two roots over nothing left no deposit an exit; the result is now
+   the explicit list of live entries, posted and checked against the certified hash, and each exit is a
+   lookup, so exactly one is open for every deposit whatever the committee certifies.
+Conservation is stated as an invariant of every pool transaction with at most `f` corrupt validators,
+argued step by step (its §3.2); above `f` the only step that can break it is the final post of the
+result, by the batch's net imbalance at the certified price.
+
+### 7. Tests and mutations
+
+[RAN, on the build box, `cargo test --release --locked` in this crate: all 66 library tests passed
+(320 s), and `nothing_of_a_batch_outlives_it`. The three conformance tests failed there at first, in
+0.00 s, because the sync copies the git-ignored runner built on the Mac, a script that starts the Mac's
+Poly/ML; with `PQTR_CONFORMANCE_RUNNER` pointed at no file they skip, as they do without a runner, and
+pass. So nothing was compared with the Isabelle model in this run.] New tests: `sandwich_reads_only_its_own_fills`,
+`view_around_a_victim_depends_only_on_its_own_fills`, and the five `coupled_*` tests above. Changed:
+`counts` (the clamp's comparisons and products, exactly), `checked_stock_end_to_end` and
+`wide_search_matches_and_opens_only_the_price` (rounds), `weights_follow_the_opened_coins` (the coins
+open with the certificate's products, after every product that fixes the fills),
+`view_with_the_adversarys_own_orders` (one key for both modes), `nothing_of_a_batch_outlives_it`
+(coupled books).
+
+**Mutations** (`scripts/mutate.py`, now 68 entries): fifteen new, each run alone against the tests named
+for it [RAN; `clamp-mutations.out`: 15 mutations, 0 not as expected]. The other 53 were not rerun. The clamp's five (block signs opened, the last block never marked,
+the signs inside the marked block ignored, the blocks before it dropped, its first place dropped), the
+stock one comparison short, the certificate not compared, and the coupled books' six (units left unsold
+assumed sold, the raise not clamped, a counterfactual price opened, the book index unchecked, one digit
+not required, the stock sized for the kindest split) are killed. Two survive with the reason written
+in the list: the coupled search's check that its signs are explained by some y*, and its check that
+the prices lie on the grid. Both are guards for preprocessing outside the assumptions; the prices
+telescope to `set` whatever the counts, and no crooked level vector I tried made the counts
+non-monotone in `y`.
+
+### 8. What is still open
+
+- **The mechanization lags the code** (§4 above, PROOF.md §11.6), and the conformance test of the
+  openings fails against the current model when a runner is built.
+- **The coupled books are on paper only** (PROOF.md §13), and their tie rule is per book; rationing
+  across books is not a question here, since each order is in one book.
+- **The rule's residue**: a later ticket learns whether the units ran out before it. A randomized order
+  at the price is the lever; not designed.
+- **Blocks pay for the 19-bit comparison tables**; a four-digit table is the obvious next step.
+- **Settlement is a design**; BIND, SETTLE, the program and the bridge are not written.
+- **The demonstration page is stale.** `demo/clearing-price/wasm` compiles against the new interface
+  (checked for `wasm32-unknown-unknown` on the build box), but `engine.js` was not rebuilt: the build
+  box has no `wasm-opt`, and `check.mjs` needs Chromium. The page still runs the old engine, whose
+  options say "owners clamp".
+

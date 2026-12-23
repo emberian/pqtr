@@ -67,3 +67,51 @@ bb29f66bf. **PAPER** proved in the appendix or in `FR/PROOF.md`. **READ** the ci
 
 Every rerun gives the saved output (`traffic`, `numbers`, `views`, `abort`, `hosting`, `dots`). What the tool still lists: the number 3329 in Table 5 and A.7, found in no output. It is the size of the field in which the Isabelle instances are stated, a parameter and not a measurement.
 Not rerun by the tool, but run by hand with their outputs saved: `conformance` (needs Isabelle), `demo` (needs Chromium). `moves` runs for eight minutes; its last table was reproduced without the larger grid.
+
+## After 23 December 2026: the fill computed inside, coupled books, settlement repaired
+
+From `research/function-release-rs/REPORT.md`, section of 23 December, and PROOF.md §§2, 3, 7.2, 11.6, 13.
+What the paper may then state, and what it must stop stating.
+
+**Must change.**
+- *Section "Fill computation" (main.tex 254–270), "Information revealed to traders" (339–341), the
+  functionality (appendix.tex 17), Table "openings" (275).* The residual mode no longer exists in the
+  code. Both modes compute the fill inside: `x_o = q_o[L_o > p*] + max(R_o,0) − max(R_{o+1},0)`, the
+  sign `[R_o > 0]` found by a hidden block search (about `2√B` comparisons, `3B` products, six rounds,
+  nothing opened but masked values), and the trader decodes its fill. The paper may state: *each trader
+  learns its fill and nothing else, in both modes* (PROOF.md §3, §5.1 rows 7–9, Lemmas 13 and 14), and
+  give the sandwich as the reason: two one-unit orders in the tickets around a victim's read its
+  quantity exactly in the old residual mode (`sandwich.out`: decoded 7 and `6 − q` for `q = 1..7`), and
+  read only their own two fills now. What remains is the rule's: a later ticket's fill says whether
+  the units ran out before it.
+- *Results table (main.tex 357, 376, 387–391, 425; appendix.tex 100–101, 222–233).* `malicious_private`,
+  `malicious_correct`, `clearing_view` and `simout_opens` are about the old fill computation (PROOF.md
+  §11.6 lists every definition and theorem). Until they are restated the paper may cite them only for
+  the protocol as it was before 23 December, and must say that for the code as built Results 2 to 4 are
+  proved on paper (PROOF.md §§5, 6 with Lemmas 13, 14) and tested by exact views
+  (`view_around_a_victim_depends_only_on_its_own_fills`, `view_with_the_adversarys_own_orders`: 5
+  classes `(p*, fill)` in both modes). The conformance test of the openings fails against the current
+  model when its runner is built; the paper must not say the openings are the model's.
+- *Traffic table.* From `research/function-release-rs/traffic.out` (23 December). Unit orders pay
+  about 130 B per order per validator more (539.7 kB at fan 2, two-bit digits, against 409.9); the
+  certified mode is 1.2 kB per order cheaper (561.4 against 1,762.9); blocks pay about 980 B per order
+  more (1,843.1 against 858.7), because a comparison's table at 19 bits has 1,536 entries. Five more
+  rounds in both modes.
+
+**May add.**
+- *Several books tied by one conversion* (PROOF.md §13, `src/goods.rs`). K books and a venue that
+  converts `set` money into one unit of every good and back. With free disposal at price 0 (stated as
+  part of the rule; without it some books have no equilibrium), the venue's minted quantity y* is found
+  by a search whose every opened bit is `[y < y*]`, the books' counterfactual prices are counted under
+  shares and never opened, and the prices are raised to add up to `set` by the same telescoped clamp.
+  Public: y*, the prices, the count per book. Tested against a brute-force solver on 120 books and by
+  exact views (`coupled_view_depends_only_on_the_outputs`). Measured at n = 100, 1,000 orders
+  (`coupled.out`): 3 goods at 64 levels, 1.95 MB per validator in 104 rounds; 8 goods at 256 levels,
+  7.1 MB in 96 rounds or 9.5 MB in 64. Privacy is proved on paper (Theorem 6), not mechanized. What the
+  outputs say beyond one good (y* aggregates every book; a trader in one book moves the others' prices)
+  belongs in the body, not in a limitations list.
+- *Settlement* (`docs/clearing-settlement.md`, revised, §6). Still a design that is not built; the
+  proposed text of its §4.2 stands. Its first version had three holes found by the 23 December audit (a
+  refund that minted value, deposits anyone could squat on, a result post that froze every deposit);
+  they are repaired in the design, and conservation is stated as an invariant with its argument. The
+  paper may say no more than that a design exists.
