@@ -1008,7 +1008,11 @@
    "pqtr:docs/lattice-tibe-checks/numbers.py": "prints the numbers of the text from the constants of the implementation and the saved measurements",
    "pqtr:docs/lattice-tibe-checks/numbers.out": "its output",
    "pqtr:docs/lattice-tibe-checks/bench-n100.out": "one run of the whole protocol at n = 100: sizes and times",
-   "pqtr:docs/lattice-tibe-checks/prof-pool.out": "dealing and checking a pool on reserved cores, n = 100 and n = 2000"
+   "pqtr:docs/lattice-tibe-checks/prof-pool.out": "dealing and checking a pool on reserved cores, n = 100 and n = 2000",
+   "pqtr:docs/c1/v2/usable.md": "specification and proofs for Lemma X, pre-omega Lock, and Mode E claimant release",
+   "pqtr:docs/c1/v2/one-message.md": "specification and proofs for one-message release (Theorem OM) and multi-pool extraction",
+   "pqtr:docs/reeval/lattice-tier.md": "re-evaluation of post-release claimant corruption, mod-2 multi-pool parity, and Construction S positioning",
+   "pqtr:docs/qrom.md": "quantum random-oracle derivations for the BCS dealing proof and IBE hash domain"
   },
   "reproduce": [
    {
@@ -1052,6 +1056,49 @@
     "cwd": "code",
     "cmd": "python3 -I docs/c1/v2/small-dealing-proof/bounds.py",
     "saved": "docs/c1/v2/small-dealing-proof/bounds.out"
+   },
+   {
+    "id": "usable-sizes",
+    "shows": "Table 5: Mode E ML-KEM-768 private claimant release sizes versus claimant-dealt pad traffic across committee sizes",
+    "cwd": "code/docs/c1/v2/usable",
+    "cmd": "python3 -I sizes.py",
+    "saved": "sizes.out"
+   },
+   {
+    "id": "usable-toy",
+    "shows": "algebraic checks of the two-syndrome forked-board steering recovery, Lock uniqueness, and claimant release over small rings",
+    "cwd": "code/docs/c1/v2/usable",
+    "cmd": "python3 -I toy.py",
+    "saved": "toy.out"
+   },
+   {
+    "id": "om-params",
+    "shows": "Tables 6 and 7: one-message post-decision release parameters, 5-column trapdoor smoothing bounds, and spectral cap redraw probabilities",
+    "cwd": "code/docs/c1/v2/one-message",
+    "cmd": "python3 -I params.py",
+    "saved": "params.out"
+   },
+   {
+    "id": "om-cost",
+    "shows": "Table 7: per-validator send, receive, and pool-dealing byte counts for the one-message release variant",
+    "cwd": "code/docs/c1/v2/one-message",
+    "cmd": "python3 -I cost.py",
+    "saved": "cost.out"
+   },
+   {
+    "id": "om-toy",
+    "shows": "toy verification of one-message Hint-RLWE simulation, mod-2 multi-pool parity invariant (4,000/4,000 trials), and sublattice repair",
+    "cwd": "code/docs/c1/v2/one-message",
+    "cmd": "python3 -I toy.py",
+    "saved": "toy.out"
+   },
+   {
+    "id": "om-tail",
+    "shows": "singular-value tail bounds and parity-class thresholds for multi-pool monomial extraction (section 3 uses numpy Monte Carlo)",
+    "cwd": "code/docs/c1/v2/one-message",
+    "cmd": "python3 tail.py",
+    "saved": "tail.out",
+    "by_name": "about one minute; section 3 prints numpy Monte Carlo quantiles for comparison with the deterministic net bound"
    },
    {
     "id": "rules",

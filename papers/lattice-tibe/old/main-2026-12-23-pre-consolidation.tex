@@ -1,0 +1,829 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[top=0.95in,bottom=1.0in,left=0.82in,right=0.82in,columnsep=0.3in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amsthm}
+\usepackage{newtxtext,newtxmath}
+\usepackage{microtype}
+\usepackage{booktabs,array,tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage[hyphens]{url}
+\definecolor{linkc}{rgb}{0.0,0.36,0.52}
+\usepackage[colorlinks=true,linkcolor=linkc,citecolor=linkc,urlcolor=linkc,
+  pdftitle={One Master Key for Every Future Block: a lattice threshold identity-based release scheme for BFT committees, its proofs, its measured cost, and the randomness each key consumes},
+  pdfauthor={Ember Arlynx}]{hyperref}
+\input{figures/preamble}
+
+\titleformat{\section}{\Large\bfseries}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.7em}{}
+\titlespacing*{\section}{0pt}{2.2ex plus .6ex minus .2ex}{1.1ex}
+\titlespacing*{\subsection}{0pt}{1.7ex plus .5ex minus .2ex}{0.8ex}
+\captionsetup{font=small,labelfont=bf,labelsep=colon}
+\setlist{nosep,leftmargin=1.6em}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dblfloatpagefraction}{0.85}
+
+\newtheoremstyle{result}{0.9ex}{0.6ex}{}{}{\bfseries}{.}{0.5em}{}
+\theoremstyle{result}
+\newtheorem{res}{Result}
+\newtheorem{athm}{Theorem}
+\renewcommand{\theathm}{A.\arabic{athm}}
+\newtheorem{alem}[athm]{Lemma}
+\newtheorem{aprop}[athm]{Proposition}
+
+\newcommand{\Adv}{\mathrm{Adv}}
+\newcommand{\isa}[1]{{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}}
+\newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
+\newcommand{\rpart}[1]{\par\smallskip\noindent\emph{#1}\ }
+\newcommand{\RR}{\raggedright\arraybackslash}
+\newcommand{\Rq}{R_q}
+\newcommand{\Fid}{F_{\mathit{id}}}
+\newcommand{\hid}{h_{\mathit{id}}}
+\newcommand{\Decomp}{\mathrm{Decomp}}
+\newcommand{\sh}[2]{[#1]_{#2}}
+\newcommand{\zb}{\bar z}
+\newcommand{\sig}{\sigma}
+\newcommand{\eps}{\varepsilon}
+
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+{\LARGE\bfseries One Master Key for Every Future Block\par}
+\vspace{0.6ex}
+{\large A lattice threshold identity-based release scheme for BFT committees:\\ its proofs, its measured cost, and
+the randomness each key consumes\par}
+\vspace{1.6ex}
+{\large Ember Arlynx\par}
+\vspace{0.3ex}
+{\small \texttt{ember@ember.software} \quad$\cdot$\quad ORCID 0009-0002-3750-9516\par}
+\vspace{0.2ex}
+{\small Preprint v0.1.0 \quad$\cdot$\quad December 2026 \quad$\cdot$\quad \emph{IACR AI Policy: Predominantly AI-generated work}\par}
+\end{center}
+\vspace{0.6ex}
+{\small\noindent\textbf{Abstract.}\quad
+With threshold identity-based encryption and the outcome of consensus as the identity, a blockchain can publish
+one public key for all future heights and later release a decryption key for exactly the block it decides. The
+pairing-based schemes used for this are not post-quantum, and the lattice-based ones assume a trusted dealer or
+an agreed set of active parties. We present a lattice-based threshold IBE for $n \ge 3f+1$ validators with
+distributed key generation, robust key extraction in the presence of $f$ Byzantine validators, and publicly
+verifiable evidence against every incorrect share. We prove adaptive-identity IND-CPA security against $f$ static
+corruptions in the random-oracle model under RLWE and NTRU assumptions, for every schedule of the consensus,
+dealing and extraction messages. The game hops of the proof, the extraction state machine and the simulation of
+shares are machine-checked in Isabelle/CryptHOL; the remainder is proved on paper. Each extracted key consumes
+a jointly dealt Gaussian mask: 7.2\,MiB received per validator at $n = 100$, measured. We prove that when key
+shares are exact evaluations of a polynomial, as robust decoding without a proof per share requires, they are
+affine in the validators' state, so that this randomness cannot be derived from a short shared state.\par}
+\vspace{2.5ex}
+}]
+
+\section{Introduction}\label{sec:intro}
+
+Alice wants an order to become readable when a particular block at height 100 is final, and to remain secret
+if the chain decides another block there. The block does not exist when the validators set up their keys.
+Alice holds one public key of the validator set, published once per epoch, and encrypts to the string
+$\mathit{id} = (\text{chain}, \text{epoch}, 100, X)$, where $X$ is the digest of the block. When the chain
+decides the block with digest $X$ at height 100, the validators publish a short key for $\mathit{id}$ and for no
+other string. A ciphertext for another digest at height 100 is never decrypted.
+
+This is threshold identity-based encryption (IBE) with the outcome of consensus as the identity. With pairings
+it is how tlock and the Shutter network release keys~\cite{gailly2023tlock,dziembowski2024shutter}. Herold
+describes an encrypted mempool for Ethereum on this primitive, with a block hash as the identity, and states
+that no known threshold IBE meets its requirements, post-quantum security in
+particular~\cite{herold2026towards}. Companion papers release keys on consensus outcomes without IBE, with one
+ML-KEM key pair for each outcome that a sender may choose~\cite{arlynx2026when,arlynx2026keygen}; such a key
+pair must exist before the sender encrypts.
+
+\para{Setting.} There are $n \ge 3f+1$ validators, of which at most $f$ are corrupt, fixed before the protocol
+starts. They run Tendermint~\cite{buchman2018latest} under partial synchrony, and every validator has a
+signature key (ML-DSA-65~\cite{nist2024fips204}) and a pairwise key with every other validator. The adversary
+controls the corrupt validators and the network: it schedules every message of consensus, of key generation and
+of key extraction, and before the network becomes synchronous it may delay any message for as long as it likes. In
+the example the validators are 0, 1, 2 and 3, validator 3 is corrupt, and $f = 1$.
+
+\para{Requirements.} For an identity $\mathit{id} = (\text{chain}, \text{epoch}, h, X)$:
+\begin{itemize}
+\item \emph{Secrecy.} Unless the chain decides the block with digest $X$ at height $h$, ciphertexts for
+  $\mathit{id}$ are indistinguishable, for every schedule, including those in which another block is decided at
+  $h$ and its key is released.
+\item \emph{Release.} If the chain decides that block, every validator and every reader of the chain obtains
+  the same valid key for $\mathit{id}$ without the cooperation of the corrupt validators, and every incorrect
+  share is attributed to its signer.
+\end{itemize}
+
+\para{Results.} We give a scheme without a trusted dealer that meets both requirements. Secrecy is a theorem with
+an explicit bound (Result~\ref{res:sec}), from RLWE and NTRU in the random-oracle model, that holds for every
+schedule. Three of its premises failed in earlier versions of the scheme once the adversary scheduled the
+dealing and extraction messages, and each failure gave the adversary the master secret key or more hints on it
+than the parameters allow; Section~\ref{sec:rules} derives the three rules that restore them. The cost is one
+\emph{pool} per extracted key, a verifiable sharing of a Gaussian mask dealt by $2f+1$ validators:
+7.22\,MiB received per validator at $n = 100$ and 470.5\,MiB at $n = 2000$ (Section~\ref{sec:cost}). At this cost
+we do not propose the scheme for deployment where the outcomes can be enumerated in advance.
+Section~\ref{sec:structure} shows that the pool follows from the form of the key shares: shares that are exact,
+robustly decodable and linear in Shamir shares are affine in the validator's state, and the one variant with a
+single extraction message that we know of has no proof by a reduction of the kind used here.
+
+\section{Key extraction with a shared trapdoor}\label{sec:mask}
+
+\para{Notation.} $R = \mathbb{Z}[X]/(X^d+1)$ with $d = 4096$ and $\Rq = R/qR$ for a prime $q \equiv 1 \pmod{2d}$
+of 61 or 62 bits. A sharing $\sh{x}{\cdot}$ of $x \in \Rq$ is a Shamir sharing~\cite{shamir1979share} of degree
+$f$, coefficient by coefficient, and validator $i$ holds $\sh{x}{i}$. For a power of two $\beta$,
+$\Decomp_\beta(c) = (c_0, c_1)$ with $c = \beta c_0 + c_1$, $|c_1| \le \beta/2$ and $|c_0| \le M =
+\lceil (q-1)/(2\beta)\rceil$ on centred coefficients. $D_\sig$ is the discrete Gaussian of width $\sig$ on
+$R$. $H_a$, $H_t$ and $H_{\mathit{id}}$ are random oracles into $\Rq$. $Q$ is the number of keys that may be
+extracted under one master key, the \emph{release budget}, and $\eps = 2^{-128}$.
+
+\para{Keys.} The master public key is a ring element $b = \beta - (a s + s')$ for public $a = H_a(\rho)$ and
+short secrets $s, s'$, the trapdoor of Boudgoust, del Pino, Lapiha and Prest~\cite{boudgoust2026indcca}: for
+$A = [1 \mid a \mid b]$, $A\,(s', s, 1)^{\top} = \beta$. With $\hid = H_{\mathit{id}}(\mathit{id})$ and a public
+target $t = H_t(\rho)$, the key of $\mathit{id}$ is a short vector $\zb$ with
+\[ \Fid\,\zb = t, \qquad \Fid = [1 \mid a \mid b \mid \hid]. \]
+It is computed from a short \emph{mask} $(p_0, p_1, p_3)$ in three steps: the \emph{syndrome} of the mask, a
+public challenge, and a response,
+\begin{align}
+  w &= p_0 + a\,p_1 + \hid\,p_3, \qquad (c_0, c_1) = \Decomp_\beta(t - w), \notag\\
+  \zb &= (p_0 + s' c_0 + c_1,\;\; p_1 + s\,c_0,\;\; c_0,\;\; p_3). \label{eq:key}
+\end{align}
+The relation $\Fid\,\zb = t$ holds exactly (\isa{key\_relation}).
+
+\para{Requirements on the mask.} Each of the following is forced.
+\begin{itemize}
+\item[(M1)] \emph{Fresh for each key.} Two responses on one mask with challenges $c_0 \ne c_0'$ differ by
+  $(s', s)\,(c_0 - c_0')$, which gives $s$ and $s'$ when $c_0 - c_0'$ is a unit
+  (\isa{two\_releases\_give\_trapdoor}).
+\item[(M2)] \emph{Unknown to any $f$ validators.} With $p_1$ known, one key gives $s = (z_1 - p_1)\,c_0^{-1}$
+  (\isa{known\_pool\_gives\_trapdoor}).
+\item[(M3)] \emph{Wide.} Each key is a noisy linear hint on $(s', s)$. Hiding $Q$ hints requires a mask wider
+  than the secret by a factor proportional to $\sqrt{Q}$~\cite{kim2023toward}, so $Q$ is fixed with the
+  parameters.
+\item[(M4)] \emph{Short, verifiably.} The decryption noise contains the key multiplied by the encryption
+  randomness. A single contribution of large norm to the mask makes every ciphertext for that identity
+  undecryptable.
+\item[(M5)] \emph{Committed before the response.} If $w$ is not fixed before the validators answer, the corrupt
+  validators choose $c_0$.
+\end{itemize}
+In a committee the response is produced as shares, and $f$ of the shares may be wrong. We require that
+combination need no proof per share and that a validator's share not depend on which other validators answer.
+Then the honest shares must be exact evaluations of one polynomial of degree at most $f$, so that agreement of
+$2f+1$ received shares determines it (Section~\ref{sec:release}). The response~\eqref{eq:key} is linear in $(p_1,
+s)$ and in $p_3$ for a public $c_0$, so it suffices that the mask be Shamir-shared like the secret.
+
+The mask of a key is therefore a degree-$f$ sharing of a Gaussian that no $f$ validators know, each summand of
+which is proved short, dealt before the response. We call it a \emph{pool}. A pool cannot depend on the
+identity, which is unknown until the block is decided, and the syndrome depends on the identity through $\hid
+p_3$. Extraction therefore has two phases after the decision, shares of the syndrome and then shares of the
+response. The identity block $\hid$ is what allows a security reduction to answer extraction queries: it programs
+$\hid$ as an NTRU public key with a trapdoor, as in~\cite{boudgoust2026indcca}. The threshold Gaussian sampler of
+Bendlin, Krehbiel and Peikert has the same architecture, one shared perturbation prepared for each future
+sample~\cite{bendlin2013share}.
+
+\section{The scheme}\label{sec:scheme}
+
+\begin{figure*}[t]
+\centering
+\input{figures/release}
+\caption{Extraction of the key of $\mathit{id} = (\text{chain}, \text{epoch}, 100, X)$ with four validators and
+$f = 1$. A filled dot is a correct signed message and the cross a signed syndrome share that does not lie on
+the line through the others, which is evidence against validator 3. The circle is the transaction that records the
+key. Under each step is the number of messages it requires.}\label{fig:release}
+\end{figure*}
+
+\para{Setup and key generation.} The seed $\rho$ is a hash of the chain identifier, the epoch and the validator
+set, so $a$ and $t$ are fixed before any message. Key generation runs once per epoch in synchronous rounds and
+follows the distributed key generation of Espitau, Niot and Prest~\cite{espitau2024flood}. Each validator $j$
+samples $s_j, s'_j \leftarrow D_{\sig_s}$ and deals degree-$f$ sharings of both with the proof of
+Section~\ref{sec:onew}. A dealer publishes a signed header and sends each validator a ciphertext under their
+pairwise key. A validator that received nothing complains, and the dealer answers by publishing the committed
+ciphertext, never the share. A validator that received a share that fails the proof publishes the ciphertext
+and the pairwise key, which is evidence against the dealer if the check fails for everyone and against the
+complainer otherwise. The set of \emph{qualified} dealers is a function of the public transcript and has at
+least $n - f$ members. After the transcript is closed, validator $i$ adds the shares of the qualified dealers to
+$(\sh{s'}{i}, \sh{s}{i})$ and broadcasts the signed value $\sh{s'}{i} + a\,\sh{s}{i}$. The public key is $b =
+\beta - P(0)$ for the polynomial $P$ of degree at most $f$ with which at least $2f+1$ broadcast values agree.
+
+\para{Pools.} The chain opens numbered dealing sessions. Session $\pi$ has a committee of $2f+1$ validators
+fixed by a public rule. Each member samples $p_0, p_1 \leftarrow D_{\sig_p}$ and $p_3 \leftarrow D_{\sig_{p'}}$
+and deals sharings of the three, with the same proof and complaint procedure, in four rounds of a fixed number
+of blocks; headers, complaints and answers are transactions. The pool $\pi$ exists if and only if at least $f+1$
+dealers qualify, and the set of qualified dealers is final when the session closes. A validator's share of the
+pool is the sum of its shares from the qualified dealers. A validator that lacks one of them asks the dealer to
+send the committed ciphertext again.
+
+\para{Assignment.} The state of the chain, a function of the decided blocks, assigns the next existing pool
+to each decided height, at most $Q$ pools under one master key. Let $\pi$ be the pool assigned to height
+$h$ and $\mathit{id}$ the identity of the block decided at $h$.
+
+\para{Extraction.} A validator acts only after it has itself decided height $h$ and the block that assigns
+$\pi$. This is the rule of the companion paper for a key whose index does not contain the
+round~\cite{arlynx2026when}; here it applies to every message that depends on the identity.
+\begin{enumerate}
+\item \emph{Syndrome share.} Validator $i$ marks its share of $\pi$ as used for $\mathit{id}$ and broadcasts the
+  signed value $\omega_i = \sh{p_0}{i} + a\,\sh{p_1}{i} + \hid\,\sh{p_3}{i}$.
+\item \emph{Certificate.} A set of $2f+1$ signed syndrome shares for $(h, \pi, \mathit{id})$ from distinct
+  validators that lie on one polynomial $W$ of degree at most $f$ certifies $w = W(0)$.
+\item \emph{Echo.} For the first $w$ that it finds certified, and once per pool, validator $i$ signs the digest
+  $H(h, \pi, \mathit{id}, w)$.
+\item \emph{Key share.} When validator $i$ holds a certificate for $w$ and echoes of its digest from $n - f$
+  validators, it computes $c_0$ from $t - w$, broadcasts the signed pair $\zeta_i = (\sh{p_1}{i} +
+  \sh{s}{i}\,c_0,\; \sh{p_3}{i})$ and erases its share of the pool.
+\item \emph{Combination.} Anyone decodes the pairs as evaluations of a polynomial of degree at most $f$ with
+  which at least $2f+1$ of them agree. Its value at 0 is $(z_1, z_3)$, and $z_0 = t - a z_1 - b c_0 - \hid z_3$
+  (\isa{first\_block\_recovered}). The key $\zb = (z_0, z_1, c_0, z_3)$ is \emph{valid} if $\Fid\,\zb = t$,
+  $\|\zb\|_2 \le B_z$, $\|c_0\|_\infty \le M$ and $\|z_3\|_2 \le B_3$.
+\item \emph{Record.} A validator that holds a valid key submits it as a transaction. The first valid key for $h$
+  in a decided block is the key of $\mathit{id}$. If none is recorded within a fixed number of blocks after the
+  assignment, the chain assigns $h$ another pool.
+\end{enumerate}
+Messages are sent again until the key is recorded. Figure~\ref{fig:release} shows the steps for Alice's
+identity. A signed value that does not lie on a certified polynomial is evidence against its signer.
+
+\para{Encryption.} The sender draws a 256-bit seed $m$, derives a body key and coins from a hash of the master
+public key, the identity and $m$, samples $r, e_0, e_1, e_2, e' \leftarrow D_{\sig_r}$ from the coins and
+sends $u_0 = a r + e_0$, $u_1 = \lfloor b r + e_1 \rceil$, $u_2 = \lfloor \hid r + e_2 \rceil$ and 256
+coefficients of $v = \lfloor t r + e' + \mathrm{Enc}(m) \rceil$, where $\lfloor\cdot\rceil$ drops low bits, with
+the payload under an authenticated cipher. Decryption checks that the key is valid, decodes $v - (u_0 z_1 + u_1
+c_0 + u_2 z_3)$, whose value is $\mathrm{Enc}(m)$ plus noise by $\Fid\,\zb = t$ (\isa{dec\_noise}),
+re-encrypts from the decoded seed and compares, as in the Fujisaki--Okamoto
+transformation~\cite{hofheinz2017modular}. The decoder first removes the mean of the rounding errors, which is
+not zero (Appendix~\ref{app:decfail}).
+
+\section{Three design rules under an adversarial schedule}\label{sec:rules}
+
+The secrecy proof of Section~\ref{sec:secrecy} uses three properties of an execution, which are (M2), (M5) and
+(M3) for a committee. In earlier versions of the scheme each of them held when the dealing session and the
+extraction ran synchronously and failed for an adversary that schedules their messages. Table~\ref{tab:rules}
+lists them.
+
+\begin{table*}[t]
+\caption{The three properties that the secrecy proof requires of every execution, how an earlier version of
+the scheme lost each to an adversary with $f$ corrupt validators and control of the schedule, and the rule that
+now enforces it.}\label{tab:rules}
+\centering\small
+\begin{tabularx}{\textwidth}{@{}>{\RR}p{2.9cm}>{\RR}p{3.3cm}>{\RR}X>{\RR}p{4.0cm}@{}}
+\toprule
+Required & Earlier version & Attack & Rule \\
+\midrule
+A mask of an honest dealer in every pool & Committee of $f+1$; a pool with one qualified dealer &
+The honest member's dealing is delayed past the close of the session. The adversary knows the mask, and the
+first key gives $s$ &
+Committee of $2f+1$; a pool exists only with $f+1$ qualified dealers \\
+One certified value $w$ per pool, determined by the dealings & Key share on any certificate; a dealing proof
+that is sound for receivers fixed in advance &
+A corrupt dealer gives $f+2$ honest validators shares that lie on no single polynomial. Two certificates with
+different $w$ exist, and one honest key share under each gives $s$ &
+Key share only on $n-f$ echoes of one digest; a dealing proof that is sound for every schedule \\
+At most $Q$ pools with an honest key share & Each validator counts its own key shares up to $Q$ &
+Certificates of different heights are delivered to different validators. Up to $(n-f)\,Q$ pools are released
+& The chain makes at most $Q$ assignments; key shares only on assigned pools \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{An honest dealer in every pool}\label{sec:committee}
+
+In the first implementation a pool was dealt by $f+1$ validators, on the ground that one of them is honest, and
+was accepted when at least one dealer qualified. With four validators the committee is, say, $\{0, 3\}$. The
+adversary delays the header of validator 0 until the session has closed. The pool is then the mask of validator
+3 alone, the adversary knows $p_1$, and the first key extracted on that pool publishes $z_1 = p_1 + s\,c_0$ with
+$c_0$ public. By (M2) the adversary has $s$, then $s' = \beta - b - a s$, and can extract a key for every identity of the
+epoch. We ran the attack on the implementation at $n = 7$ and $f = 2$ with the rule below switched off: the
+recovered $s$ equals the master secret and decrypts a ciphertext for an identity that was never decided.
+
+No rule on a committee of $f+1$ repairs this. Requiring every member to qualify gives each corrupt member a veto
+over the pool, and accepting fewer admits a pool without an honest dealer. The honest dealer has to be
+guaranteed by counting: \emph{a committee of $2f+1$, and a pool only with $f+1$ qualified dealers.} Then every
+pool has a qualified dealer that is not corrupt, for every schedule (Result~\ref{res:pool}), and since $f+1$
+members are honest the corrupt members cannot prevent a pool once the network delivers. A second defect of the
+same kind was in the complaint procedure: a dealer answered a complaint about a missing ciphertext by
+publishing the share. One delayed ciphertext then made an honest dealer publish a share of its own dealing,
+which is one more than the $f$ shares that the adversary may hold. The answer is now the committed ciphertext.
+
+\subsection{One certified value per pool}\label{sec:onew}
+
+A certificate contains $2f+1$ signed syndrome shares, so at least $f+1$ from honest validators. If the shares of
+all honest validators lie on one polynomial, every certificate has the same value. Whether they do is decided
+by the dealings, and a corrupt qualified dealer chooses what it sends to whom. Suppose validator 3 is a qualified
+dealer of the pool and gives validators 0, 1 and 2 shares that are not on one line. Their syndrome shares
+$\omega_0, \omega_1, \omega_2$ are then not on one line either. Validator 3 signs the point of the line through
+$\omega_0$ and $\omega_1$ at its own position, and the point of the line through $\omega_1$ and $\omega_2$: two
+certificates, with values $w \ne w'$. It shows the first to validator 0 and the second to validator 2. Each
+sends a key share, under $c_0$ and $c_0'$. The adversary subtracts from each what its own dealing contributed.
+What is left of one honest key share, with its own share, determines the response of the honest dealers' part
+$p_1$ of the mask: it holds $p_1 + s\,c_0$ and $p_1 + s\,c_0'$. By (M1) it has the master secret. In general the attack
+requires $f+2$ honest validators that accept inconsistent shares of one dealer. We reproduced it on the
+implementation with the dealing proof weakened to 8 rows.
+
+Two rules together exclude it.
+
+\para{The echo.} A validator sends its key share only for a value $w$ whose digest $n-f$ validators have
+echoed, and an honest validator echoes one digest per pool. Two sets of $n-f$ validators have $n - 2f \ge f+1$
+common members, one of which is honest, so all honest key shares of a pool are computed under one $w$, whatever
+shares the validators hold and whatever certificates exist (Result~\ref{res:pool}). A quorum of $2f+1$ echoes
+would not suffice at $n = 2000$, $f = 666$, where two sets of 1333 can intersect in exactly the 666 corrupt
+validators.
+
+The echo makes the certified value unique. It does not make it the value that the dealings determine. With
+inconsistent shares the adversary still selects which of the certifiable values the honest validators echo,
+after the honest syndrome shares have shown it the honest part of $w$. The reduction to Hint-RLWE needs
+challenges $c_0$ derived from uniform values that the adversary does not select, and we have no proof for
+selected ones. Secrecy therefore also requires that the shares be consistent.
+
+\para{The dealing proof.} The proof of shortness of~\cite{espitau2024flood} publishes, for a ternary challenge
+matrix $R$ with 384 rows derived from a commitment to the shares, the 384 polynomials $R\,x(X) + y(X)$ of the
+shared secret $x$ and a blinding vector $y$; a receiver checks them at its own point and everyone checks the
+norm at 0. Its soundness is stated for a set of receivers fixed before the sharing. When the adversary chooses
+after the challenge which validators receive a share, the available argument is a union bound over the sets of
+$f+2$ honest validators against $2^{-384}$. There are $2^{89.2}$ such sets at $n = 100$, and the bound
+holds. There are $2^{1831.6}$ at $n = 2000$, and it says nothing. A smaller proof, with the norm vector $R\,x +
+y$ and four random combinations of the 384 polynomials, is sound for a fixed set of receivers and not otherwise:
+for arbitrary committed shares about $2^{1336}$ sets of $f+2$ validators at $n = 2000$ accept shares of no
+single polynomial, and finding one is a subset-sum problem solvable in about $2^{112}$ operations by a
+generalized-birthday algorithm.
+
+The proof that the scheme uses tests the shares themselves before the matrix is drawn. A dealer commits to every
+validator's shares of the secret, of the blinding vector and of $t_1$ uniform masks $\mu_c$ in one Merkle tree
+with root $\mathit{rt}$. From a challenge $\gamma = H(\mathit{rt})$ it publishes $t_1$ \emph{masked combinations}
+\[ g_c(X) = \mu_c(X) + \sum_{j=1}^{L} \gamma_c^{\,j}\, z_j(X), \]
+over all $L$ committed coordinates $z_j$ of the secret and the blinding vector. Then it publishes the
+norm vector $v_0 = R\,x + y$ for $R = H(\mathit{rt}, g)$ and four combinations of the 384 projected polynomials
+with coefficients $H(\mathit{rt}, g, v_0)$, without their constant terms. A receiver checks its leaf, the masked
+combinations of its own shares against $g_c$ at its point, and the four combinations. Everyone checks $\|v_0\|_2$.
+The number $t_1$ is the least $t$ with $\binom{n-1}{f+2}\,L^{t}\,2^{192} \le q^{t}$: 6 at $n = 100$ and 42 at
+$n = 2000$, where $L = 13{,}056$ for a pool.
+
+Result~\ref{res:deal} states what an accepted dealing proves: for every schedule, all honest validators that
+ever accept it hold shares of one polynomial of degree at most $f$, fixed by $(\mathit{rt}, g)$ before $R$
+exists, whose secret is short. With it the dealer of the attack above is refused: in 1,469 attempts with a valid
+header, all were rejected by both validators that received inconsistent shares. The echo remains in the
+extraction: if the dealing proof fails, with the probability that Result~\ref{res:deal} bounds, the
+consequence is a value $w$ that the adversary selected and not two values.
+
+\subsection{A budget on assigned pools}\label{sec:budget}
+
+By (M3) the mask width is derived for $Q$ hints. One honest key share of a pool, together with the $f$ shares
+of the corrupt validators, determines the response, so every pool on which at least one honest validator sends
+a key share is one hint. An earlier version let each validator send at most $Q$ key shares. The adversary
+delivers the certificates of different heights to different validators: in the example validators 0, 1 and 2
+each answer for $Q$ heights of their own, and the adversary obtains $3Q$ hints, in general $(n-f)\,Q$. A bound on
+the index of the pool does not survive a height that is assigned a second pool. The budget is therefore a
+counter in the state of the chain: the chain makes at most $Q$ assignments under one master key, and a
+validator sends syndrome and key shares only on a pool that its own copy of that state has assigned. Since
+honest validators decide the same blocks, the set of pools with an honest key share has at most $Q$ elements
+for every schedule. The budget counts assignments and not heights, so a height that is assigned a second pool
+uses two.
+
+\section{Secrecy}\label{sec:secrecy}
+
+\para{The game.} The adversary fixes the set $C$ of at most $f$ corrupt validators and plays them. It schedules key
+generation and every dealing session: it decides which headers, complaints and answers of honest validators
+enter a transcript and which ciphertexts arrive. Consensus is an oracle $\mathrm{Decide}(h, X)$ that the
+adversary calls at most once per height, for a digest of its choice, and that returns a decision certificate;
+the honest validators then follow Section~\ref{sec:scheme}, and the adversary delivers their messages in any
+order to whom it likes. The adversary outputs an identity $\mathit{id}^* = (\cdot, \cdot, h^*, X^*)$ and two
+messages, receives the encryption of one of them, and guesses which. It never calls $\mathrm{Decide}(h^*,
+X^*)$. It may call $\mathrm{Decide}(h^*, X)$ for another $X$. Appendix~\ref{app:game} has the game in full.
+
+\para{The proof.} It has six steps; Appendix~\ref{app:proof} gives them with their lemmas.
+\begin{enumerate}
+\item \emph{Setup.} Signatures are unforgeable. No ciphertext from an honest dealer to an honest validator is ever
+  opened by the complaint procedure, so its content is replaced by zeros. An honest dealing reveals its proof and
+  the shares of $C$, given which its secret is a known part plus a fresh Gaussian of width $\sig/\sqrt{2.5}$.
+  By Result~\ref{res:deal} the honest validators' shares of every corrupt dealing are on one polynomial, which the
+  simulator interpolates. Every certificate for the public key then has one value $b$, and by the rules of
+  Section~\ref{sec:rules} every pool has an honest mask, one identity and one value $w$, and at most $Q$ pools
+  are released.
+\item \emph{Shares.} The joint distribution of what $f$ validators see, their own shares and all honest syndrome
+  and key shares, is an explicit function of sharings of four aggregates: $s' + a s$, $w$, $p_1 + s c_0$ and
+  $p_3$ (\isa{pool\_view\_from\_aggregates}). The game becomes one in which the adversary sees $b$ and, for
+  each released pool, $(\hid, w, \zb)$.
+\item \emph{Identity trapdoors.} Every value of $H_{\mathit{id}}$ is replaced by an NTRU public key with a
+  trapdoor basis.
+\item \emph{Order.} For each release the syndrome is sampled first, uniformly, and the identity block of the mask
+  last, by Gaussian preimage sampling with the trapdoor of $\hid$~\cite{gentry2007trapdoors}. This costs $2
+  \eps_{\mathrm{conv}} + \eps_{\mathrm{smp}}$ per release, for two Gaussian convolutions and one preimage sample.
+\item \emph{Public key.} The responses are now the hints of a Hint-RLWE instance with secret $(s', s)$ and
+  challenges $c_0$ derived from uniform values, and $b$ is replaced by a uniform element.
+\item \emph{Challenge.} The reduction guesses which query to $H_{\mathit{id}}$ is $\mathit{id}^*$, a factor
+  $Q_{\mathit{id}}$, makes its block uniform again, and applies RLWE with four samples to the challenge.
+\end{enumerate}
+
+\para{The bound.} For an adversary that makes $Q_{\mathit{id}}$ queries to $H_{\mathit{id}}$, $Q_G$ to the hash
+that derives the coins and $Q_X$ to their expansion,
+\begin{align}
+\Adv \le{}& \eps_{\mathrm{setup}} + Q_{\mathit{id}}\,\Adv^{\mathrm{NTRU}} + Q\,(2\eps_{\mathrm{conv}} +
+   \eps_{\mathrm{smp}}) + \Adv^{\mathrm{RLWE}}_{\sig_0} \notag\\
+ &{}+ 4\eps + 2\delta_{\mathrm{hint}} + Q_{\mathit{id}}\,\bigl[\Adv^{\mathrm{NTRU}} +
+   \Adv^{\mathrm{RLWE}}_{\sig_r,4} \notag\\
+ &\qquad{}+ (Q_G + Q_X)\,2^{-256} + \eps_{\mathrm{enc}} + \Adv^{\mathrm{AEAD}}\bigr]. \label{eq:bound}
+\end{align}
+Here $\sig_0$ is the width that the Hint-RLWE reduction of~\cite{kim2023toward} leaves after $Q$ hints, and
+$\eps_{\mathrm{setup}}$ collects the signature, envelope, sampler, dealing and decoding terms of step~1
+(Appendix~\ref{app:bound}). With every pool of the budget dealt and $2^{64}$ hash queries the statistical terms
+sum to $2^{-83.7}$ at $n = 100$ and $2^{-85.4}$ at $n = 2000$. The largest is the leakage of $2^{43}$ honest
+dealing proofs ($2^{41}$ at $n = 2000$) at $2^{-126.8}$ each; it is proportional to the number of pools dealt.
+
+Secrecy uses the consistency of accepted dealings and not their norm: what a corrupt dealer gave the honest
+validators enters the simulation as known values of any size. The norm bound is used for release
+(Section~\ref{sec:release}).
+
+\section{Robust release and liveness}\label{sec:release}
+
+\para{Agreement at degree $f$.} The public key, the syndrome and the key are each fixed by the same rule: a
+polynomial of degree at most $f$ with which $2f+1$ signed values agree. If the honest values lie on a polynomial
+$P$ of degree at most $f$ and at most $f$ received values are from corrupt validators, then any polynomial of
+degree at most $f$ with $2f+1$ agreements has $f+1$ honest ones and equals $P$; $P$ has $2f+1$ agreements once
+$2f+1$ honest values are received; and a received value off the certified polynomial is from a corrupt validator
+(\isa{certified\_is\_honest}, \isa{honest\_is\_certified}, \isa{off\_polynomial\_is\_corrupt}). So $f$ corrupt
+validators can neither prevent the key nor change it, and each wrong share convicts its signer
+(Result~\ref{res:rob}). In Figure~\ref{fig:release} the value that validator 3 signed is such evidence.
+
+The sharing degree cannot be raised with this rule. At degree $2f$, for any $f+1$ honest values and any target
+$w'$, the $f$ corrupt validators can sign values such that another polynomial, with constant term $w'$, has
+$2f+1$ agreements (\isa{degree\_2f\_second\_certificate}). Without a proof per share, $f$ is the largest degree
+at which agreement corrects $f$ errors among $3f+1$ values. The consequence is the collusion threshold: any
+$f+1$ validators who combine their shares of $(s', s)$ hold the trapdoor.
+
+\para{Unusable pools.} Secrecy needs no timing assumption on a dealing session. Release does. Two schedules that
+are possible before the network is synchronous leave a decided height with a pool that cannot release it.
+\begin{itemize}
+\item A corrupt qualified dealer withholds the ciphertext of one honest validator, and that validator's
+  complaint is delayed past the close of the session. The validator has no share of the pool, and the honest
+  validators have $2f$ syndrome shares. If the corrupt validators send syndrome shares and withhold their key
+  shares, the honest validators certify $w$ and send $2f$ key shares, one fewer than combination requires. The
+  adversary, with its own $f$ shares, computes the key.
+\item A session closes with fewer than $f+1$ qualified dealers because honest headers were delayed, and there
+  is no pool.
+\end{itemize}
+In an earlier version, in which the pool of height $h$ was pool $h$, both ended with a decided height that was never
+released, and the first with the adversary as the only holder of its key. With pools assigned by the chain, the
+height is assigned another pool a fixed number $T$ of blocks later, and sessions opened after the network is
+synchronous produce pools that every honest validator holds. Every decided height is then eventually released
+(Result~\ref{res:live}). In the first schedule the adversary still holds the key of the decided identity before
+any honest validator does, by $T$ blocks and the duration of one extraction. Release is eventual and not
+simultaneous.
+
+\para{One key per identity.} A height with two pools has two valid keys for one identity, and $f+1$ colluding
+validators can produce any number. Two holders of valid keys never decrypt one ciphertext to two different
+plaintexts (Result~\ref{res:live}). Whether they agree on acceptance depends on the validity check. With a
+check of the key equation and the total norm only, as in an earlier version, a holder of the trapdoor
+constructs a valid key that rejects ciphertexts which the protocol's key decrypts, so the statement that all
+valid keys accept the same ciphertexts was false. The check now also bounds $c_0$ and $z_3$. Then every valid
+key decrypts every ciphertext whose coins are independent of the key, except with probability $2^{-142.5}$ at
+$n = 100$ and $2^{-177.0}$ at $n = 2000$ (Appendix~\ref{app:decfail}). A sender that colludes with the dealers
+of a pool dealt after its ciphertext is public is not covered, and that no second valid key can be found by
+$f$ corrupt validators is an assumption without a reduction. Agreement on acceptance is therefore taken from
+the chain: the key of an identity is the first valid one recorded, and every reader uses that one.
+
+\section{Cost}\label{sec:cost}
+
+\begin{table}[t]
+\caption{Sizes and times for the two parameter sets. Sizes at $n = 100$ are of the messages of a run in which
+100 validators execute every step. Sizes at $n = 2000$ are computed from the implementation's size formulas.
+Times are CPU time on one core at 4.0\,GHz.}\label{tab:cost}
+\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\RR}p{4.0cm}rr@{}}
+\toprule
+ & $n = 100$ & $n = 2000$ \\
+\midrule
+master public key & 31,296\,B & 31,808\,B \\
+ciphertext, key part & 74,400\,B & 77,472\,B \\
+\midrule
+pool: header of one dealer & 12,863\,B & 267,791\,B \\
+pool: ciphertext to one validator & 100,168\,B & 102,336\,B \\
+\textbf{pool: received per validator} & \textbf{7.22\,MiB} & \textbf{470.5\,MiB} \\
+pool: one dealing, dealer & 0.12\,s & 1.82\,s \\
+pool: check by one validator & 0.172\,s & 5.0\,s \\
+\midrule
+extraction: sent per validator & 104,041\,B & \\
+extraction: received per validator & 9.60\,MiB & \\
+key recorded on chain & 48,717\,B & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:cost} gives the cost of the scheme as built; Appendix~\ref{app:sizes} lists every object and
+step. The $n = 100$ column is measured. At $n = 2000$ the times are of single operations: the check of one
+dealing was measured on 96 dealings of one pool at 3.76\,ms each, and 5.0\,s is that figure for the 1333
+dealings of a pool. No run of the whole protocol was made at $n = 2000$.
+
+\para{The pool.} Per pool a validator receives one header and one ciphertext from each of the $2f+1$ committee
+members: $67 \times (12{,}863 + 100{,}168)$ bytes at $n = 100$. The ciphertext carries the three mask shares,
+93,696 bytes, and the shares of the blinding vectors and masks; it does not grow with $n$. The header carries
+the masked combinations, $t_1\,(f+1)$ elements of $\mathbb{Z}_q$. At $n = 2000$ they are $42 \times 667$
+elements, 217\,kB of the 268\,kB of a header and 276.0 of the 470.5\,MiB of a pool. With the proof of~\cite{espitau2024flood}, which
+publishes 384 polynomials of degree $f$ for each of two blocks, a header is 202,574 bytes at $n = 100$ and
+3,973,454 at $n = 2000$, and a pool is 19.36\,MiB and 5.06\,GiB. The proof with masked combinations is
+therefore smaller by a factor of 15 in the header and holds for every schedule.
+
+\para{The modulus.} Three things fix $q$. The mask must hide $Q$ hints, which costs half a bit of $q$ per bit
+of $Q$. Decryption must succeed when $f$ of the dealers of a pool are malicious and each deals a mask at the
+largest norm that the dealing proof cannot exclude, 11.05 and 12.46 times the honest norm for the two blocks.
+And the identity block must be wide enough for preimage sampling under an NTRU trapdoor, about $\sqrt{q}$. The
+result is a modulus of 61 bits at $n = 100$ with $Q = 2^{36}$ and of 62 bits at $n = 2000$ with $Q = 2^{30}$,
+at ring degree 4096. Degree 2048 does not reach 128 bits at a modulus of this size (Appendix~\ref{app:hardness}).
+
+\para{Extraction.} After its decision a validator sends three signed messages, 34,691, 3,427 and 65,923 bytes,
+and extraction completes three message delays after the decision. At $n = 100$ a validator certifies $w$ from
+71 syndrome shares of which 4 are wrong in 8.3\,ms and combines 71 key shares of which 4 are wrong in 20.6\,ms,
+in a single run on a shared machine.
+
+\section{Limits of exact linear release}\label{sec:structure}
+
+The pool is the cost of the scheme, and it is prepared for every height before any identity is known. We ask
+whether a scheme with the properties required in Section~\ref{sec:mask} can avoid it: shares that are
+\emph{exact} evaluations of a polynomial, \emph{robust} decoding without a proof per share, shares that are
+\emph{linear} in Shamir shares of a master state, and shares that do not depend on the set of validators that
+answer, at a modulus polynomial in the security parameter.
+
+\para{Shares derived from a fixed state.} Suppose each validator derives its share for an identity by a public
+function $G$ of its share of a long-lived state, and that the shares so derived are always evaluations of
+polynomials of degree at most $f$. Then $G$ is affine (Result~\ref{res:struct}; the proof takes $f+2$ evaluation
+points and the single linear relation among evaluations of a polynomial of degree $f$). The combined key is
+then $M_{\mathit{id}}\,\sigma + c_{\mathit{id}}$ for the master state $\sigma$ and public $M_{\mathit{id}}$,
+$c_{\mathit{id}}$. A state of bounded dimension and an unbounded number of identities give $\sigma$ by linear
+algebra, and each key of $k$ ring elements uses $k$ of the dimensions of the state. A scheme of this kind
+consumes about one dealt ring element of secret short randomness for each ring element of a key. A pool is
+three.
+
+There are three ways out of the hypothesis, and each is taken by a published scheme or closed by an
+attack.
+\begin{itemize}
+\item \emph{The state grows with the number of keys.} This is what pools are, and the perturbations and
+  precomputed samples of~\cite{bendlin2013share}.
+\item \emph{The state is not one Shamir sharing.} Replicated sharing costs $\binom{n-1}{f}$ keys per validator,
+  $2^{87.4}$ at $n = 100$. The partial trapdoors of Albrecht, Lai, Lapiha and Woo avoid shared randomness at
+  polynomial cost: each party samples its part of the preimage with a trapdoor of its
+  own~\cite{albrecht2025partial}. A party must then know the set with which it releases, sizes grow with the
+  threshold, and indistinguishability requires a superpolynomial modulus.
+\item \emph{The shares are not exact.} If honest shares are a codeword plus a small residual, for instance
+  from a rounded key-homomorphic pseudorandom function~\cite{boneh2015key,banerjee2014new}, the adversary with
+  $f$ shares sees in each coefficient one unknown and $n-f$ noisy observations of it. This is bounded-distance
+  decoding in dimension $n - f + 1$. At $n = 100$ and a modulus of 61 bits, lattice reduction in dimension 68
+  recovered $s$ exactly from the 67 honest shares of one identity. A residual that resists must be large
+  relative to the reconstruction coefficients, which is the regime of threshold fully homomorphic encryption
+  with a large modulus~\cite{boneh2017threshold,cho2024insecurity}: about 690 bits at $n = 100$. Cheng and
+  Datta obtain one-round threshold key generation for an IBE in that regime, after a trusted
+  setup~\cite{cheng2026adaptively}.
+\end{itemize}
+
+\para{One message after the decision.} The scheme needs syndrome shares because $w$ depends on the identity
+through $\hid\,p_3$. One can instead publish $w^{01} = p_0 + a p_1$ when the pool is dealt, derive the identity
+block of the mask as a public Gaussian $x_{\mathit{id}}$ by hashing, and let validators send only $\sh{p_1}{i}
++ \sh{s}{i}\,c_0$. We know no attack on this variant. It has, however, a public relation that does not involve
+the identity, $(z_0 - c_1) + a z_1 + (b - \beta)\,c_0 = w^{01}$ (\isa{star\_relation}), and two keys on one pool
+with different challenges give a short nonzero vector in the kernel of $[1 \mid a \mid b - \beta]$
+(\isa{two\_openings\_kernel}). A simulator that keeps $(a, b)$ uniform and can answer an extraction query for a
+noticeable fraction of the identities fixed before the dealing can be run twice from one state and yields such
+a vector, which contradicts the short-integer-solution assumption (Result~\ref{res:struct}). This rules out a
+proof technique, the one of Section~\ref{sec:secrecy}, and is not an attack. It does not apply
+to~\cite{bendlin2013share}, where the term added to the perturbation is a sum of secret Gaussian samples
+shared in advance and not the secret times a public challenge; there the price is a table of samples for every
+residue modulo $q$.
+
+Within the stated scope the dealt randomness per key therefore remains. Outside it, the two schemes
+above show that a committee can produce a short preimage without it, at a superpolynomial modulus or with
+keys that depend on the releasing set.
+
+\section{Formal results}\label{sec:proved}
+
+A result is \emph{machine-checked} if it is a theorem of the Isabelle/HOL theories of the archive, most of
+them with CryptHOL~\cite{basin2020crypthol}, and \emph{proved on paper} otherwise. Appendix~\ref{app:statements}
+states each in full with the names of the theorems, and Table~\ref{tab:status} gives the status of every step.
+
+\begin{res}[secrecy]\label{res:sec}
+For every adversary in the game of Section~\ref{sec:secrecy}, the advantage is at most~\eqref{eq:bound}, for
+every schedule and for both parameter sets.
+\rpart{Status.} Proved on paper. Machine-checked: the equality of step~2; and, in the game of step~2 with one
+challenge identity, steps~3 to~6 without the guess, as one inequality whose right side is $Q + 2$ NTRU
+advantages, $Q\,(2\eps_{\mathrm{conv}} + \eps_{\mathrm{smp}})$, one Hint-RLWE advantage and one four-sample RLWE
+advantage (\isa{scheme\_to\_hyb6}). The Hint-RLWE and RLWE steps are equalities with the games run by explicit
+reductions.
+\rpart{Assumes.} RLWE over $R$ at width $\sig_0$ with one sample and at width $\sig_r$ with four; decisional NTRU
+for the keys that the trapdoor generator of the reduction outputs; random oracles; an IND-CPA one-time cipher
+for the dealing ciphertexts, an EUF-CMA signature and a one-time authenticated cipher; four conditions on the
+widths, which hold for both parameter sets (Appendix~\ref{app:bound}); signature and pairwise keys set up
+honestly; an echo record that is never lost.
+\rpart{Does not cover.} Adaptive corruption. A decryption oracle. A quantum random oracle. More than $f$
+corruptions, for which nothing holds. Identities that are predictable before the pools are dealt. In the
+machine-checked part: the two statistical facts of step~4 and the reduction of Hint-RLWE to RLWE are
+hypotheses; the adversary is a machine with a fixed number of rounds; the parts are not composed with each
+other, with step~1 or with the factor $Q_{\mathit{id}}$.
+\end{res}
+
+\begin{res}[pool invariants]\label{res:pool}
+In every reachable state of the extraction state machine: (i)~every pool that exists has a qualified dealer that
+is not corrupt; (ii)~all syndrome shares and key shares that honest validators sent on one pool are for one
+identity, which a validator had decided, and after a conflicting decision no honest validator ever sends one for
+an identity; (iii)~an honest validator has echoed at most one digest per pool, two sets of echoes of quorum size
+on one pool are for one digest, and all honest key shares of a pool were computed under one $w$; (iv)~no two
+honest key shares of one pool have challenges that differ by a unit.
+\rpart{Status.} Machine-checked (\isa{honest\_dealer\_in\_every\_pool}, \isa{one\_identity\_per\_pool},
+\isa{undecided\_sealed}, \isa{conflicting\_decision\_seals}, \isa{one\_echo\_per\_validator},
+\isa{quorum\_digest\_unique}, \isa{unique\_w}, \isa{two\_releases\_unreachable}).
+\rpart{Assumes.} Any consensus among $n \ge 3f+1$ validators with at most $f$ corruptions, monotone decisions
+and agreement; an echo quorum $E$ with $2E \ge n + f + 1$, which $n - f$ satisfies; a digest without
+collisions. The adversary schedules every event. The assumptions hold for the Tendermint model
+of~\cite{arlynx2026when} at $n = 3f+1$ and for the oracle of the game at every $n$, in particular at $(100,
+33)$ and $(2000, 666)$.
+\rpart{Does not cover.} Which $w$ is certified: the machine lets any value be echoed, so (iii) holds whatever
+shares the validators hold. Signatures are sets of signed messages. The pool of a height is an injective
+function of the height; a height with a second pool is covered on paper (Appendix~\ref{app:live}). Liveness.
+The composition with the game.
+\end{res}
+
+\begin{res}[soundness of the dealing proof]\label{res:deal}
+Except with probability $Q_O^2\,2^{-255} + Q_O\,(2^{-191} + q^{-4})$ over the random oracles, for $Q_O$ hash
+queries: for every header, if at least $f+1$ honest validators ever accept the dealing, then all honest
+validators that ever accept it hold shares of one polynomial of degree at most $f$, determined by the commitment
+and the masked combinations before any challenge matrix is drawn; the published norm vector is the projection
+of its secret; and the secret has norm below the bound of Appendix~\ref{app:deal}, at most 12.46 times the
+honest norm.
+\rpart{Status.} Proved on paper (Theorem~\ref{thm:A}).
+\rpart{Assumes.} Random oracles; $t_1$ as in Section~\ref{sec:onew}; $q \ge 40$ times the proved norm; at
+both parameter sets $q$ is at least $2^{13.9}$ times it.
+\rpart{Does not cover.} A dealing accepted by at most $f$ honest validators, on which no certificate can exist.
+Zero knowledge is a separate statement (Lemma~\ref{lem:L}).
+\end{res}
+
+\begin{res}[the three attacks]\label{res:attacks}
+(i)~If the adversary knows the mask $p_1$ of a pool, one key gives $s$ and $s'$. (ii)~If the honest
+validators' shares lie on two polynomials of degree at most $f$, each through $f+1$ of them, then $f$ corrupt
+validators can sign values that complete two certificates without changing any honest value; two responses on
+one mask whose challenges differ by a unit give $s$ and $s'$. (iii)~If each validator sends at most $Q$ key
+shares, there is a schedule in which $(n-f)\,Q$ pools have an honest key share.
+\rpart{Status.} (i) and (ii) are machine-checked as identities over any commutative ring and as a statement
+about polynomials (\isa{known\_pool\_gives\_trapdoor}, \isa{inconsistent\_shares\_two\_certificates},
+\isa{two\_releases\_give\_trapdoor}), and each attack recovers the master secret on the implementation when the
+corresponding rule is switched off. (iii) is proved on paper (Lemma~\ref{lem:Q}).
+\rpart{Does not cover.} For (i) and (ii), the unit condition, which a difference of challenges fails with
+probability about $d/q$.
+\end{res}
+
+\begin{res}[robust release and accountability]\label{res:rob}
+Assume that the dealing session of a pool closed with $f+1$ qualified dealers, that every honest validator
+holds a share of each, and that honest messages are eventually delivered. Then every certificate for the public
+key gives the honest $b$; every certificate of the pool gives the syndrome of its mask; once the honest key
+shares are delivered every combiner outputs the same valid key, which decrypts honestly generated ciphertexts
+except with the probability of Section~\ref{sec:release}; and every signed value off a certified polynomial is
+evidence against a corrupt signer.
+\rpart{Status.} Proved on paper (Theorem~\ref{thm:rob}), on the machine-checked statements of
+Section~\ref{sec:release} and of the decoder as coded (\isa{decode\_comb\_exact},
+\isa{decode\_comb\_wrong\_prob}, \isa{decode\_comb\_complete}).
+\rpart{Assumes.} At most $f$ corruptions; synchronous key generation; Result~\ref{res:deal}.
+\rpart{Does not cover.} Pools that some honest validator does not hold, which Result~\ref{res:live} handles. An
+honest validator is blamed only if the dealing proof failed for a dealing it accepted.
+\end{res}
+
+\begin{res}[liveness and consistency]\label{res:live}
+(i)~Under partial synchrony, if after some height every dealing session is synchronous, transactions of honest
+validators are included within a bounded number of blocks, and fewer than $Q$ pools have been assigned, then
+every decided height eventually has a valid key recorded on chain, which every validator and reader holds.
+(ii)~For any two keys that pass the validity check, chosen by an adversary that may hold the trapdoor, the
+probability that they decrypt one ciphertext to two different results, neither of them a rejection by the
+re-encryption check, is at most $\binom{Q_G+2}{2}\,2^{-512}$.
+\rpart{Status.} Proved on paper (Theorems~\ref{thm:R} and~\ref{thm:K1}).
+\rpart{Assumes.} For (i), Result~\ref{res:rob}, agreement of the chain and the stated conditions on it, with the
+length of a session round longer than delivery plus inclusion. For (ii), the expansion of the coins as a random
+oracle.
+\rpart{Does not cover.} When a height is released: before the network is synchronous the adversary can hold
+the key first. Agreement on acceptance between holders of different valid keys, for which readers use the
+recorded key. What happens when the budget is spent: decided heights then wait, and replacing the master key
+is not specified.
+\end{res}
+
+\begin{res}[structure]\label{res:struct}
+(i)~Let $\mathbb{F}$ be a prime field, $f \ge 1$, and $n \ge f+2$ distinct nonzero points. A function $G :
+\mathbb{F}^m \to \mathbb{F}^k$ that maps the evaluations of every $m$ polynomials of degree at most $f$ to
+evaluations of $k$ polynomials of degree at most $f$ is affine. (ii)~For the one-message variant of
+Section~\ref{sec:structure}, a simulator that is given uniform $(a, b, t)$, simulates the dealing of a pool and
+answers an extraction query with a valid key with probability $\epsilon$ over $L$ identities fixed before the
+dealing yields a short nonzero kernel vector of $[1 \mid a \mid b - \beta]$ with probability at least
+$(L\epsilon - 1)/(L - 1)$ minus two small terms.
+\rpart{Status.} Proved on paper (Propositions~\ref{prop:affine} and~\ref{prop:barrier}). The two identities used in
+(ii) are machine-checked.
+\rpart{Does not cover.} (i) says nothing of schemes whose state grows, is not one Shamir sharing, or whose
+shares are inexact. (ii) is a barrier for reductions that keep the master key uniform and hold no trapdoor for
+it, and is no attack.
+\end{res}
+
+\para{Models and code.} The following relate the statements to the Rust implementation.
+\begin{itemize}
+\item The four conditions of Result~\ref{res:sec} and every term of $\eps_{\mathrm{setup}}$ are computed from the
+  constants of the implementation, by a test and by scripts that read the source.
+\item The decoder of Result~\ref{res:rob} is exported from Isabelle and run against the implementation's
+  decoder on seeded inputs, as is the decomposition $\Decomp_\beta$.
+\item The statements of Result~\ref{res:pool}(ii) are asserted on the messages of three test runs with pools
+  assigned by the chain.
+\item Each of 109 single-line mutations of a mechanism of the implementation is detected by a named test.
+\end{itemize}
+The extraction state machine, the games and the reductions are not tested against the code. The implementation of
+Tendermint follows the algorithm of~\cite{buchman2018latest} and is tested, not verified.
+
+\section{Related work}\label{sec:related}
+
+\para{Lattice threshold IBE with a dealer.} Lapiha and Prest~\cite{lapiha2025lattice} and Boudgoust, del Pino,
+Lapiha and Prest~\cite{boudgoust2026indcca} give threshold key-encapsulation mechanisms from threshold IBE with
+concrete sizes, the second with ciphertexts under 30\,KiB. Both assume a trusted dealer, extract a key in three
+rounds among an agreed set of active parties, and are proved for static corruption. We use the key equation and
+the identity trapdoor of the second. We replace the dealer by distributed key generation, the masks of the
+individual parties by jointly dealt ones, and the agreed set by agreement on a polynomial, at the cost of ring
+degree 4096 and the pools. Boneh, Laufer and Tas give a two-round threshold Gaussian sampler for a batch IBE,
+with a dealer and asymptotic parameters~\cite{boneh2025batch}.
+
+\para{Shared trapdoors with offline preparation.} Bendlin, Krehbiel and Peikert~\cite{bendlin2013share} give
+threshold protocols for the trapdoor generation and Gaussian sampling of the IBE of Gentry, Peikert and
+Vaikuntanathan~\cite{gentry2007trapdoors}, statistically secure in the UC framework against adaptive
+corruptions and robust. Sampling is one broadcast, independent of who else answers, given material prepared
+before the target is known: one shared perturbation for each future sample and shared samples for every
+coordinate and residue modulo $q$, prepared by a trusted party or by generic multiparty computation. They leave
+efficient preparation without trusted setup open. A pool is their perturbation. We add a concrete parameter set
+at a modulus of 61 bits without a table over residues, a dealing protocol with proofs of shortness in place of
+generic computation, the analysis under an adversarial schedule, and measurements. Relative to them we lack
+adaptive corruption, statistical security and the single message.
+
+\para{Threshold preimages without randomness per key.} The partial trapdoors of~\cite{albrecht2025partial} and
+the transformation of~\cite{cheng2026adaptively} through threshold fully homomorphic
+encryption~\cite{boneh2017threshold} are discussed in Section~\ref{sec:structure}. Both have a trusted setup
+and no concrete parameters. Garg et al.\ run the sampler of Falcon inside multiparty computation, with key
+generation as a trusted setup: 16.02\,MB per signature for three semi-honest parties with an honest
+majority~\cite{garg2026thresholdizing}.
+
+\para{Dealing and hints.} The distributed key generation, the proof of shortness and the analysis of what such
+a proof reveals are from~\cite{espitau2024flood}; Section~\ref{sec:onew} says where our proof differs.
+Hint-MLWE is due to Kim, Lee, Seo and Song~\cite{kim2023toward}. Message-independent first rounds for lattice
+threshold signatures~\cite{boschini2024ringtail,delpino2024threshold} are the source of two variants that
+Appendix~\ref{app:variants} reports.
+
+\para{Release on consensus.} tlock releases an identity key for each round of a
+beacon~\cite{gailly2023tlock} and Shutter for each block~\cite{dziembowski2024shutter}, with pairings. The rule
+that a share for a key whose index lacks the round must follow the validator's own decision, and the consensus
+models, are from~\cite{arlynx2026when}. The companion constructions with one ML-KEM key pair per
+outcome~\cite{arlynx2026keygen} have smaller ciphertexts and shares by one to two orders of magnitude under a
+more conservative assumption, and require that the outcome be chosen from a set fixed when the keys are
+generated. Silent threshold encryption from lattices~\cite{champion2026silent,xuan2026listen} has no
+interactive setup and is not identity-based.
+
+\para{Novelty.} To our knowledge the following are new: a lattice threshold IBE without a trusted dealer or
+trusted setup that has concrete parameters, an implementation at $n = 100$ and measured dealing; a secrecy
+proof for such a scheme against an adversary that schedules the dealing and extraction messages, with the
+attacks that such an adversary mounts on versions with a committee of $f+1$, without the echo, or with a budget
+per validator; the dealing proof with masked combinations and its soundness for every schedule; and
+machine-checked statements about a lattice threshold scheme. The statement that exact shares are affine is new
+in what we have read; we did not search the secret-sharing literature for it. Known: the architecture of one shared
+perturbation per key~\cite{bendlin2013share}, the key equation~\cite{boudgoust2026indcca}, the key
+generation~\cite{espitau2024flood}, and the quorum-intersection argument of the echo, which is that of reliable
+broadcast. The rule on committee size is a finding about our own first implementation and we do not claim it
+as new.
+
+\section{Limitations}\label{sec:limits}
+
+\para{Corruption.} Secrecy is proved for static corruption of at most $f$ validators. Any $f+1$ validators who
+combine their long-term shares hold the trapdoor and can extract every key of the epoch without detection. This is
+below the $2f+1$ validators that a decision requires.
+
+\para{Status of the proof.} The secrecy theorem is a proof on paper. Its machine-checked parts are not composed
+into one theorem about the scheme, and the lattice facts that it uses, on Gaussian convolution, preimage
+sampling, Hint-RLWE and the leakage of a dealing proof, are not formalized. No reader outside the project has
+checked either.
+
+\para{Liveness.} Key generation assumes synchrony. Release is eventual. The parameters of the chain on which
+Result~\ref{res:live} depends, the length of a session round, the number of pools kept ready and the number
+of blocks before a second pool, are not derived from measured delays, and the tests of the assignment rules run
+seven validators at ring degree 256. An honest validator must keep its echo record across a restart or abstain.
+
+\para{The budget.} A master key serves $2^{36}$ pool assignments at $n = 100$ and $2^{30}$ at $n = 2000$. When
+they are spent, decided heights wait. Nothing in the scheme or the implementation replaces the master key.
+
+\para{Measurements.} No run of the whole protocol exists at $n = 2000$; the figures there are sizes computed by
+formula and times of single operations. Nothing was written or reviewed for constant time.
+
+\para{Hardness.} The estimates of Appendix~\ref{app:hardness} are classical, for unstructured instances, and
+the NTRU estimate is for Gaussian keys and not for the output of the reduction's generator. The scheme places
+its whole dimension in one power-of-two cyclotomic ring of degree 4096 at rank one, with a large modulus and
+narrow errors. Quasi-polynomial quantum algorithms have been announced for module-LWE of small rank over such
+rings~\cite{anthropic2026galactic,kim2026quasi}, with a cost that an assessment places far above $2^{1000}$
+operations for the smallest parameter sets it considers~\cite{cirg2026assessment}. We have not estimated their
+cost for our instances, and the figures must not be read as quantum security.
+
+\para{Reproducibility and disclosure.} The companion archive contains the Isabelle theories with their session
+file, the Rust implementation with its tests, mutation list and measurement programs, the scripts for the
+parameters, the bounds, the estimates and the numbers in the text, with their saved outputs, the documents that
+contain the proofs on paper, the reports on the variants, and the internal review reports. Under the IACR Policy on the Use of Artificial Intelligence Tools, this article is designated \textbf{Predominantly AI-generated work}: AI systems (Anthropic Claude, Google Gemini and OpenAI Codex) performed the bulk of the technical derivations, mechanized Isabelle/CryptHOL theories, Rust implementations, internal audits and drafting under Ember Arlynx's problem formulation, architectural direction and critique. Ember Arlynx takes full responsibility for the work's content and integrity. This preprint has not undergone external peer
+review or a production security audit, and the software must not be used to protect anything of value.
+
+{\footnotesize
+\bibliographystyle{abbrvunsrt}
+\bibliography{refs}
+}
+
+\appendix
+\input{appendix}
+
+\end{document}
