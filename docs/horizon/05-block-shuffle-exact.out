@@ -1,0 +1,104 @@
+1. Lemmas B2-B7 on every shape, exact arithmetic
+   share of tableaux with 1..B in the first row = h*_B/(n)_B <= h_B/(n)_B: 1467 (shape, B) cases up to 13 cells, B = 2..5, no violation
+   M =  8, B =  2:    22 shapes, no violation
+   M =  8, B =  4:    22 shapes, no violation
+   M =  9, B =  3:    30 shapes, no violation
+   M = 12, B =  2:    77 shapes, no violation
+   M = 12, B =  3:    77 shapes, no violation
+   M = 12, B =  4:    77 shapes, no violation
+   M = 12, B =  6:    77 shapes, no violation
+   M = 15, B =  3:   176 shapes, no violation
+   M = 15, B =  5:   176 shapes, no violation
+   M = 16, B =  2:   231 shapes, no violation
+   M = 16, B =  4:   231 shapes, no violation
+   M = 16, B =  8:   231 shapes, no violation
+   M = 18, B =  3:   385 shapes, no violation
+   M = 18, B =  6:   385 shapes, no violation
+   M = 20, B =  4:   627 shapes, no violation
+   M = 20, B =  5:   627 shapes, no violation
+   M = 20, B = 10:   627 shapes, no violation
+   M = 24, B =  2:  1575 shapes, no violation
+   M = 24, B =  3:  1575 shapes, no violation
+   M = 24, B =  4:  1575 shapes, no violation
+   M = 24, B =  6:  1575 shapes, no violation
+   M = 24, B =  8:  1575 shapes, no violation
+   M = 24, B = 12:  1575 shapes, no violation
+   M = 28, B =  4:  3718 shapes, no violation
+   M = 28, B =  7:  3718 shapes, no violation
+   M = 30, B =  5:  5604 shapes, no violation
+   M = 30, B =  6:  5604 shapes, no violation
+   M = 32, B =  4:  8349 shapes, no violation
+   M = 32, B =  8:  8349 shapes, no violation
+   M = 32, B = 16:  8349 shapes, no violation
+
+2. Theorem B1 identity against brute force over all sequences of public partitions
+   M = 4, B = 2, R = 1: 3 partitions; brute force = formula = 5 (5)
+   M = 4, B = 2, R = 2: 3 partitions; brute force = formula = 2 (2)
+   M = 4, B = 2, R = 3: 3 partitions; brute force = formula = 5/6 (0.833333)
+   M = 4, B = 2, R = 4: 3 partitions; brute force = formula = 13/36 (0.361111)
+   M = 6, B = 2, R = 1: 15 partitions; brute force = formula = 89 (89)
+   M = 6, B = 2, R = 2: 15 partitions; brute force = formula = 20 (20)
+   M = 6, B = 2, R = 3: 15 partitions; brute force = formula = 28/5 (5.6)
+   M = 6, B = 3, R = 1: 10 partitions; brute force = formula = 19 (19)
+   M = 6, B = 3, R = 2: 10 partitions; brute force = formula = 3 (3)
+   M = 6, B = 3, R = 3: 10 partitions; brute force = formula = 23/45 (0.511111)
+   M = 6, B = 3, R = 4: 10 partitions; brute force = formula = 187/2025 (0.0923457)
+   M = 8, B = 2, R = 1: 105 partitions; brute force = formula = 2519 (2519)
+   M = 8, B = 2, R = 2: 105 partitions; brute force = formula = 281 (281)
+   M = 8, B = 4, R = 1: 35 partitions; brute force = formula = 69 (69)
+   M = 8, B = 4, R = 2: 35 partitions; brute force = formula = 4 (4)
+   M = 9, B = 3, R = 1: 280 partitions; brute force = formula = 1679 (1679)
+   M = 9, B = 3, R = 2: 280 partitions; brute force = formula = 54 (54)
+
+3. Lemma B8: the radix pass on pairs; f2*b2 = (D-1)/M and b11 = 0
+   digits (2, 2): M = 4; ordered = unordered = (M-1+D)/M = 5/4
+   digits (2, 2, 2): M = 8; ordered = unordered = (M-1+D)/M = 5/4
+   digits (3, 3): M = 9; ordered = unordered = (M-1+D)/M = 10/9
+   digits (4, 2): M = 8; ordered = unordered = (M-1+D)/M = 9/8
+   digits (2, 4): M = 8; ordered = unordered = (M-1+D)/M = 9/8
+   digits (4, 4): M = 16; ordered = unordered = (M-1+D)/M = 17/16
+   digits (3, 4): M = 12; ordered = unordered = (M-1+D)/M = 13/12
+   digits (2, 3, 2): M = 12; ordered = unordered = (M-1+D)/M = 7/6
+   digits (3, 3, 3): M = 27; ordered = unordered = (M-1+D)/M = 29/27
+   digits (2, 3, 4): M = 24; ordered = unordered = (M-1+D)/M = 13/12
+   digits (5, 5): M = 25; ordered = unordered = (M-1+D)/M = 26/25
+   digits (4, 4, 2): M = 32; ordered = unordered = (M-1+D)/M = 17/16
+   digits (6, 6): M = 36; ordered = unordered = (M-1+D)/M = 37/36
+
+4. The group-wise bound against the exact sum over shapes
+   M = 16, B = 4, R =  2: log2 sum over j >= 3 exact     13.30, bound     27.80
+   M = 16, B = 4, R =  4: log2 sum over j >= 3 exact     -3.08, bound     12.12
+   M = 16, B = 4, R =  8: log2 sum over j >= 3 exact    -26.04, bound    -18.13
+   M = 16, B = 4, R = 16: log2 sum over j >= 3 exact    -69.79, bound    -69.08
+   M = 24, B = 4, R =  2: log2 sum over j >= 3 exact     29.96, bound     58.99
+   M = 24, B = 4, R =  4: log2 sum over j >= 3 exact      1.30, bound     42.94
+   M = 24, B = 4, R =  8: log2 sum over j >= 3 exact    -23.51, bound     11.62
+   M = 24, B = 4, R = 16: log2 sum over j >= 3 exact    -68.73, bound    -50.91
+   M = 32, B = 4, R =  2: log2 sum over j >= 3 exact     50.37, bound     89.76
+   M = 32, B = 4, R =  4: log2 sum over j >= 3 exact      5.69, bound     70.63
+   M = 32, B = 4, R =  8: log2 sum over j >= 3 exact    -21.38, bound     34.08
+   M = 32, B = 4, R = 16: log2 sum over j >= 3 exact    -67.45, bound    -38.92
+   M = 32, B = 8, R =  2: log2 sum over j >= 3 exact     19.90, bound     48.74
+   M = 32, B = 8, R =  4: log2 sum over j >= 3 exact    -10.65, bound     -2.78
+   M = 32, B = 8, R =  8: log2 sum over j >= 3 exact    -46.17, bound    -45.86
+   M = 32, B = 8, R = 16: log2 sum over j >= 3 exact   -116.59, bound   -116.28
+   M = 32, B = 16, R =  2: log2 sum over j >= 3 exact      3.81, bound      8.54
+   M = 32, B = 16, R =  4: log2 sum over j >= 3 exact    -24.22, bound    -23.91
+   M = 32, B = 16, R =  8: log2 sum over j >= 3 exact    -72.74, bound    -72.44
+   M = 32, B = 16, R = 16: log2 sum over j >= 3 exact   -169.74, bound   -169.43
+   M = 36, B = 6, R =  2: log2 sum over j >= 3 exact     39.13, bound     80.58
+   M = 36, B = 6, R =  4: log2 sum over j >= 3 exact     -3.79, bound     41.33
+   M = 36, B = 6, R =  8: log2 sum over j >= 3 exact    -34.91, bound    -34.23
+   M = 36, B = 6, R = 16: log2 sum over j >= 3 exact    -95.29, bound    -95.02
+   M = 40, B = 4, R =  2: log2 sum over j >= 3 exact     73.60, bound    123.23
+   M = 40, B = 4, R =  4: log2 sum over j >= 3 exact     11.26, bound    101.09
+   M = 40, B = 4, R =  8: log2 sum over j >= 3 exact    -19.57, bound     58.14
+   M = 40, B = 4, R = 16: log2 sum over j >= 3 exact    -66.23, bound    -27.37
+   M = 40, B = 8, R =  2: log2 sum over j >= 3 exact     32.18, bound     73.31
+   M = 40, B = 8, R =  4: log2 sum over j >= 3 exact     -8.50, bound     13.85
+   M = 40, B = 8, R =  8: log2 sum over j >= 3 exact    -44.31, bound    -44.06
+   M = 40, B = 8, R = 16: log2 sum over j >= 3 exact   -114.97, bound   -114.73
+
+5. The one-round block step
+   20 random blocks of 16 over GF(2^8), n = 7, t = 2: outputs are degree-t sharings of Q x
+   B = 3 over GF(4): the opened differences have one law for all 6 permutations and 64 inputs

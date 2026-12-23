@@ -1,0 +1,51 @@
+Block shuffle, M = 4096, n = 100, t = 33, GF(2^8), systematic reconstruction. Model from measured unit costs.
+MB sent per validator; steps = message steps after the input deadline; layer counts from
+05-block-shuffle-bound.out. Measured today (B = 2): preprocessing values 17.04, online 8.79, total 28.0, 189 steps.
+
+32-byte items, 2^-40
+  design                                         layers  steps  prep MB  +roots  online MB  total MB  prep rounds
+  B = 2, coin switches (today)                       61    189    17.07    0.00       8.79      28.1            7
+  B = 4, affine sampler                              30     96    13.49    0.24       6.48      22.3           11
+  B = 8, Fisher-Yates sampler                        20     66    13.28    1.44       5.09      21.9           31
+  B = 16, Fisher-Yates sampler                       15     51    14.19    2.53       4.14      22.9           49
+  B = 32, Fisher-Yates sampler                       13     45    18.00    4.69       3.67      28.4           85
+  B = 64, Fisher-Yates sampler                       10     36    24.73    8.67       2.98      38.4          151
+  B = 16, wreath S_4 wr S_4, if 15 layers hold       15     51    10.30    0.48       4.14      17.0           15  (rate beyond pairs not proved)
+
+32-byte items, 2^-64
+  design                                         layers  steps  prep MB  +roots  online MB  total MB  prep rounds
+  B = 2, coin switches (today)                       83    255    23.18    0.00      11.86      37.3            7
+  B = 4, affine sampler                              41    129    18.39    0.24       8.76      29.5           11
+  B = 8, Fisher-Yates sampler                        28     90    18.54    1.44       7.01      29.1           31
+  B = 16, Fisher-Yates sampler                       21     69    19.82    2.53       5.68      30.1           49
+  B = 32, Fisher-Yates sampler                       17     57    23.81    4.69       4.74      35.3           85
+  B = 64, Fisher-Yates sampler                       14     48    34.57    8.67       4.06      49.4          151
+
+16-byte items, 2^-40
+  design                                         layers  steps  prep MB  +roots  online MB  total MB  prep rounds
+  B = 2, coin switches (today)                       61    189     8.73    0.00       4.55      15.5            7
+  B = 4, affine sampler                              30     96     7.32    0.24       3.32      13.0           11
+  B = 8, Fisher-Yates sampler                        20     66     8.46    1.44       2.60      14.6           31
+  B = 16, Fisher-Yates sampler                       15     51    10.31    2.53       2.11      17.0           49
+  B = 32, Fisher-Yates sampler                       13     45    14.58    4.69       1.87      23.2           85
+  B = 64, Fisher-Yates sampler                       10     36    22.00    8.67       1.52      34.2          151
+  B = 16, wreath S_4 wr S_4, if 15 layers hold       15     51     6.42    0.48       2.11      11.1           15  (rate beyond pairs not proved)
+
+1,500-byte cells, 2^-40
+  design                                         layers  steps  prep MB  +roots  online MB  total MB  prep rounds
+  B = 2, coin switches (today)                       61    189   782.27    0.00     397.45    1181.9            7
+  B = 4, affine sampler                              30     96   579.55    0.24     296.44     878.3           11
+  B = 8, Fisher-Yates sampler                        20     66   454.87    1.44     233.35     691.8           31
+  B = 16, Fisher-Yates sampler                       15     51   370.21    2.53     189.99     564.8           49
+  B = 32, Fisher-Yates sampler                       13     45   332.01    4.69     168.70     507.5           85
+  B = 64, Fisher-Yates sampler                       10     36   275.73    8.67     136.77     423.2          151
+  B = 16, wreath S_4 wr S_4, if 15 layers hold       15     51   366.31    0.48     189.99     558.9           15  (rate beyond pairs not proved)
+
+Sampler cost per block (coins, products, extra multiplicative levels):
+  switch  B =  2:     1.0 coins,      0.0 products,  0 levels; per item    1.6 elements, against   66.2 for the masks and Q v at 32-byte items
+  agl     B =  4:     5.7 coins,      6.3 products,  2 levels; per item    9.4 elements, against   99.4 for the masks and Q v at 32-byte items
+  fy      B =  8:    20.9 coins,     92.6 products, 12 levels; per item   44.6 elements, against  115.9 for the masks and Q v at 32-byte items
+  fy      B = 16:    63.3 coins,    469.3 products, 21 levels; per item  104.7 elements, against  124.2 for the masks and Q v at 32-byte items
+  fy      B = 32:   171.8 coins,   2129.2 products, 39 levels; per item  226.2 elements, against  128.3 for the masks and Q v at 32-byte items
+  fy      B = 64:   435.0 coins,   9125.5 products, 72 levels; per item  470.2 elements, against  130.4 for the masks and Q v at 32-byte items
+  wreath  B = 16:    28.3 coins,    181.7 products,  4 levels; per item   41.3 elements, against  124.2 for the masks and Q v at 32-byte items

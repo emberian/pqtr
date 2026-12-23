@@ -1,0 +1,12 @@
+m = 2, M = 8: R=4: log2 chi2 wreath -1.55, S_4 -5.09, S_2 3.19; R=8: log2 chi2 wreath -12.75, S_4 -16.82, S_2 -3.53
+   max over shapes of dim(W-inv)/K_(4^m) by j: j=1: 1.000 at (7, 1), j=2: 3.000 at (6, 2), j=3: 1.000 at (5, 3), j=4: 2.000 at (4, 4)
+m = 3, M = 12: R=4: log2 chi2 wreath 0.27, S_4 -2.47, S_2 8.95; R=8: log2 chi2 wreath -12.19, S_4 -12.75, S_2 -1.33
+   max over shapes of dim(W-inv)/K_(4^m) by j: j=1: 1.000 at (11, 1), j=2: 2.000 at (10, 2), j=3: 4.000 at (9, 2, 1), j=4: 13.000 at (8, 2, 2), j=5: 8.500 at (7, 3, 2), j=6: 8.000 at (6, 4, 2)
+m = 4, M = 16: R=4: log2 chi2 wreath 3.08, S_4 -0.72, S_2 16.41; R=8: log2 chi2 wreath -10.57, S_4 -10.76, S_2 0.38
+   max over shapes of dim(W-inv)/K_(4^m) by j: j=1: 1.000 at (15, 1), j=2: 1.667 at (14, 2), j=3: 2.500 at (13, 2, 1), j=4: 6.000 at (12, 2, 2), j=5: 17.667 at (11, 2, 2, 1), j=6: 65.000 at (10, 2, 2, 2)
+m = 5, M = 20: R=4: log2 chi2 wreath 7.22, S_4 0.74, S_2 25.27; R=8: log2 chi2 wreath -9.38, S_4 -9.48, S_2 2.11
+   max over shapes of dim(W-inv)/K_(4^m) by j: j=1: 1.000 at (19, 1), j=2: 1.500 at (18, 2), j=3: 2.000 at (17, 2, 1), j=4: 4.000 at (16, 2, 2), j=5: 8.000 at (15, 2, 2, 1), j=6: 23.500 at (14, 2, 2, 1, 1)
+m = 6, M = 24: R=4: log2 chi2 wreath 12.74, S_4 2.20, S_2 35.25; R=8: log2 chi2 wreath -8.48, S_4 -8.56, S_2 4.20
+   max over shapes of dim(W-inv)/K_(4^m) by j: j=1: 1.000 at (23, 1), j=2: 1.400 at (22, 2), j=3: 1.750 at (21, 2, 1), j=4: 3.100 at (20, 2, 2), j=5: 5.200 at (19, 2, 2, 1), j=6: 11.900 at (18, 2, 2, 2)
+m = 7, M = 28: R=4: log2 chi2 wreath 19.38, S_4 3.86, S_2 46.17; R=8: log2 chi2 wreath -7.78, S_4 -7.84, S_2 6.92
+   max over shapes of dim(W-inv)/K_(4^m) by j: j=1: 1.000 at (27, 1), j=2: 1.333 at (26, 2), j=3: 1.625 at (25, 3), j=4: 2.600 at (24, 2, 2), j=5: 3.933 at (23, 2, 2, 1), j=6: 7.920 at (22, 2, 2, 2)
