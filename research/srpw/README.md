@@ -16,6 +16,16 @@ no key generation among the members.
   every ciphertext for that block. Anybody checks it against the pair (`Committee::check`).
 - **Opening.** t releases give a reusable key (`Committee::combine`, `Combined::decrypt`). The opener
   recomputes the whole header from the recovered randomness and refuses a ciphertext that differs.
+- **The block that opens them.** For each seen ticket B[n+2] carries the ciphertext's tape, which
+  anybody re-encrypts and compares with no key (`Committee::reopen`), or a void mark; a block with a
+  void carries the slot's key set once, exactly t releases, with which every validator confirms each
+  void (`Committee::key_part`, `Committee::check_key_part`, `src/block.rs`). Every ticket reserves
+  the key set's gas and the voided tickets pay it in equal parts (`settle`). At N = 128 the key set is
+  41,452 bytes per slot, however many tickets are spoiled (`out/void-bytes.txt`).
+- **The challenge.** Member i's key for a block is a + c·b with c the i-th symbol of a Reed–Solomon
+  codeword of the block hash, read as a signed monomial (`src/index.rs`): two blocks share at most
+  28 members' challenges up to 512 members, so a proposer that signs two blocks cannot reuse the
+  releases for one to open the other.
 
 `Mode::Ramp` spends 4 bytes per member, and t - 16 shares say nothing about the key.
 `Mode::Exact128` spends 32 bytes, and t - 1 shares leave 128 bits of the key unknown.
@@ -24,6 +34,8 @@ no key generation among the members.
 |---|---|
 | `src/lib.rs` | parameters, registration and admission, committees, releases |
 | `src/cipher.rs` | the ciphertext: header, wraps, payload, opening |
+| `src/index.rs` | the challenge: a Reed–Solomon codeword of the block hash, one symbol per member |
+| `src/block.rs` | the key part of B[n+2]: tapes, voids, one key set per slot, and who pays for it |
 | `src/proof.rs` | the registration proof: an interleaved Reed-Solomon proof with hashed columns |
 | `src/zq.rs` | arithmetic of the proof: Z_q, its transforms and a degree-6 extension |
 | `src/ring.rs` | the module-LWE ring, Z_q[X]/(X^256 + 1) |
@@ -78,12 +90,13 @@ Assumed or open:
 From this directory:
 
 ```sh
-cargo test                       # 22 tests; the test profile is optimised
+cargo test                       # 32 tests, 2 of them ignored; the test profile is optimised
 cargo test python_reference -- --ignored
 ```
 
-One test is ignored: `python_reference` needs `python3` with NumPy, and the scripts in
-`research/ef-beyond` and `research/silent-tibe`. `scripts/check-all.sh` skips no other. The longest are
+Two tests are ignored: `python_reference` needs `python3` with NumPy, and the scripts in
+`research/ef-beyond` and `research/silent-tibe`; `void_bytes_per_slot` is a measurement
+(`cargo test --release void_bytes_per_slot -- --ignored --nocapture`, saved in `out/void-bytes.txt`). `scripts/check-all.sh` skips no other. The longest are
 the round trips at 128 and 512 members and `a_full_epoch_at_full_strength`. Most committee tests use a
 smaller proof (`quick` in `src/tests.rs`); proofs at full strength are in
 `a_full_epoch_at_full_strength` and `malformed_registrations_name_their_member`.
@@ -95,7 +108,8 @@ cargo run --release --example measure [N...]     # sizes and times of encryption
 
 There are no benches.
 
-Mutation list: `mutations.py`, 24 cases, each with the test that must fail. It works on a scratch copy
+Mutation list: `mutations.py`, 34 cases, each with the test that must fail (last run:
+`out/mutations.txt`, 34 of 34 killed). It works on a scratch copy
 that it makes inside this directory and removes at the end; the sources stay as they are:
 
 ```sh

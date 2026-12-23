@@ -16,7 +16,7 @@ const EPOCH: Epoch = Epoch {
 /// A statement digest, the public columns and their witness.
 fn instance(s: &Setup, member: usize) -> (Hash, Vec<Vec<u32>>, Vec<Vec<u32>>) {
     let samples = s.samples(&EPOCH, member, [member as u8; 32]);
-    let (pairs, _, witness) = s.build(&EPOCH, member, samples);
+    let (pairs, _, witness) = s.build(member, samples);
     (
         s.statement(&EPOCH, member, &pairs),
         s.columns(&pairs).unwrap(),

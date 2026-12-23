@@ -34,17 +34,42 @@ def matrix():
     return a[a < Q][:K*K*D].reshape(K, K, D)
 
 
+def gf512_mul(a, b):
+    r = 0
+    while b:
+        if b & 1:
+            r ^= a
+        b >>= 1
+        a <<= 1
+        if a & 0x200:
+            a ^= 0x211          # x^9 + x^4 + 1
+    return r
+
+
+def challenge(i, ident):
+    """Member i's challenge: the i-th symbol of the Reed-Solomon codeword of the
+    block hash over GF(2^9), k = 29, read as the signed monomial +-X^(y mod 256),
+    sign + when bit 8 of y is set (src/index.rs, n <= 512)."""
+    bits = int.from_bytes(ident, "little")
+    msg = [(bits >> (9 * s)) & 511 for s in range(29)]
+    y = 0
+    for coeff in reversed(msg):
+        y = gf512_mul(y, i) ^ coeff
+    c = np.zeros(D, dtype=np.int64)
+    c[y & 255] = 1 if y >> 8 else -1
+    return c
+
+
 def member(i):
     data = hashlib.shake_256(b"srpw/1/register" + domain + struct.pack(">QI", slot, i)
                              + bytes([3])*32).digest(8*K*D)
     samples = np.frombuffer(data, dtype=np.uint8).astype(np.int64)
     x, e, y, f = (samples[samples < 255][:4*K*D] % 3 - 1).reshape(4, K, D)
     pk = ((rpw.mat_T_vec(A, x) + e) % Q, (rpw.mat_T_vec(A, y) + f) % Q)
-    c = rpw.challenge(i, slot, ident)
+    c = challenge(i, ident)
     z = rpw.id_sec((x, y), c)
     u = rpw.id_pub(pk, c)
     if i == 0:
-        assert np.array_equal(c, stibe.challenge(i, slot, ident))
         assert np.array_equal(z, stibe.id_sec((x, y), c))
         assert np.array_equal(u, stibe.id_pub(pk, c))
         assert stibe.release_ok(A, u, z, 2)

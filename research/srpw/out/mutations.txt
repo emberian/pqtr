@@ -1,0 +1,89 @@
+# python3 mutations.py (research/srpw), 2026-12-22: every case's test must fail with its change; 'ok' lines are the unmutated baselines
+tests::a_void_is_confirmed_by_one_key_set: ok
+tests::opened_tickets_carry_tapes_and_no_key_set: ok
+tests::a_spoiler_in_every_slot_pays_for_its_key_set: ok
+tests::sibling_blocks_open_exactly_below_f_plus_k: ok
+index::tests::names_are_one_to_one: ok
+index::tests::parameters: ok
+tests::release_mutations: ok
+cipher::tests::reauthenticated_absent_wrap: ok
+field::tests::privacy_rank: ok
+tests::malformed_registrations_name_their_member: ok
+tests::committee_limits: ok
+proof::tests::every_part_of_a_proof_is_checked: ok
+proof::tests::a_changed_combination_or_quotient_is_refused: ok
+proof::tests::a_witness_that_is_not_ternary_has_no_proof: ok
+tests::the_worst_admitted_key_meets_the_failure_target: ok
+proof::tests::a_second_encoding_of_a_proof_is_refused: ok
+proof::tests::every_passing_view_comes_from_exactly_one_choice_of_coins: ok
+Mutating 'if key.open(ct).is_ok() {' to 'if false {'
+tests::a_void_is_confirmed_by_one_key_set: FAILED
+Mutating '(Some(_), false) => return Err(Invalid::KeysWithoutVoid),' to '(Some(_), false) => None,'
+tests::opened_tickets_carry_tapes_and_no_key_set: FAILED
+Mutating '(None, true) => return Err(Invalid::VoidWithoutKeys),' to '(None, true) => None,'
+tests::a_void_is_confirmed_by_one_key_set: FAILED
+Mutating 'if keys.len() != self.t {' to 'if keys.len() < self.t {'
+tests::a_void_is_confirmed_by_one_key_set: FAILED
+Mutating '.any(|(e, (t, _))| e.ticket() != *t)' to '.any(|_| false)'
+tests::opened_tickets_carry_tapes_and_no_key_set: FAILED
+Mutating 'Some(i) => each + u64::from((i as u64) < rest),' to 'Some(_) => each,'
+tests::a_spoiler_in_every_slot_pays_for_its_key_set: FAILED
+Mutating '                None => 0,\n' to '                None => each,\n'
+tests::a_spoiler_in_every_slot_pays_for_its_key_set: FAILED
+Mutating 'let y = self.field.evaluate(&self.message(id), i as u16);' to 'let y = self.field.evaluate(&self.message(id), (i % 16) as u16);'
+tests::sibling_blocks_open_exactly_below_f_plus_k: FAILED
+Mutating 'if name >> 8 == 1 { 1 } else { -1 },' to '1,'
+index::tests::names_are_one_to_one: FAILED
+Mutating 'let width = if s == 0 { usize::from(NAME) } else { m };\n            out.push' to 'let width = m;\n            out.push'
+index::tests::parameters: FAILED
+Mutating 'd > 2 && d < s.ring.q - 2' to 'false'
+tests::release_mutations: FAILED
+Mutating 'if seen[r.member]' to 'if false'
+tests::release_mutations: FAILED
+Mutating 'if self.header(id, tape) != header {' to 'if false {'
+cipher::tests::reauthenticated_absent_wrap: FAILED
+Mutating '(rows, targets)' to '(rows, &targets.iter().map(|x| x & 14).collect::<Vec<_>>())'
+field::tests::privacy_rank: FAILED
+Mutating 'if !proof::Ctx::new(self, self.shape).verify(&statement, &columns, &posted.proof) {' to 'if false {'
+tests::malformed_registrations_name_their_member: FAILED
+Mutating '        h.update(&(member as u32).to_be_bytes());\n' to ''
+tests::malformed_registrations_name_their_member: FAILED
+Mutating '        h.update(&epoch.number.to_be_bytes());\n' to ''
+tests::malformed_registrations_name_their_member: FAILED
+Mutating '        h.update(&epoch.first_slot.to_be_bytes());\n' to ''
+tests::malformed_registrations_name_their_member: FAILED
+Mutating 'if values.iter().any(|&v| v >= self.field.q) {' to 'if false {'
+tests::malformed_registrations_name_their_member: FAILED
+Mutating 'roster[i].member != i || roster[i].epoch != epoch' to 'roster[i].epoch != epoch'
+tests::committee_limits: FAILED
+Mutating 'roster[i].member != i || roster[i].epoch != epoch' to 'roster[i].member != i'
+tests::committee_limits: FAILED
+Mutating 'if index >= epoch.slots as u64 {' to 'if false {'
+tests::committee_limits: FAILED
+Mutating 'if hash != root {' to 'if false {'
+proof::tests::every_part_of_a_proof_is_checked: FAILED
+Mutating 'rest.is_empty().then_some(())' to 'Some(())'
+proof::tests::every_part_of_a_proof_is_checked: FAILED
+Mutating '(0..self.shape.t)\n' to '(0..1)\n'
+proof::tests::every_part_of_a_proof_is_checked: FAILED
+Mutating 'f.eval_ext(w, eta) == targets.0 &&' to 'true &&'
+proof::tests::a_changed_combination_or_quotient_is_refused: FAILED
+Mutating '&& f.ext_scale(&f.eval_ext(g, eta), vanish) == targets.1' to '&& true'
+proof::tests::a_changed_combination_or_quotient_is_refused: FAILED
+Mutating '&& f.ext_scale(&f.eval_ext(g, eta), vanish) == targets.1' to '&& true'
+proof::tests::a_witness_that_is_not_ternary_has_no_proof: FAILED
+Mutating 'let du = if k == 5 { 12 } else { 11 };' to 'let du = 11;'
+tests::the_worst_admitted_key_meets_the_failure_target: FAILED
+Mutating '        if x >= f.q {\n            return None;\n        }\n' to ''
+proof::tests::a_second_encoding_of_a_proof_is_refused: FAILED
+Mutating '(buf == 0).then_some(out)' to 'Some(out)'
+proof::tests::a_second_encoding_of_a_proof_is_refused: FAILED
+Mutating 'self.cube(e[j]) as u64' to '0'
+Mutating 'self.cube(e) as u64' to '0'
+proof::tests::a_witness_that_is_not_ternary_has_no_proof: FAILED
+Mutating 'self.cube(c.evals[r][j]) as u64' to '0'
+Mutating 'self.cube(u[r]) as u64' to '0'
+proof::tests::a_witness_that_is_not_ternary_has_no_proof: FAILED
+Mutating 'let for_g = f.ext_add(&acc.map(|x| f.red(x)), &f.ext_scale(&mask, vanish));' to 'let for_g = acc.map(|x| f.red(x)); let _ = mask;'
+Mutating '*slot = f.ext_add(slot, &blind(i + 1, d));' to 'let _ = slot;'
+proof::tests::every_passing_view_comes_from_exactly_one_choice_of_coins: FAILED

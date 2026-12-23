@@ -315,7 +315,7 @@ fn malformed_registrations_name_their_member() {
         );
     };
     let samples = s.samples(&epoch, me, [7; 32]);
-    let (pairs, _, witness) = s.build(&epoch, me, samples.clone());
+    let (pairs, _, witness) = s.build(me, samples.clone());
     // The same algorithm on the honest samples is admitted.
     let honest = s.register_with(&epoch, me, pairs.clone(), &witness);
     assert!(s.admit(&epoch, me, &honest).is_ok());
@@ -325,7 +325,7 @@ fn malformed_registrations_name_their_member() {
     for (slot, which, value) in [(200, 0, 2), (255, 3, 2), (255, 3, -40)] {
         let mut bad = samples.clone();
         bad[slot][which][1][77] = value;
-        let (pairs, _, witness) = s.build(&epoch, me, bad);
+        let (pairs, _, witness) = s.build(me, bad);
         refused(&epoch, me, &s.register_with(&epoch, me, pairs, &witness));
     }
     // A pair that is not under the matrix at all, with the honest witness.
@@ -413,4 +413,396 @@ fn malformed_registrations_name_their_member() {
         s.register(&Epoch { slots: 0, ..epoch }, me).err(),
         Some(Error::Registration(me))
     );
+}
+
+/// The sibling-block attack at n = 128, f = 42, t = 86 (ramp: t − 16 = 70
+/// shares say nothing). A proposer prepares Q block hashes and takes the
+/// pair whose challenge vectors agree at the most members, shows one to the
+/// victim and makes the other win. It corrupts 42 members outside the
+/// agreement, after seeing the vectors; every honest member releases its
+/// key for the winner. The keys the adversary holds for the victim's block
+/// are the corrupt members' and the honest ones whose challenges agree:
+/// at most 42 + 28 = 70.
+#[test]
+fn sibling_blocks_from_a_pair_search_stay_closed() {
+    const Q: u32 = 1024;
+    let (n, f, t) = (128, 42, 86);
+    let code = ChallengeCode::for_committee(n).unwrap();
+    let block = |q: u32| -> Hash { read(&mut xof(&[b"candidate block", &q.to_le_bytes()])) };
+    let vectors: Vec<Vec<(usize, i32)>> = (0..Q)
+        .map(|q| (0..n).map(|i| code.challenge(&block(q), i)).collect())
+        .collect();
+    let mut best = (0, 1, 0);
+    for a in 0..Q as usize {
+        for b in a + 1..Q as usize {
+            let agree = (0..n).filter(|&i| vectors[a][i] == vectors[b][i]).count();
+            if agree > best.2 {
+                best = (a, b, agree);
+            }
+        }
+    }
+    println!(
+        "best challenge agreement among {Q} block hashes: {} of {n}",
+        best.2
+    );
+    assert!(best.2 <= code.max_agreement());
+    let (victim, winner) = (block(best.0 as u32), block(best.1 as u32));
+    let s = quick([4; 32], n, RANK);
+    let (pairs, secrets) = roster(&s);
+    let c = s.committee(42, &pairs, t, Mode::Ramp).unwrap();
+    let ct = c.encrypt(&victim, b"victim").unwrap();
+    let held = held_for_victim(&c, &code, &victim, &winner, secrets, f);
+    assert!(held.len() <= f + code.max_agreement());
+    assert!(held.len() <= t - 16);
+    assert_eq!(c.combine(&victim, &held).err(), Some(Error::TooFew));
+    assert!(c.encrypt(&winner, b"w").is_ok());
+    let _ = ct;
+}
+
+/// What an adversary holds for `victim` after corrupting `f` members at
+/// which the two blocks' challenges differ, when every other member
+/// releases for `winner`: the corrupt members' keys for the victim's block
+/// and every honest release that is also valid for it.
+fn held_for_victim(
+    c: &Committee,
+    code: &ChallengeCode,
+    victim: &Hash,
+    winner: &Hash,
+    secrets: Vec<Secret>,
+    f: usize,
+) -> Vec<Release> {
+    let n = secrets.len();
+    let differ: Vec<usize> = (0..n)
+        .filter(|&i| code.challenge(victim, i) != code.challenge(winner, i))
+        .take(f)
+        .collect();
+    assert_eq!(differ.len(), f);
+    let mut held = Vec::new();
+    for (i, sk) in secrets.into_iter().enumerate() {
+        let r = if differ.contains(&i) {
+            sk.release(victim)
+        } else {
+            sk.release(winner)
+        };
+        if c.check(victim, &r).is_ok() {
+            held.push(r);
+        }
+    }
+    held
+}
+
+/// The boundary, with the strongest adversary: one that picks both block
+/// hashes, so that their challenges agree at exactly 28 members of its
+/// choice. With t = f + 28 the victim's ciphertext opens from what it
+/// holds; with t = f + 29 it does not. Exact mode, so that t is the
+/// threshold of the sharing.
+#[test]
+fn sibling_blocks_open_exactly_below_f_plus_k() {
+    let (n, f) = (128, 42);
+    let code = ChallengeCode::for_committee(n).unwrap();
+    let at: Vec<u16> = (0..28u16).map(|j| 4 * j + 1).collect();
+    let victim = [0x31u8; 32];
+    let winner = code.twin(&victim, &at);
+    let s = quick([5; 32], n, RANK);
+    for (t, opens) in [(f + 28, true), (f + 29, false)] {
+        let (pairs, secrets) = roster(&s);
+        let c = s.committee(42, &pairs, t, Mode::Exact128).unwrap();
+        let ct = c.encrypt(&victim, b"victim").unwrap();
+        let held = held_for_victim(&c, &code, &victim, &winner, secrets, f);
+        assert_eq!(held.len(), f + 28);
+        match c.combine(&victim, &held) {
+            Ok(key) => {
+                assert!(opens, "t = {t}");
+                assert_eq!(key.decrypt(&ct).unwrap(), b"victim");
+            }
+            Err(e) => {
+                assert!(!opens, "t = {t}");
+                assert_eq!(e, Error::TooFew);
+            }
+        }
+    }
+}
+
+/// Ciphertexts of one block for the void tests: honest ones, and the kinds
+/// of malformed one a spoiler can send.
+fn block_ciphertexts(c: &Committee, id: &Hash, spoiled: &[bool]) -> Vec<Vec<u8>> {
+    spoiled
+        .iter()
+        .enumerate()
+        .map(|(j, &bad)| {
+            let ct = c.encrypt(id, format!("tx {j}").as_bytes()).unwrap();
+            if !bad {
+                return ct;
+            }
+            match j % 4 {
+                // Bytes of the right length.
+                0 => read::<64>(&mut xof(&[b"junk", &[j as u8]])).repeat(ct.len() / 64 + 1)
+                    [..ct.len()]
+                    .to_vec(),
+                // A consistent header with a body that does not open.
+                1 => {
+                    let mut ct = ct;
+                    *ct.last_mut().unwrap() ^= 1;
+                    ct
+                }
+                // A ciphertext for another block.
+                2 => c.encrypt(&[0xee; 32], b"elsewhere").unwrap(),
+                // Too short to hold a header.
+                _ => ct[..ct.len() / 2].to_vec(),
+            }
+        })
+        .collect()
+}
+
+fn listed(cts: &[Vec<u8>]) -> Vec<(u32, &[u8])> {
+    (0u32..).zip(cts.iter().map(Vec::as_slice)).collect()
+}
+
+#[test]
+fn opened_tickets_carry_tapes_and_no_key_set() {
+    let s = quick([6; 32], 24, RANK);
+    let (pairs, secrets) = roster(&s);
+    let id = [8; 32];
+    let c = s.committee(42, &pairs, 20, Mode::Ramp).unwrap();
+    let releases: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
+    let cts = block_ciphertexts(&c, &id, &[false; 3]);
+    let part = c.key_part(&id, &listed(&cts), &releases).unwrap();
+    assert_eq!(part.keys, None);
+    assert!(
+        part.entries
+            .iter()
+            .all(|e| matches!(e, Entry::Opened { tape, .. } if tape.len() == c.tape_len()))
+    );
+    let txs = c.check_key_part(&id, &listed(&cts), &part).unwrap();
+    assert_eq!(txs[2], (2, Some(b"tx 2".to_vec())));
+    assert_eq!(part.encode().len(), 4 + 3 * (4 + 1 + 2 * 20) + 2);
+    // A key set where nothing is void is refused: its bytes would be no
+    // one's.
+    let mut padded = part.clone();
+    padded.keys = Some(releases[..20].to_vec());
+    assert_eq!(
+        c.check_key_part(&id, &listed(&cts), &padded),
+        Err(Invalid::KeysWithoutVoid)
+    );
+    // A tape that does not rebuild its ciphertext: another body key, or
+    // the same body key and another mask word, so that only the rebuilt
+    // header tells.
+    for at in [0, 35] {
+        let mut bent = part.clone();
+        if let Entry::Opened { tape, .. } = &mut bent.entries[1] {
+            tape[at] ^= 1;
+        }
+        assert_eq!(
+            c.check_key_part(&id, &listed(&cts), &bent),
+            Err(Invalid::Opened(1))
+        );
+    }
+    // Entries for other tickets, or out of order.
+    let mut swapped = part.clone();
+    swapped.entries.swap(0, 1);
+    assert_eq!(
+        c.check_key_part(&id, &listed(&cts), &swapped),
+        Err(Invalid::Tickets)
+    );
+    assert_eq!(
+        c.check_key_part(&id, &listed(&cts[..2]), &part),
+        Err(Invalid::Tickets)
+    );
+}
+
+#[test]
+fn a_void_is_confirmed_by_one_key_set() {
+    let s = quick([7; 32], 24, RANK);
+    let (pairs, secrets) = roster(&s);
+    let id = [9; 32];
+    let c = s.committee(42, &pairs, 16, Mode::Ramp).unwrap();
+    let releases: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
+    let spoiled = [false, true, false, true, true, true];
+    let cts = block_ciphertexts(&c, &id, &spoiled);
+    let part = c.key_part(&id, &listed(&cts), &releases).unwrap();
+    for (e, &bad) in part.entries.iter().zip(&spoiled) {
+        assert_eq!(matches!(e, Entry::Void { .. }), bad);
+    }
+    assert_eq!(part.keys.as_ref().unwrap().len(), 16);
+    assert_eq!(part.key_set_len(), 16 * release_len(&c));
+    let txs = c.check_key_part(&id, &listed(&cts), &part).unwrap();
+    assert_eq!(txs.iter().filter(|(_, tx)| tx.is_none()).count(), 4);
+    // The verdicts do not depend on the key set: another builder with the
+    // other members' releases makes the same entries.
+    let other = c.key_part(&id, &listed(&cts), &releases[8..]).unwrap();
+    assert_eq!(other.entries, part.entries);
+    assert_ne!(other.keys, part.keys);
+    // A good ciphertext passed off as void.
+    let mut framed = part.clone();
+    framed.entries[0] = Entry::Void { ticket: 0 };
+    assert_eq!(
+        c.check_key_part(&id, &listed(&cts), &framed),
+        Err(Invalid::NotVoid(0))
+    );
+    // No key set, too few keys, or a key that is not valid for the block.
+    let mut bare = part.clone();
+    bare.keys = None;
+    assert_eq!(
+        c.check_key_part(&id, &listed(&cts), &bare),
+        Err(Invalid::VoidWithoutKeys)
+    );
+    let mut short = part.clone();
+    short.keys.as_mut().unwrap().pop();
+    assert_eq!(
+        c.check_key_part(&id, &listed(&cts), &short),
+        Err(Invalid::KeyCount)
+    );
+    // More than t keys is refused too: the bytes of a key set are bounded.
+    let mut long = part.clone();
+    let extra = releases
+        .iter()
+        .find(|r| {
+            part.keys
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|k| k.member != r.member)
+        })
+        .unwrap();
+    long.keys.as_mut().unwrap().push(extra.clone());
+    assert_eq!(
+        c.check_key_part(&id, &listed(&cts), &long),
+        Err(Invalid::KeyCount)
+    );
+    let mut wrong = part.clone();
+    wrong.keys.as_mut().unwrap()[3].bytes[0] ^= 1;
+    assert!(matches!(
+        c.check_key_part(&id, &listed(&cts), &wrong),
+        Err(Invalid::Keys(Error::InvalidRelease(_)))
+    ));
+    let mut twice = part.clone();
+    let first = twice.keys.as_ref().unwrap()[0].clone();
+    twice.keys.as_mut().unwrap()[1] = first;
+    assert!(matches!(
+        c.check_key_part(&id, &listed(&cts), &twice),
+        Err(Invalid::Keys(Error::Duplicate(_)))
+    ));
+}
+
+/// A spoiler that buys every ticket of every slot and fills each with a
+/// malformed ciphertext forces one key set per slot, the same bytes as a
+/// spoiler of one ticket, and pays for all of it; an honest ticket in a
+/// slot with spoilers pays nothing.
+#[test]
+fn a_spoiler_in_every_slot_pays_for_its_key_set() {
+    const SLOTS: usize = 4;
+    const TICKETS: usize = 8;
+    const GAS_PER_BYTE: u64 = 40;
+    let s = quick([8; 32], 24, RANK);
+    let epoch = Epoch {
+        number: 3,
+        first_slot: 42,
+        slots: SLOTS,
+    };
+    let (posted, mut secrets): (Vec<_>, Vec<_>) = (0..24)
+        .map(|i| {
+            let (p, sk) = s.register(&epoch, i).unwrap();
+            (s.admit(&epoch, i, &p).unwrap(), sk)
+        })
+        .unzip();
+    let mut key_set_bytes = Vec::new();
+    for slot in 0..SLOTS {
+        let id = read::<32>(&mut xof(&[b"block", &[slot as u8]]));
+        let c = s
+            .committee(42 + slot as u64, &posted, 16, Mode::Ramp)
+            .unwrap();
+        let releases: Vec<_> = secrets
+            .iter_mut()
+            .map(|sks| sks.remove(0).release(&id))
+            .collect();
+        let reserved = c.key_set_reservation(GAS_PER_BYTE);
+        // Every ticket spoiled; then one; then three among honest ones.
+        for spoiled in [
+            [true; TICKETS],
+            [false, false, false, true, false, false, false, false],
+            [true, false, true, false, false, false, true, false],
+        ] {
+            let cts = block_ciphertexts(&c, &id, &spoiled);
+            let part = c.key_part(&id, &listed(&cts), &releases).unwrap();
+            c.check_key_part(&id, &listed(&cts), &part).unwrap();
+            key_set_bytes.push(part.key_set_len());
+            let cost = (2 + part.key_set_len()) as u64 * GAS_PER_BYTE;
+            assert_eq!(cost, reserved);
+            let settled = settle(&part, reserved, cost);
+            let charged: u64 = settled.values().map(|s| s.charged).sum();
+            assert_eq!(
+                charged, cost,
+                "the spoilers together pay the key set, and no more"
+            );
+            for (j, &bad) in spoiled.iter().enumerate() {
+                let st = settled[&(j as u32)];
+                assert_eq!(st.charged + st.refunded, reserved);
+                if !bad {
+                    assert_eq!(st.charged, 0, "an honest ticket pays nothing");
+                } else {
+                    let v = spoiled.iter().filter(|&&b| b).count() as u64;
+                    assert!(st.charged == cost / v || st.charged == cost / v + 1);
+                }
+            }
+        }
+    }
+    // One key set per slot, of one size, however many tickets were spoiled.
+    assert!(
+        key_set_bytes
+            .iter()
+            .all(|&b| b == 16 * release_len(&s.committee(42, &posted, 16, Mode::Ramp).unwrap()))
+    );
+    // A slot with nothing spoiled settles to full refunds.
+    let none = KeyPart {
+        entries: vec![Entry::Opened {
+            ticket: 0,
+            tape: vec![],
+        }],
+        keys: None,
+    };
+    assert_eq!(
+        settle(&none, 100, 0)[&0],
+        Settled {
+            charged: 0,
+            refunded: 100
+        }
+    );
+}
+
+/// The worst case per slot, measured: the key part of a block whose every
+/// ticket is spoiled, against one whose every ticket opens, at N = 128,
+/// 512 and 2048 with t = ⌈2N/3⌉, 64 tickets, and the gas of the key set at
+/// 40 gas per byte (EIP-7623's floor price for calldata, an assumption of
+/// this table). Run: cargo test --release void_bytes_per_slot -- --ignored --nocapture
+#[test]
+#[ignore = "measurement"]
+fn void_bytes_per_slot() {
+    const TICKETS: usize = 64;
+    println!(
+        "| N | t | tape | release | key set | key part, all open | key part, all void | key-set gas at 40/byte | of a 60 M block |"
+    );
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for n in [128usize, 512, 2048] {
+        let t = (2 * n).div_ceil(3);
+        let s = quick([9; 32], n, RANK);
+        let (pairs, secrets) = roster(&s);
+        let id = [10; 32];
+        let c = s.committee(42, &pairs, t, Mode::Ramp).unwrap();
+        let releases: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
+        let good = block_ciphertexts(&c, &id, &[false; TICKETS]);
+        let bad = block_ciphertexts(&c, &id, &[true; TICKETS]);
+        let open = c.key_part(&id, &listed(&good), &releases).unwrap();
+        let void = c.key_part(&id, &listed(&bad), &releases).unwrap();
+        c.check_key_part(&id, &listed(&bad), &void).unwrap();
+        let gas = c.key_set_reservation(40);
+        println!(
+            "| {n} | {t} | {} | {} | {} | {} | {} | {gas} | {:.1} % |",
+            c.tape_len(),
+            release_len(&c),
+            void.key_set_len(),
+            open.encode().len(),
+            void.encode().len(),
+            gas as f64 / 60e6 * 100.0
+        );
+    }
 }

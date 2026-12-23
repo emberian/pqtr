@@ -3,13 +3,17 @@
 //! A committee is built only from registrations whose proof of well-formed
 //! keys verified (`Setup::admit`). No side-channel protection, persistent
 //! one-release guard or production sampler.
+mod block;
 mod cipher;
 mod field;
+mod index;
 mod proof;
 mod ring;
 mod wire;
 mod zq;
 
+pub use block::{Entry, Invalid, KeyPart, Opened, Settled, release_len, settle};
+pub use index::ChallengeCode;
 use ring::{D, Poly, Ring};
 use sha3::{
     Shake256,
@@ -20,7 +24,7 @@ use wire::{pack, unpack};
 pub type Hash = [u8; 32];
 type Vector = Vec<Poly>;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     Parameters,
     Entropy,
@@ -67,6 +71,7 @@ fn entropy() -> Result<Hash, Error> {
 
 pub struct Setup {
     n: usize,
+    code: ChallengeCode,
     k: usize,
     bits: usize,
     du: usize,
@@ -168,6 +173,7 @@ impl Setup {
         );
         Ok(Self {
             n,
+            code: ChallengeCode::for_committee(n).ok_or(Error::Parameters)?,
             k,
             bits,
             du,
@@ -203,7 +209,7 @@ impl Setup {
         seed: Hash,
     ) -> (Registration, Vec<Secret>) {
         let samples = self.samples(epoch, member, seed);
-        let (pairs, secrets, witness) = self.build(epoch, member, samples);
+        let (pairs, secrets, witness) = self.build(member, samples);
         let columns = self.columns(&pairs).unwrap();
         let proof = proof::Ctx::new(self, self.shape)
             .prove(
@@ -221,11 +227,7 @@ impl Setup {
     #[doc(hidden)]
     pub fn keygen_only(&self, epoch: &Epoch, member: usize) -> usize {
         let samples = self.samples(epoch, member, [0; 32]);
-        self.build(epoch, member, samples)
-            .0
-            .iter()
-            .map(Vec::len)
-            .sum()
+        self.build(member, samples).0.iter().map(Vec::len).sum()
     }
 
     fn samples(&self, epoch: &Epoch, member: usize, seed: Hash) -> Vec<Samples> {
@@ -259,12 +261,11 @@ impl Setup {
     /// Pairs, secrets and the proof's witness (x then y of every slot).
     fn build(
         &self,
-        epoch: &Epoch,
         member: usize,
         samples: Vec<Samples>,
     ) -> (Vec<Vec<u8>>, Vec<Secret>, Vec<Vec<u32>>) {
         let mut out = (vec![], vec![], vec![]);
-        for (slot, [x, x1, y, y1]) in (epoch.first_slot..).zip(samples) {
+        for [x, x1, y, y1] in samples {
             let a = self.product_plus(&x, &x1, true);
             let b = self.product_plus(&y, &y1, true);
             out.0
@@ -273,7 +274,12 @@ impl Setup {
                 let column = v.iter().flatten().map(|&c| self.field.signed(c as i64));
                 out.2.push(column.collect());
             }
-            out.1.push(Secret { member, slot, x, y });
+            out.1.push(Secret {
+                member,
+                code: self.code,
+                x,
+                y,
+            });
         }
         out
     }
@@ -449,7 +455,6 @@ impl Setup {
         }
         Ok(Committee {
             setup: self,
-            slot,
             pairs,
             t,
             mode,
@@ -464,17 +469,12 @@ fn vectors(mut coeffs: impl Iterator<Item = i32>, k: usize) -> Vector {
         .collect()
 }
 
-/// x + c*y, in signed representatives. Public inputs need no reduction
-/// until the next product or residual check.
-fn identity(x: &[Poly], y: &[Poly], member: usize, slot: u64, id: &Hash) -> Vector {
-    let [j, s] = read(&mut xof(&[
-        b"stibe-c",
-        &(member as u32).to_be_bytes(),
-        &slot.to_be_bytes(),
-        id,
-    ]));
-    let shift = j as usize;
-    let sign = if s & 1 == 1 { 1 } else { -1 };
+/// x + c*y with c = ±X^shift, member `member`'s challenge for the block
+/// hash `id` under the committee's code (`index`), in signed
+/// representatives. Public inputs need no reduction until the next product
+/// or residual check.
+fn identity(x: &[Poly], y: &[Poly], code: &ChallengeCode, member: usize, id: &Hash) -> Vector {
+    let (shift, sign) = code.challenge(id, member);
     x.iter()
         .zip(y)
         .map(|(a, b)| {
@@ -488,12 +488,12 @@ fn identity(x: &[Poly], y: &[Poly], member: usize, slot: u64, id: &Hash) -> Vect
 
 pub struct Secret {
     member: usize,
-    slot: u64,
+    code: ChallengeCode,
     x: Vector,
     y: Vector,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub member: usize,
     pub bytes: Vec<u8>,
@@ -502,7 +502,7 @@ pub struct Release {
 impl Secret {
     /// Consumes the slot secret. Never issue two releases for this pair.
     pub fn release(self, id: &Hash) -> Release {
-        let z = identity(&self.x, &self.y, self.member, self.slot, id);
+        let z = identity(&self.x, &self.y, &self.code, self.member, id);
         Release {
             member: self.member,
             bytes: pack(z.into_iter().flatten().map(|v| v + 2), 3),
@@ -512,7 +512,6 @@ impl Secret {
 
 pub struct Committee<'s> {
     setup: &'s Setup,
-    slot: u64,
     pairs: Vec<(Vector, Vector)>,
     t: usize,
     mode: Mode,
@@ -529,7 +528,7 @@ pub struct Combined<'c, 's> {
 impl<'s> Committee<'s> {
     fn public_key(&self, i: usize, id: &Hash) -> Vector {
         let (a, b) = &self.pairs[i];
-        identity(a, b, i, self.slot, id)
+        identity(a, b, &self.setup.code, i, id)
     }
     fn checked(&self, id: &Hash, r: &Release) -> Result<Vector, Error> {
         let s = self.setup;

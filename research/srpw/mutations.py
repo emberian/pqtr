@@ -13,9 +13,30 @@ HERE = Path(__file__).resolve().parent
 # that weakens the verifier is paired with the same change in the prover
 # where an honest proof would otherwise stop verifying.
 CASES = [
+    # The key part of B[n+2] and the void rule (src/block.rs, src/cipher.rs).
+    ("block.rs", [("if key.open(ct).is_ok() {", "if false {")], "tests::a_void_is_confirmed_by_one_key_set"),
+    ("block.rs", [("(Some(_), false) => return Err(Invalid::KeysWithoutVoid),", "(Some(_), false) => None,")],
+     "tests::opened_tickets_carry_tapes_and_no_key_set"),
+    ("block.rs", [("(None, true) => return Err(Invalid::VoidWithoutKeys),", "(None, true) => None,")],
+     "tests::a_void_is_confirmed_by_one_key_set"),
+    ("block.rs", [("if keys.len() != self.t {", "if keys.len() < self.t {")],
+     "tests::a_void_is_confirmed_by_one_key_set"),
+    ("block.rs", [(".any(|(e, (t, _))| e.ticket() != *t)", ".any(|_| false)")],
+     "tests::opened_tickets_carry_tapes_and_no_key_set"),
+    ("block.rs", [("Some(i) => each + u64::from((i as u64) < rest),", "Some(_) => each,")],
+     "tests::a_spoiler_in_every_slot_pays_for_its_key_set"),
+    ("block.rs", [("                None => 0,\n", "                None => each,\n")],
+     "tests::a_spoiler_in_every_slot_pays_for_its_key_set"),
+    # The challenge code (src/index.rs).
+    ("index.rs", [("let y = self.field.evaluate(&self.message(id), i as u16);",
+                   "let y = self.field.evaluate(&self.message(id), (i % 16) as u16);")],
+     "tests::sibling_blocks_open_exactly_below_f_plus_k"),
+    ("index.rs", [("if name >> 8 == 1 { 1 } else { -1 },", "1,")], "index::tests::names_are_one_to_one"),
+    ("index.rs", [("let width = if s == 0 { usize::from(NAME) } else { m };\n            out.push",
+                   "let width = m;\n            out.push")], "index::tests::parameters"),
     ("lib.rs", [("d > 2 && d < s.ring.q - 2", "false")], "tests::release_mutations"),
     ("lib.rs", [("if seen[r.member]", "if false")], "tests::release_mutations"),
-    ("cipher.rs", [("if c.header(&self.id, &tape) != header", "if false")],
+    ("cipher.rs", [("if self.header(id, tape) != header {", "if false {")],
      "cipher::tests::reauthenticated_absent_wrap"),
     # Shares 14 and 31 are the same evaluation.
     ("field.rs", [("(rows, targets)", "(rows, &targets.iter().map(|x| x & 14).collect::<Vec<_>>())")],

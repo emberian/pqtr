@@ -144,14 +144,43 @@ impl Combined<'_, '_> {
     }
 
     pub fn decrypt(&self, ct: &[u8]) -> Result<Vec<u8>, Error> {
+        self.open(ct).map(|(_, plaintext)| plaintext)
+    }
+
+    /// The tape and the plaintext of a ciphertext that some tape re-encrypts
+    /// to exactly, or `Error::Ciphertext`. The verdict is a function of the
+    /// ciphertext: a consistent ciphertext is the honest encryption of its
+    /// tape, which every set of t valid keys recovers, and an inconsistent
+    /// one fails the comparison under every set of keys.
+    pub fn open(&self, ct: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
         let c = self.committee;
         let len = c.header_len();
         if ct.len() < len + TAG {
             return Err(Error::Ciphertext);
         }
+        let tape = self.reconstruct(&ct[..len]);
+        let plaintext = c.reopen(&self.id, ct, &tape)?;
+        Ok((tape, plaintext))
+    }
+}
+
+impl Committee<'_> {
+    /// Bytes of a tape: the 32-byte key and the mask words, 2 bytes per
+    /// input of the sharing.
+    pub fn tape_len(&self) -> usize {
+        2 * self.t * self.mode.width()
+    }
+
+    /// What a validator checks for an opened ciphertext, with no key: the
+    /// tape re-encrypts to the whole header, every member's wrap included,
+    /// and opens the body.
+    pub fn reopen(&self, id: &Hash, ct: &[u8], tape: &[u8]) -> Result<Vec<u8>, Error> {
+        let len = self.header_len();
+        if tape.len() != self.tape_len() || ct.len() < len + TAG {
+            return Err(Error::Ciphertext);
+        }
         let (header, body) = ct.split_at(len);
-        let tape = self.reconstruct(header);
-        if c.header(&self.id, &tape) != header {
+        if self.header(id, tape) != header {
             return Err(Error::Ciphertext);
         }
         let aead = ChaCha20Poly1305::new((&tape[..32]).into());
@@ -159,7 +188,7 @@ impl Combined<'_, '_> {
             &Nonce::default(),
             Payload {
                 msg: body,
-                aad: &c.aad(&self.id, header),
+                aad: &self.aad(id, header),
             },
         )
         .map_err(|_| Error::Ciphertext)
