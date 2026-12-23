@@ -1,0 +1,30 @@
+Part 1. WOTS+C, 24 chains, w = 256, digit sum 3,060
+  a random salt has the fixed sum with probability 2^-9.83 (so signing grinds about 913 salts)
+  digests signable from ONE signature: 1 (the signed one)
+  after 2 signatures under one key: a chosen message needs 2^38.9 salts (median of 200 pairs; range 2^28.8 to 2^52.6)
+  after 3 signatures under one key: a chosen message needs 2^27.1 salts (median of 200 pairs; range 2^21.2 to 2^33.7)
+  after 4 signatures under one key: a chosen message needs 2^21.3 salts (median of 200 pairs; range 2^17.0 to 2^28.0)
+
+Part 2. Bytes per validator per decided height, inbound, good case (one vote that names a
+  digest and one that does not, from each of n - 1 peers)
+       n  one-time w=256  one-time w=32  ML-DSA-65 x2  MAC core + flat RATIFY
+      31          23.3kB         33.6kB       203.6kB                 106.1kB
+     100          76.8kB        110.9kB       671.8kB                 349.8kB
+    2000        1551.2kB       2238.9kB     13565.2kB                7062.5kB
+
+  A certificate that an outsider checks against one root per validator: q votes, each with
+  its reveal, the height's other holders and a path of log2(heights) hashes
+       n     q  one-time list  ML-DSA-65 list   Dovetail
+      31    21         24.9kB          69.5kB    107.5kB
+     100    67         79.3kB         221.7kB    107.5kB
+    2000  1334       1579.5kB        4414.2kB    111.6kB
+  (one-time entry: 1184 B per signer)
+
+  A cut of 100 instances of 31 (2,100 signers): one-time lists 2.49 MB, ML-DSA-65 lists 6.95 MB, one Dovetail proof 0.11 MB
+
+  Hash calls to check one vote on a 24-byte digest (expected, fixed-sum encoding: the
+  walk from the signed digits to the chain ends is chains x (w - 1) / 2)
+    w =  16: 48 chains, signature  1184 B, verify    360 calls, key generation   720 calls
+    w =  32: 39 chains, signature   968 B, verify    604 calls, key generation  1209 calls
+    w = 256: 24 chains, signature   608 B, verify   3060 calls, key generation  6120 calls
+    a vote that names no digest (finalize, skip): 1 call and a Merkle path

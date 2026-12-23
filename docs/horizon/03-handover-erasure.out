@@ -1,0 +1,97 @@
+1. The confirmation step. No late corruption; every assignment of unsafe and dead instances.
+   Columns: assignments, of which termination fails, validity fails, agreement fails,
+   agreement differs from 'fails iff every arbiter is unsafe and two participants are safe'.
+   rule receipts
+     k,m=(2, 1)  arbiter dead       [5, 5, 0, 0, 0]
+     k,m=(2, 1)  arbiter unsafe     [5, 5, 0, 3, 0]
+     k,m=(2, 1)  nobody to block    [15, 0, 0, 1, 0]
+     k,m=(2, 1)  participant unsafe [2, 2, 0, 0, 0]
+     k,m=(2, 2)  arbiter dead       [13, 13, 0, 0, 0]
+     k,m=(2, 2)  arbiter unsafe     [11, 11, 0, 1, 0]
+     k,m=(2, 2)  nobody to block    [7, 0, 0, 0, 0]
+     k,m=(2, 2)  participant unsafe [2, 2, 0, 0, 0]
+     k,m=(3, 1)  arbiter dead       [7, 7, 0, 0, 0]
+     k,m=(3, 1)  arbiter unsafe     [7, 7, 0, 7, 0]
+     k,m=(3, 1)  nobody to block    [7, 0, 0, 0, 0]
+     k,m=(3, 1)  participant unsafe [12, 12, 0, 0, 0]
+   rule evidence
+     k,m=(2, 1)  arbiter dead       [5, 5, 0, 0, 0]
+     k,m=(2, 1)  arbiter unsafe     [5, 5, 0, 3, 0]
+     k,m=(2, 1)  nobody to block    [15, 0, 0, 1, 0]
+     k,m=(2, 1)  participant unsafe [2, 0, 0, 0, 0]
+     k,m=(2, 2)  arbiter dead       [13, 13, 0, 0, 0]
+     k,m=(2, 2)  arbiter unsafe     [11, 11, 0, 1, 0]
+     k,m=(2, 2)  nobody to block    [7, 0, 0, 0, 0]
+     k,m=(2, 2)  participant unsafe [2, 2, 0, 0, 0]
+     k,m=(3, 1)  arbiter dead       [7, 7, 0, 0, 0]
+     k,m=(3, 1)  arbiter unsafe     [7, 7, 0, 7, 0]
+     k,m=(3, 1)  nobody to block    [7, 0, 0, 0, 0]
+     k,m=(3, 1)  participant unsafe [12, 0, 0, 0, 0]
+   rule evidence+
+     k,m=(2, 1)  arbiter dead       [5, 5, 0, 0, 0]
+     k,m=(2, 1)  arbiter unsafe     [5, 5, 0, 3, 0]
+     k,m=(2, 1)  nobody to block    [15, 0, 0, 1, 0]
+     k,m=(2, 1)  participant unsafe [2, 0, 0, 0, 0]
+     k,m=(2, 2)  arbiter dead       [13, 13, 0, 0, 0]
+     k,m=(2, 2)  arbiter unsafe     [11, 11, 0, 1, 0]
+     k,m=(2, 2)  nobody to block    [7, 0, 0, 0, 0]
+     k,m=(2, 2)  participant unsafe [2, 0, 0, 0, 0]
+     k,m=(3, 1)  arbiter dead       [7, 7, 0, 0, 0]
+     k,m=(3, 1)  arbiter unsafe     [7, 7, 0, 7, 0]
+     k,m=(3, 1)  nobody to block    [7, 0, 0, 0, 0]
+     k,m=(3, 1)  participant unsafe [12, 0, 0, 0, 0]
+   rule carried
+     k,m=(2, 1)  arbiter dead       [5, 5, 0, 0, 0]
+     k,m=(2, 1)  arbiter unsafe     [5, 5, 0, 3, 0]
+     k,m=(2, 1)  nobody to block    [15, 0, 0, 1, 0]
+     k,m=(2, 1)  participant unsafe [2, 0, 0, 0, 0]
+     k,m=(2, 2)  arbiter dead       [13, 13, 0, 0, 0]
+     k,m=(2, 2)  arbiter unsafe     [11, 11, 0, 1, 0]
+     k,m=(2, 2)  nobody to block    [7, 0, 0, 0, 0]
+     k,m=(2, 2)  participant unsafe [2, 0, 0, 0, 0]
+     k,m=(3, 1)  arbiter dead       [7, 7, 0, 0, 0]
+     k,m=(3, 1)  arbiter unsafe     [7, 7, 0, 7, 0]
+     k,m=(3, 1)  nobody to block    [7, 0, 0, 0, 0]
+     k,m=(3, 1)  participant unsafe [12, 0, 0, 0, 0]
+
+2. The same with the retired validator set of the safe P1 corrupted after every verifier
+   recorded its handover (R1 unsafe, k=2, m=1; agreement and termination fail in every row
+   because the only arbiter is unsafe).
+   evidence  late: 3200 states; violated: agreement, termination, validity
+   evidence+ late: 3200 states; violated: agreement, termination, validity
+   carried   late: 6750 states; violated: agreement, termination
+   evidence+ no late: 850 states; violated: agreement, termination
+   The paper's run M15 (k=2, m=2, R1 unsafe on one chain, P2 unsafe, a confirmation of the
+   safe P1 forged after its handover), and the same assignment without the forgery:
+   carried   late: 6600 states; violated: termination
+   carried   no late: 1900 states; violated: none
+
+3. Arbiters with two branches at a handover (the paper's run M14). No late corruption.
+   The paper's model:
+   carried m=2, R1 forks: 2524 states; violated: termination
+   carried m=2, R2 forks: 3572 states; violated: termination
+   With relay:
+   carried  k=2 m=2, unsafe and forking: R1: 2646 states; violated: termination
+   excuse   k=2 m=2, unsafe and forking: R1: 2725 states; violated: none
+   carried  k=2 m=2, unsafe and forking: R2: 3708 states; violated: termination
+   excuse   k=2 m=2, unsafe and forking: R2: 3776 states; violated: none
+   carried  k=2 m=3, unsafe and forking: R1: 6594 states; violated: termination
+   excuse   k=2 m=3, unsafe and forking: R1: 6753 states; violated: none
+   carried  k=2 m=3, unsafe and forking: R2: 8870 states; violated: termination
+   excuse   k=2 m=3, unsafe and forking: R2: 9010 states; violated: none
+   carried  k=2 m=3, unsafe and forking: R3: 9412 states; violated: termination
+   excuse   k=2 m=3, unsafe and forking: R3: 9548 states; violated: none
+   carried  k=3 m=2, unsafe and forking: R1: 16666 states; violated: termination
+   excuse   k=3 m=2, unsafe and forking: R1: 17061 states; violated: none
+   carried  k=3 m=2, unsafe and forking: R2: 21528 states; violated: termination
+   excuse   k=3 m=2, unsafe and forking: R2: 21992 states; violated: none
+   carried  k=2 m=2, unsafe and forking: R1, P1: 28500 states; violated: termination
+   excuse   k=2 m=2, unsafe and forking: R1, P1: 29375 states; violated: none
+   carried  k=2 m=2, unsafe and forking: R2, P1: 42400 states; violated: termination
+   excuse   k=2 m=2, unsafe and forking: R2, P1: 42800 states; violated: none
+   carried  k=2 m=3, unsafe and forking: R1, R2: 210172 states; violated: termination
+   excuse   k=2 m=3, unsafe and forking: R1, R2: 220207 states; violated: none
+   carried  k=2 m=3, unsafe and forking: R1, R3: 224844 states; violated: termination
+   excuse   k=2 m=3, unsafe and forking: R1, R3: 234574 states; violated: termination
+   carried  k=2 m=2, unsafe and forking: R1, R2: 40178 states; violated: agreement, termination
+   excuse   k=2 m=2, unsafe and forking: R1, R2: 43994 states; violated: agreement, termination
