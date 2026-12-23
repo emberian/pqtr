@@ -4,7 +4,8 @@
 //! Two key-generation protocols run on one engine ([`protocol`]):
 //! - **Unpacked** ([`Params::new`]): Shamir sharing of degree `f = floor((n - 1) / 3)`, one value
 //!   per sharing. Square shares are masked by pairwise mask streams, the square check opens a
-//!   degree-`2f` combination, and `t̂` is posted by everyone and Reed–Solomon decoded.
+//!   degree-`2f` combination whose blind every member assembles from sharings of degree `f`
+//!   (nothing is dealt at degree `2f`), and `t̂` is posted by everyone and Reed–Solomon decoded.
 //! - **Packed** ([`Params::packed`], [`packed`]): one sharing holds one value of `ell` keys, and a
 //!   stored block holds `ell_s` coefficients of one key. Design and measurements:
 //!   `docs/reports/pqtr-mpc-pk.md`.
@@ -245,12 +246,13 @@ impl Params {
         let points: BTreeMap<Pid, F> = (0..self.n).map(|p| (p, F((p + 1) as u16))).collect();
         let com = Committee { members, degree: f, corrupt_bound };
         let types = vec![
-            // The bit candidates, then per key the rows of the shared randomness behind `z`: uniform
-            // sharings like the others, covered by the same degree check, never squared or opened.
-            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false, slots: 1 }], rows: BLIND + main_rows + rhos.len() * release::Z_ELEMS },
-            // Zero-secret degree-2f sharings: only the blind of the square check and their own blind.
-            // The square shares themselves are masked by pairwise mask streams, not by dealt sharings.
-            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: 2 * f, zero: true, slots: 1 }], rows: 2 * BLIND },
+            // The bit candidates; per key the rows of the shared randomness behind `z` (uniform
+            // sharings like the others, never squared or opened); the `BLIND * f` rows from which
+            // every member assembles its share of the square check's blind
+            // (`Party::square_blind`). One family of degree `f`, one degree check: nothing is
+            // dealt at degree `2f`. The square shares themselves are masked by pairwise mask
+            // streams, not by dealt sharings.
+            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false, slots: 1 }], rows: BLIND + main_rows + rhos.len() * release::Z_ELEMS + BLIND * f },
         ];
         Plan::new(session, Kind::KeyGen { rhos: rhos.to_vec(), main_rows }, vec![com], types, relay, points)
     }
@@ -552,3 +554,5 @@ mod tests;
 mod tests_audit;
 #[cfg(test)]
 mod tests_packed;
+#[cfg(test)]
+mod tests_late;

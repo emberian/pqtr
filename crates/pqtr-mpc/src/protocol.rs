@@ -678,6 +678,16 @@ impl Plan {
         }
     }
 
+    /// Key generation: the extracted rows of family 0 that make the blind of the square check,
+    /// `BLIND` of them per unit of the committee's degree. They follow the blind of the degree
+    /// check, the bit candidates and the rows of the randomness behind `z`, and like them they
+    /// are sharings of degree `f` covered by the degree check (see [`Party::square_blind`]).
+    pub(crate) fn square_blind_rows(&self) -> Option<std::ops::Range<usize>> {
+        let Kind::KeyGen { ref rhos, main_rows } = self.kind else { return None };
+        let start = BLIND + main_rows + rhos.len() * crate::release::Z_ELEMS;
+        Some(start..start + BLIND * self.committees[0].degree)
+    }
+
     /// The rounds before the output phase, in order. Everything in them can be replayed in a
     /// dispute; nothing after them can.
     pub fn schedule(&self) -> Vec<Round> {
@@ -1485,7 +1495,7 @@ impl<'p> Party<'p> {
         if let Some(main) = plan.keygen_rows()
             && !self.rows[0].is_empty()
         {
-            let mut acc = ext_from_rows(&self.rows[1][BLIND..2 * BLIND]);
+            let mut acc = self.square_blind();
             for m in 0..main {
                 let x = self.x(m);
                 acc = acc + view.gamma_sq[m].scale(x * x - view.y[m]);
@@ -1493,6 +1503,38 @@ impl<'p> Party<'p> {
             values.push(acc);
         }
         PostBody::Check { values, complaint }
+    }
+
+    /// The blind of the square check at this party's point `x`: per coordinate `c` of the
+    /// challenge field, `Z_c(x) = sum_{i < f} x^(i+1) b_{i,c}(x)`, where the `b_{i,c}` are the
+    /// rows of [`Plan::square_blind_rows`], extracted sharings of degree `f`. `Z_c` has degree at
+    /// most `2f` and is zero at 0 whatever the dealers did, so it needs no check of its own; the
+    /// rows are covered by the degree check with every other row of family 0.
+    ///
+    /// Why it is assembled and not dealt. A sharing *dealt* at degree `2f` has no redundancy at
+    /// `n = 3f + 1`: once `f` members are corrupt, the `2f + 1` honest values fit a polynomial of
+    /// degree `2f` whatever they are, so an error a dealer put on them is caught only by "zero at
+    /// 0" on whichever `2f + 1` remain, and a member corrupted after the coin chooses which
+    /// remain. Here every dealt row has degree `f`, which the honest values over-determine; once
+    /// the degree check has pinned the rows down, the square check's polynomial is one fixed
+    /// object and the choice selects nothing (`docs/horizon/04-precoin-commitment.md`, Theorem 2).
+    ///
+    /// Why `f` rows. Given the shares of `c <= f` members, each `b_i` is uniform up to a multiple
+    /// of their vanishing polynomial `V_C` of degree at most `f - c`, so `Z` is uniform up to
+    /// `x V_C(x) h(x)` with `h` uniform of degree at most `2f - c - 1`: the opened polynomial is
+    /// uniform in the coset that the members' own shares leave, as a dealt blind would be. Fewer
+    /// rows leave `h` in a smaller space, and the opening then gives linear equations in the
+    /// bit candidates.
+    pub(crate) fn square_blind(&self) -> Ext {
+        let range = self.plan.square_blind_rows().expect("key generation");
+        let x = self.plan.points[&self.me];
+        let mut pow = x;
+        let mut acc = Ext::ZERO;
+        for b in self.rows[0][range].chunks_exact(BLIND) {
+            acc = acc + ext_from_rows(b).scale(pow);
+            pow = pow * x;
+        }
+        acc
     }
 
     /// Key generation output phase: per key, what this party stores (its shares of `ŝ`, then its
@@ -1696,7 +1738,7 @@ pub enum CheckFailure {
     Packed(crate::packed::PackedCheck),
 }
 
-fn check_values(plan: &Plan, chain: &Chain) -> Result<(), CheckFailure> {
+pub(crate) fn check_values(plan: &Plan, chain: &Chain) -> Result<(), CheckFailure> {
     // Per participant: its posted values, in the order `Party::check` produces them.
     let mut posted: BTreeMap<Pid, &Vec<Ext>> = BTreeMap::new();
     for p in plan.participants() {

@@ -639,7 +639,7 @@ fn transcript_independence_and_unmasked_mutants_caught() {
     }
     let points = crate::sharing::parties(n);
     // One key: the rows of the randomness behind z come after the bit candidates.
-    let main = plan.types[0].rows - BLIND - Z_ELEMS;
+    let main = plan.square_blind_rows().unwrap().start - BLIND - Z_ELEMS;
     // Square messages to collectors 0 and 1 (rows m = k, k + n, k + 2n, ...) from their bases.
     let secret_at0 = interpolate(&points[..f + 1], &[F(0)]);
     let mut masks_by_king = Vec::new();
@@ -698,18 +698,19 @@ fn transcript_independence_and_unmasked_mutants_caught() {
         }
         crate::sharing::dot_base_ext(&m[..d + 1], &ys[..d + 1])
     };
-    // (family combination, degree, zero secret) for the three openings.
+    // (family combination, degree, zero secret) for the two openings: the degree check of the one
+    // family, and the square check (whose blind is assembled from rows of that family).
     let unblinded = |i: usize, which: usize| -> Ext {
         let party = &parties[i];
         match which {
-            0 | 1 => view.gammas[which].iter().zip(party.payload_rows(which)).fold(Ext::ZERO, |a, (g, &v)| a + g.scale(v)),
+            0 => view.gammas[0].iter().zip(party.payload_rows(0)).fold(Ext::ZERO, |a, (g, &v)| a + g.scale(v)),
             _ => (0..main).fold(Ext::ZERO, |a, m| {
                 let x = party.payload_rows(0)[m];
                 a + view.gamma_sq[m].scale(x * x - view.y[m])
             }),
         }
     };
-    for (which, d, zero) in [(0, f, false), (1, 2 * f, true), (2, 2 * f, true)] {
+    for (which, d, zero) in [(0, f, false), (1, 2 * f, true)] {
         let blind: Vec<Ext> = (0..n).map(|i| opened[i][which] - unblinded(i, which)).collect();
         assert!(blind.iter().all(|b| !b.is_zero()), "opening {which} is not blinded");
         let secret = degree_and_secret(d, &blind);

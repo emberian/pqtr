@@ -217,6 +217,12 @@ MUTANTS = [
     ("M59", "opening: a benched member sends its opening to the king and not to the chain", "packed.rs",
      "        Round::OSend if pk.benched.contains(&me) => post = st.kept.as_ref().map(|k| PostBody::Fields(k.opening.clone())),\n",
      ""),
+    ("M65", "square check: the blind is assembled from one row of degree f, not f", "protocol.rs",
+     "        for b in self.rows[0][range].chunks_exact(BLIND) {",
+     "        for b in self.rows[0][range].chunks_exact(BLIND).take(1) {"),
+    ("M66", "square check: the assembled blind is not zero at 0 (its first power is x^0)", "protocol.rs",
+     "        let mut pow = x;\n        let mut acc = Ext::ZERO;\n        for b in self.rows[0][range]",
+     "        let mut pow = F(1);\n        let mut acc = Ext::ZERO;\n        for b in self.rows[0][range]"),
 ]
 
 
