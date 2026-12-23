@@ -285,7 +285,12 @@ encryption from any IND-CPA KEM, with the committee index as the code position.
    not.
 2. **The index function in `pqtr-sched`,** which the audit describes as "an index function over the existing
    GGM schedule" [READ `AUDIT.md` §4 item 1]: a slot's lane already has 2^bits leaves, the change is which
-   leaf an identity selects, and for the code form one polynomial evaluation per member.
+   leaf an identity selects, and for the code form one polynomial evaluation per member. Concretely [READ
+   `crates/pqtr-sched/src/policy.rs` lines 48–60 and `research/ef-mempool-a/src/slot.rs` line 571]:
+   `Policy::ticketed` takes one `Ticket` and checks every member's published key against it, and the
+   prototype's `Committee::access(slot, index, keys)` passes one index for the whole committee. The binding
+   needs the per-member form of both, a ticket per member whose index is y_i(s, id), with the identity (and
+   so the index vector) inside the digest that the header already carries.
 3. **A real test of the twin.** The lane's script has no encryption: its pad is a hash of public data, "an
    outsider with the public directory alone opens the victim's ciphertext", and the twin ciphertext is built
    and never attacked [READ `AUDIT.md` §1.6]. The mempool prototype has the failing test
