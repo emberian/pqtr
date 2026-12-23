@@ -3,7 +3,7 @@
 **Title.** A Clearing Price Without a Book
 **Subtitle.** A committee protocol for uniform-price batch auctions, and what an exact price reveals
 **Author.** Ember Arlynx
-**Series and version.** Dregg Winter Workshop, Preprint v0.1.0, December 2026
+**Series and version.** Preprint v0.1.0, December 2026
 **Type.** Preprint, with a companion archive
 
 ## Abstract

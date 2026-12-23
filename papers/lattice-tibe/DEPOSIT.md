@@ -3,7 +3,7 @@
 **Title.** One Master Key for Every Future Block
 **Subtitle.** A lattice threshold identity-based release scheme for BFT committees: its proofs, its measured cost, and the randomness each key consumes
 **Author.** Ember Arlynx
-**Series and version.** Dregg Winter Workshop, Preprint v0.1.0, December 2026
+**Series and version.** Preprint v0.1.0, December 2026
 **Type.** Preprint, with a companion archive (archive name `lattice-tibe`)
 
 ## Abstract

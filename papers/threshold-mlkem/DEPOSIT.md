@@ -3,7 +3,7 @@
 **Title.** Stock ML-KEM Keys Without a Dealer
 **Subtitle.** Honest-majority generation of Shamir-shared FIPS 203 key pairs: exact key distribution, blame by replay, and packing across keys
 **Author.** Ember Arlynx
-**Series and version.** Dregg Winter Workshop, Preprint v0.1.0, December 2026
+**Series and version.** Preprint v0.1.0, December 2026
 **Type.** Preprint, with a companion archive
 
 ## Abstract

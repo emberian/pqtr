@@ -277,7 +277,10 @@ impl TicketRows {
         self.check(ticket)?;
         let j = ticket.index;
         for (p, key) in keys {
-            let column = self.columns.get(usize::from(*p)).ok_or(Error::WrongMember)?;
+            let column = self
+                .columns
+                .get(usize::from(*p))
+                .ok_or(Error::WrongMember)?;
             if column[j as usize] != keccak(&[key]) {
                 return Err(Error::KeyMismatch);
             }
@@ -415,7 +418,9 @@ impl RowOpening {
             } else {
                 (0..k).collect()
             };
-            if positions.windows(2).any(|p| p[0] >= p[1]) || positions[positions.len() - 1] >= members {
+            if positions.windows(2).any(|p| p[0] >= p[1])
+                || positions[positions.len() - 1] >= members
+            {
                 return None;
             }
             let keys = positions
@@ -486,10 +491,7 @@ impl RowEntry {
             .members
             .get(usize::from(self.position))
             .ok_or(Error::WrongMember)?;
-        let entry = (
-            u32::from(self.position),
-            row_entry(member, &self.key_hash),
-        );
+        let entry = (u32::from(self.position), row_entry(member, &self.key_hash));
         if row_root(record, self.ticket, &[entry], &self.inner, &self.path)? != record.root {
             return Err(Error::WrongRoot);
         }
@@ -647,11 +649,13 @@ mod tests {
             .iter()
             .map(|e| e.publish_ticket(ticket).unwrap())
             .collect();
-        let mut keys: Vec<(u16, PublicKey)> = published.iter().map(|p| p.key).zip(0u16..).map(|(k, p)| (p, k)).collect();
-        assert_eq!(
-            forged.open(ticket, &keys).err(),
-            Some(Error::KeyMismatch)
-        );
+        let mut keys: Vec<(u16, PublicKey)> = published
+            .iter()
+            .map(|p| p.key)
+            .zip(0u16..)
+            .map(|(k, p)| (p, k))
+            .collect();
+        assert_eq!(forged.open(ticket, &keys).err(), Some(Error::KeyMismatch));
         keys[usize::from(victim)].1 = planted;
         let opening = forged.open(ticket, &keys).unwrap();
         assert_eq!(opening.verify(forged.record(), ticket), Ok(()));
@@ -659,8 +663,7 @@ mod tests {
             opening.verify(honest.record(), ticket),
             Err(Error::WrongRoot)
         );
-        let roster =
-            Roster::ticketed_row(forged.record(), &opening, ticket, &commitments).unwrap();
+        let roster = Roster::ticketed_row(forged.record(), &opening, ticket, &commitments).unwrap();
         let access = Access::new(vec![roster], &Formula::roster(0, 3, 4)).unwrap();
         // Releases of the three others do not regenerate the victim's
         // policy key, and the victim's own release misses it.
@@ -682,10 +685,7 @@ mod tests {
         assert_eq!(RowFraud::decode(&fraud.encode().unwrap()).unwrap(), fraud);
         assert!(RowFraud::decode(&fraud.encode().unwrap()[1..]).is_err());
         // Against the derived record the forged entry is in no row.
-        assert_eq!(
-            fraud.verify(honest.record(), &c),
-            Err(Error::WrongRoot)
-        );
+        assert_eq!(fraud.verify(honest.record(), &c), Err(Error::WrongRoot));
         // The derived record is not refuted: its entry is the member's.
         let good = RowFraud::new(honest.entry(ticket, victim).unwrap(), own);
         assert_eq!(good.verify(honest.record(), &c), Err(Error::NotFraud));
@@ -717,7 +717,12 @@ mod tests {
         let mut bad = honest.columns.clone();
         bad[0][5] = keccak(&[&junk]);
         let bad = TicketRows::build(honest.record.clone(), bad).unwrap();
-        let mut keys: Vec<(u16, PublicKey)> = published.iter().map(|p| p.key).zip(0u16..).map(|(k, p)| (p, k)).collect();
+        let mut keys: Vec<(u16, PublicKey)> = published
+            .iter()
+            .map(|p| p.key)
+            .zip(0u16..)
+            .map(|(k, p)| (p, k))
+            .collect();
         keys[0].1 = junk;
         let opening = bad.open(ticket, &keys).unwrap();
         assert_eq!(opening.verify(bad.record(), ticket), Err(Error::InvalidKey));

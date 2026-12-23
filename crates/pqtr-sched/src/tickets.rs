@@ -938,7 +938,9 @@ impl SealedOpening {
     }
     pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
         let key = PublishedTicketKey::read(&mut data).ok_or(Error::InvalidEncoding)?;
-        let seed = take(&mut data).filter(|_| data.is_empty()).ok_or(Error::InvalidEncoding)?;
+        let seed = take(&mut data)
+            .filter(|_| data.is_empty())
+            .ok_or(Error::InvalidEncoding)?;
         Ok(Self { key, seed })
     }
 }

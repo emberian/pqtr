@@ -19,6 +19,11 @@ It is not a record of the work. Four rules, each taken from an author who practi
 - No sentence defends the work, hedges it, or reports how it was reviewed.
 
 ## 3. Write for the reader's understanding (Knuth)
+- **Intuition before formalism.** Before stating a construction, protocol guard or impossibility bound in symbols, give
+  in two or three crisp sentences the geometric, algebraic or distributed-systems reason *why* the mathematics forces
+  that shape—why a polka lock separates locking from deciding across rounds, why evaluating a low-degree polynomial over
+  member indices turns block equivocation into root counting, or why two availability tolerances arithmetically pinch a
+  threshold. Formalism confirms an insight the reader already sees; never strip that structural reason out for brevity.
 - One small example is introduced early and carried through the whole paper. Every definition is
   shown on it before it is used in general.
 - A figure or table carries what prose would take a page to say. Each has one job.

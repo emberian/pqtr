@@ -1,0 +1,27 @@
+model check n = 100: header 12,864 B, envelope 100,168 B, pool 7.22 MiB
+model check n = 2000: header 267,792 B, envelope 102,336 B, pool 470.52 MiB
+
+Per validator per key. 'certify W': the one-message variant certifies its syndromes before the decision,
+either as the prototype does (every validator broadcasts its shares) or by one poster with a fingerprint
+(section 6.6). 'after': what follows the decision. 'total' uses the poster form; in brackets, as built.
+
+n = 100
+                                                             q   dealing         certify W  after: sent  received msgs              total
+as built (C1 v2)                                            61    7.222M                 -     104,017B     9.82M    3    17.04M [  17.04]
+as built, 4 pools per session (100 dealers)                 65    2.865M                 -     110,161B    10.40M    3    13.27M [  13.27]
+as built, 8 pools per session (100 dealers)                 67    1.475M                 -     113,233B    10.69M    3    12.17M [  12.17]
+one message (C1'')                                          63   39.725M     28.00 /  0.88      35,565B     3.36M    1    43.96M [  71.08]
+one message, 4 pools per session (100 dealers)              67   15.758M     29.76 /  0.91      37,613B     3.55M    1    20.22M [  49.07]
+one message, 8 pools per session (100 dealers)              69    8.113M     30.64 /  0.93      38,637B     3.65M    1    12.69M [  42.40]
+
+n = 2000
+                                                             q   dealing         certify W  after: sent  received msgs              total
+as built (C1 v2)                                            62  470.524M                 -     105,553B   201.23M    3   671.75M [ 671.75]
+as built, 64 pools per session (1333 dealers)               65    7.703M                 -     110,161B   210.01M    3   217.71M [ 217.71]
+as built, 150 pools per session (2000 dealers)              66    5.006M                 -     111,697B   212.94M    3   217.94M [ 217.94]
+one message (C1'')                                          65 1233.962M    577.60 /  7.02      36,589B    69.75M    1  1310.74M [1881.32]
+one message, 64 pools per session (1333 dealers)            68   20.166M    603.97 /  7.05      38,125B    72.68M    1    99.89M [ 696.82]
+one message, 150 pools per session (2000 dealers)           69   13.099M    612.76 /  7.06      38,637B    73.66M    1    93.81M [ 699.51]
+
+usable.md E4 key commitments add 0.20 MiB to each pool of the scheme as built at n = 100 (3200 B per header), divided by k like the rest of the dealing.
+usable.md E4 key commitments add 81.36 MiB to each pool of the scheme as built at n = 2000 (64000 B per header), divided by k like the rest of the dealing.

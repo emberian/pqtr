@@ -216,49 +216,57 @@ trees). One key per ticket per slot is about 38 seconds of one core for a period
 each. The full key table would be 2.5\,GB per member per period; a member can regenerate one slot's table in about
 5\,ms and need not store it.
 
-\para{Countermeasures against two blocks in one slot} (built and tested, unless said otherwise; none has a
-proof). One might expect that a scheme from committed keys cannot have all of: keys fixed before the block exists; no
-message from a member between the block and the encryption; a release that does not depend on the ciphertext;
-and a release for one block that decrypts nothing encrypted for another block of the same slot, since with
-finitely many keys two block hashes must share a key, and the proposer chooses both. That does not follow: two
-block hashes that share one member's key expose one share, and decryption needs $t$.
+\para{Same-slot twin-block countermeasures} (Proposition~1 proved on paper; alternatives built and tested in the
+prototype). Table~\ref{tab:codeindex} compares Reed--Solomon \texttt{CodeIndex}~\eqref{eq:codeindex} against
+independent per-member hashing $y_i = H'(i, s, \mathit{id}) \bmod L$ under pair search and adaptive corruption
+(Proposition~1(ii)). At $n = 128, f = 42, t = 86$, independent hashing with $L = 32$ offers only 54 bits of adaptive
+pair-search work ($2^{70}$ static), and reaching 128 bits requires $L = 512$ keys per slot with zero offline margin
+($L = 4{,}096$ with 12 offline). Under \texttt{CodeIndex} over $\GF(2^8)$ ($L = 256$, $303$\kB{} table per member per
+slot, $k = 32$), cross-block agreement is deterministically at most $k - 1 = 31$, closing twin-block equivocation under
+256-bit collision resistance for every $t \ge 74$ (up to 12 offline honest members at $n = 128$, 54 at $n = 256$, and
+143 at $n = 512$ over $\GF(2^9), k = 29$). Three alternative defenses in the prototype trade non-interactivity or
+blindness instead:
 \begin{itemize}
-\item \emph{Hashed slot keys} (not built; arithmetic). Each member commits to $L$ keys per slot and uses, for a
-  block with hash $\mathit{id}$, the key at index $H(i \cat s \cat \mathit{id}) \bmod L$. A release for the
-  canonical block reveals the victim's share at member $i$ only if the two block hashes select the same index
-  there. With $f$ corrupted members that must happen at $t - f$ honest members. For $n = 128$, $t = 86$ and
-  $f = 42$ that is 44 of 86 positions, with probability $2^{-139.5}$ for one pair of hashes at $L = 32$; an
-  adversary that tries $2^{80}$ pairs is left with about $2^{-60}$. For $n = 512$ it is $2^{-211}$ at $L = 8$. All four properties then hold, the fourth
-  computationally. The cost is $L$ key generations and $L$ times the tables, and the release decrypts every
-  ciphertext addressed to the block, so unseen tickets are no longer confidential unless leaves are nested per
-  ticket.
-\item \emph{A refusal rule.} A member that holds two signed headers for a slot refuses the slot permanently and,
-  unlike after an ordinary refusal, erases its instance at once. It is effective if $n - t + 1$ members learn of both blocks before they release: with
-  seven members at threshold five, three informed members keep the ticket of the other block confidential and
-  two do not.
-\item \emph{Keys per ticket, fetched when the ticket is made.} A member derives a key from the ticket's hash and
-  answers the sender with a signed message of 4,671 bytes. Two blocks of a slot then share nothing. The member
-  sends a message, but before the ticket is included in a block.
-\item \emph{A pad per ciphertext.} A member keeps the seed, decapsulates its own encrypted share of the
-  encrypted transaction on record, and publishes the 32-byte pad. The header contains a label that the member
-  computes from its own chain, so a ciphertext copied under the other block is refused. The member reads
-  ciphertexts, and the KEM must be IND-CCA secure.
-\item \emph{Private key delivery} (Section~\ref{sec:mempool}).
+\item \emph{A refusal rule.} A member that observes two signed headers for slot $s$ refuses the slot permanently and
+  erases its instance at once; effective only when at least $n - t + 1$ members see both blocks before releasing.
+\item \emph{Keys per ticket, fetched at ticket creation.} Each member answers the sender before $B_0$ with a 4,671-byte
+  signed key derived from the ticket hash, adding one pre-block round of interaction.
+\item \emph{A pad per ciphertext, or private key delivery} (Section~\ref{sec:private}), both requiring IND-CCA keys and
+  member processing per transaction.
 \end{itemize}
 
 \begin{table}[t]
-\caption{Private key delivery (measured). Bytes for a 32-byte payload. Encryption includes $n$ encapsulations.
-Check is a validator's work per ticket given $K$.}\label{tab:private}
-\centering\small
-\begin{tabular}{@{}rrrrrr@{}}
+\caption{Reed--Solomon \texttt{CodeIndex} vs.\ independent per-member hashing against adaptive pair search
+(Proposition~1, arithmetic). Table size per member per slot is $1{,}184\,L$ bytes ($303$\kB{} at $L = 256$).}\label{tab:codeindex}
+\centering\footnotesize\setlength{\tabcolsep}{2.3pt}
+\begin{tabular}{@{}rrrll@{}}
 \toprule
-$n$ & $t$ & Public & Delivery & Encrypt & Check \\
- & & bytes & bytes & ms & ms \\
+$n, f$ & $t$ & Off. & Hash $L$ & \texttt{CodeIndex} \\
+ & & & (128 / 80\,b) & ($\GF(2^m), k$; valid $t$) \\
 \midrule
-128 & 86 & 4,257 & 2,105 & 2.7 & 0.3 \\
-256 & 171 & 8,353 & 2,137 & 5.5 & 0.8 \\
-512 & 342 & 16,545 & 2,169 & 12 & 2.3 \\
-2,048 & 1,366 & 65,697 & 2,233 & 63 & 25 \\
+128, 42 & 86 & 0 & 512 / 128 & $\GF(2^8), 32$; $t{\ge}74$ \\
+128, 42 & 74 & 12 & 4,096 / 512 & $\GF(2^8), 32$; $t{\ge}74$ \\
+256, 85 & 171 & 0 & 64 / 32 & $\GF(2^8), 32$; $t{\ge}117$ \\
+512, 170 & 342 & 0 & 32 / 16 & $\GF(2^9), 29$; $t{\ge}199$ \\
+2,000, 666 & 1,334 & 0 & 8 / 8 & $\GF(2^{11}), 24$; $t{\ge}690$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Private key delivery at option-free thresholds $t = f + 1$, $t_h = 2f + 1$ ($f = \lfloor(n-1)/3\rfloor$,
+Proposition~2; sizes and single-thread times measured on a 32-byte payload, which are invariant in $t$). Setting
+$t = \lfloor 2n/3\rfloor + 1$ instead creates a $w \le f$ reveal/block option.}\label{tab:private}
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+$n$ & $t$ & $t_h$ & Public & Delivery & Encrypt & Check \\
+ & & & bytes & bytes & ms & ms \\
+\midrule
+128 & 43 & 85 & 4,257 & 2,105 & 2.7 & 0.3 \\
+256 & 86 & 171 & 8,353 & 2,137 & 5.5 & 0.8 \\
+512 & 171 & 341 & 16,545 & 2,169 & 12 & 2.3 \\
+2,048 & 683 & 1,365 & 65,697 & 2,233 & 63 & 25 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -293,6 +301,37 @@ with ML-KEM as an IND-CCA transport, a public bit that reveals whether a deliver
 the delivered keys, and erasure. Deliveries that fail under a valid header cost a member a decapsulation each
 and are not rate-limited. Two valid encrypted transactions for one ticket are not treated.
 
+\para{Construction~S parameters, directory-free verification and prepaid \texttt{Void} settlement} (wire sizes exact
+from the prototype at rank $K = 5$, sum-of-3-ternaries mask, $d_u = 13$). Table~\ref{tab:srpw} reports exact wire lengths
+across $n \in \{128, 512, 2{,}048\}$ at threshold $t = \lceil 2n/3 \rceil$. Each ciphertext header consists of the
+compressed shared vector $c_1 \in R_q^5$ ($2{,}080$\,B at 13 bits/coefficient, keeping wrap failure below $2^{-157}$ per
+coefficient even for an extremal admitted key with $\|z\|_\infty = 4$) followed by $4n$ bytes of sliced wraps in ramp
+mode or $48n$ bytes in adaptive-ROM mode, plus the 16-byte AEAD tag. Each member's released vector
+$z_i \in [-4, 4]^{1280}$ occupies 640\,B in 4-bit nibble packing (642\,B on wire with a 2-byte member index). In
+directory-free mode, validators store only $32n$ bytes of epoch roots (4.1\kB{} at $n = 128$), skip empty slots at zero
+byte and pair cost, and verify active slots from $t$ authenticated $(z_i, z'_i)$ releases ($1{,}826$\,B each) plus
+$n - t$ Merkle-opened silent columns ($4{,}546$\,B each at $n = 128$). When one or more seen tickets fail
+re-encryption, $B_2$ marks them \texttt{Void} and attaches a single keyset of $2 + 642\,t$ bytes (55,214\,B = 2.21\,M
+calldata gas at 40\,gas/byte, 3.7\% of a 60\,M gas block at $n = 128$), charged equally against the prepaid
+reservations of the voided tickets while every \texttt{Opened} ticket receives a full refund.
+
+\begin{table}[t]
+\caption{Construction~S wire sizes at rank $K = 5$ with the sum-of-3-ternaries mask ($\ge 119.1$ Core-SVP bits after
+one release, $d_u = 13$, 16-byte AEAD tag included in CT overhead). Dir.-free witness is paid only on active slots;
+\texttt{Void} keyset is paid at most once per slot (gas at 40\,gas/B).}\label{tab:srpw}
+\centering\footnotesize\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+$n$ & $t$ & $q$ & Ramp & ROM & Dir.-free & \multicolumn{2}{c}{\texttt{Void} keyset} \\
+ & & bits & CT (B) & CT (B) & witness & bytes & gas \\
+\midrule
+128 & 86 & 25 & 2,608 & 8,240 & 348.0\kB{} & 55,214 & 2.21\,M \\
+512 & 342 & 26 & 4,144 & 26,672 & 1.42\MB{} & 219,566 & 8.78\,M \\
+2,048 & 1,366 & 27 & 10,288 & 100,400 & 5.81\MB{} & 876,974 & 35.1\,M \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \subsection{Measurements of the scheme}\label{app:eval}
 
 \begin{table}[t]
@@ -319,3 +358,70 @@ retrieval, the checks of key paths and the creation of releases. A release is 59
 10,000 tags and 690 in one of 100,000, and verifying one took 4.7 and 5.5 microseconds. Committing to 10,000 tags
 took 281\,ms, almost all of it key generation, and 100,000 took 2.8 seconds. Processing the decision of an
 instance took 0.4\,ms. After the decisions of 1,000 instances a member's state was 192 nodes, about 12.9\kB.
+
+\subsection{Quantum random-oracle bounds}\label{app:qrom}
+
+\para{Why black-box KEM composition fails in the QROM} (proved on paper). In the classical random-oracle proof of
+Result~\ref{res:late}, the reduction leaves each unopened leaf's wrap pad $X(\text{``wrap''} \cat \mathit{ss}_l \cat h
+\cat l)$ undefined at challenge time and programs it when the atom opens. Against superposition queries to the disjoint
+union $O$ of $H$, $X$ and ML-KEM's 64-byte hash $G(\mathrm{cn}_l \cat H(ek_l)) = (\mathit{ss}_l, r_l)$, lazy
+programming fails, and treating ML-KEM as an abstract KEM nests ML-KEM's own QROM key-indistinguishability square root
+($4\sqrt{(d+1)(\Adv^{\mathrm{cpa\text{-}kpke}} + 4q\cdot 2^{-256})}$) inside the wrap pad's O2H square root, yielding
+an $O(q \cdot (\Adv^{\mathrm{cpa\text{-}kpke}})^{1/4})$ bound that is vacuous at $q = 2^{64}$.
+
+\para{Direct reduction to $\mathrm{K\text{-}PKE}$ via chained reprogramming and windowed O2H.} Opening ML-KEM one layer
+to its standard-model inner public-key encryption scheme $\mathrm{K\text{-}PKE}$ places both ML-KEM's hash point
+$g_l = \mathrm{cn}_l \cat H(ek_l)$ and the wrap pad point $x_l = (\text{``wrap''}, \mathit{ss}_l, h, l)$ inside a
+single semi-classical O2H window and eliminates all factors in the number of openings. Let $O_0$ be the initially
+opened set, $L'$ the number of leaves outside $O_0$, $A'$ the number of atoms outside $O_0$, and $q = q_0 + q_1$
+($d = d_0 + d_1$) the pre- and post-challenge query counts (and query depths). Four hybrids yield~\eqref{eq:qrom}:
+\begin{enumerate}[leftmargin=1.6em]
+\item \emph{Seed-hash windows ($H_0 \to H_1$).} For each atom $a \notin O_0$, open a window on $\{\sigma_a\}$ from the
+  start of the game until $a$ opens, answering in-window queries with an independent oracle $O'$ and restoring $O$ when
+  the window closes (zero cost on closure because both games thereafter answer with $O$). Semi-classical
+  O2H~\cite[Theorems~1--2]{ambainis2019semiclassical} plus one GGM tree hop per path (simulated via $2q$-wise
+  independent polynomials~\cite[Theorem~6.1]{zhandry2012secure}) and the 256-bit min-entropy of the unused seed half
+  $z_a$ bound the shift by $2\sqrt{(d+1)P_{\sigma,b}}$ with
+  $P_{\sigma,b} \le 4q A'\, 2^{-256} + \sum_{a \notin O_0} \Adv^{\mathrm{tree}}_{\sigma,a,b}$.
+\item \emph{Chained challenge reprogramming ($H_1 \to H_2$).} At challenge formation, the derivation bundle
+  $\rho(K, h) = (\mathrm{cf}, \mathrm{cn}, \mathrm{bk})$ has min-entropy 256 bits from $K$; conditioned on fresh
+  $\mathrm{cn}_l$, each $g_l$ has 256 bits of min-entropy; and conditioned on fresh $\mathit{ss}_l$, each $x_l$ has 256
+  bits of min-entropy. Chaining tight adaptive reprogramming~\cite[Theorem~1]{grilo2021tight} across these $1 + 2L'$
+  positions replaces every challenge oracle value by fresh uniform randomness for the challenger and all subsequent
+  queries at additive cost $\varepsilon_{\mathrm{rep}} = (1 + 2L')(\sqrt{q_0 \cdot 2^{-256}} + q_0 \cdot 2^{-257})$,
+  turning each leaf ciphertext $c_l = \mathrm{K\text{-}PKE.Enc}(ek_l, \mathrm{cn}_l; r_l)$ into a fresh randomized
+  encryption of a uniform message.
+\item \emph{Post-challenge O2H windows ($H_2 \to H_3$).} From the challenge onward, open a window on $\{(K, h)\}$
+  (never closed) and, for each $l \notin O_0$, a window on $\{g_l, x_l\}$ that closes when leaf $l$'s atom opens. By
+  semi-classical O2H from the post-challenge state, $|{\Pr[H_2] - \Pr[H_3]}| \le 2\sqrt{(d_1+1)P_{2,b}}$. Inside
+  $H_3$, the masked shares of never-opened leaves are independent of their shares, so by secret-sharing privacy on
+  every admissible final opened set the view is independent of $K$ and one AEAD hop ($\Adv^{\mathrm{body}}$) removes
+  the challenge bit.
+\item \emph{Bounding $P_{2,b}$ via $\mathrm{K\text{-}PKE}$ IND-CPA.} Splitting the first semi-classical $\mathrm{Find}$
+  event into commuting projectors over $\{(K,h)\}$, $\{x_l\}$ and $\{g_l\}$ gives $4q_1(1 + L')\,2^{-256}$ for
+  $\{(K,h)\}$ and $\{x_l\}$ (whose keys $K$ and $\mathit{ss}_l$ are uniform while their windows remain open). For
+  $\{g_l\}$, one GGM tree hop ($\Adv^{\mathrm{tree}}_{l,b}$) makes $ek_l$ fresh, after which the two-message
+  $\mathrm{K\text{-}PKE}$ IND-CPA distinguisher receiving $(ek_l, m_0, m_1, \mathrm{Enc}(ek_l, m_\beta; r))$ holds
+  \emph{both} candidate messages $(m_0, m_1)$ and therefore implements the semi-classical membership test at
+  $m_0 \cat H(ek_l)$ coherently without measuring a random query~\cite[\S4.2]{ambainis2019semiclassical}, shifting
+  $\mathrm{Find}$ on $\{g_l\}$ to $m_1$ (independent of $c_l$, cost $4q_1\cdot 2^{-256}$, absorbed into
+  $4q_1 L'\cdot 2^{-256}$) at cost $\Adv^{\mathrm{cpa\text{-}kpke}}_{l,b}$. Summing over $b \in \{0,1\}$
+  gives~\eqref{eq:qrom}.
+\end{enumerate}
+
+\para{Recipient mode and IND-CCA decapsulation in the QROM.} Statement~\ref{stm:recipient} uses a long-lived ML-KEM-768
+recipient key that decapsulates adversarially chosen ciphertexts. Replacing the classical PRF and IND-CCA steps by
+Bindel et al.~\cite[Corollary~1 and Theorem~5]{bindel2019tighter} yields a QROM recipient-mode bound in which the body
+key PRF adds $2\sqrt{dq \cdot 2^{-256}}$ and ML-KEM-768 IND-CCA adds
+\begin{multline*}
+  2\sqrt{(d+2)\bigl(\Adv^{\mathrm{cpa\text{-}kpke}} + 8(q+1)\,2^{-256}\bigr)}
+  + 4\sqrt{dq\,2^{-256}} \\
+  {} + \bigl((4d+1)\delta + \sqrt{3\varepsilon_{\mathrm{inj}}}\bigr)(q + q_{\mathrm{dec}})
+  + 2\varepsilon_{\mathrm{inj}},
+\end{multline*}
+where $\delta = 2^{-164.8}$ is ML-KEM-768's decapsulation failure bound and $\varepsilon_{\mathrm{inj}}$ is the
+probability over $(ek, dk) \leftarrow \mathrm{KeyGen}$ that derandomized $\mathrm{K\text{-}PKE}$ fails to be injective
+on messages. Unlike $\delta$, $\varepsilon_{\mathrm{inj}}$ has no published unconditional proof for ML-KEM-768 and
+therefore enters recipient-mode QROM security as an explicit hypothesis; the seed-release theorems of
+Sections~\ref{sec:scheme}--\ref{sec:tickets} never decapsulate before release and do not depend on
+$\varepsilon_{\mathrm{inj}}$.

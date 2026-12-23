@@ -3,12 +3,12 @@
 **Title.** When May a Validator Release Its Share?
 **Subtitle.** Threshold key release on the outcome of BFT consensus
 **Author.** Ember Arlynx
-**Series and version.** Dregg Winter Workshop, Preprint v0.1.0, December 2026
+**Series and version.** Preprint v0.1.0, December 2026
 **Type.** Preprint, with a companion archive
 
 ## Abstract
 
-A BFT blockchain can hold a threshold decryption key for each future outcome and release it once that outcome is decided. We ask when a validator may publish its key share. We show that the natural rule, attaching the share to a Tendermint precommit under a key indexed by height and value, is insecure for every reconstruction threshold: in a six-round execution, an adversary controlling f of n = 3f+1 validators and the message schedule obtains every honest validator's share for a value that is never decided, although each follows the protocol. We identify two safe rules: a share may accompany a vote if the key is bound to the round and the block, the vote is the precommit, which locks the block, and the reconstruction threshold is exactly 2f+1; otherwise a validator can release after its own decision. Both rules are machine-checked in Isabelle/CryptHOL for models of Tendermint and of CometBFT's locking rule under adaptive corruption. For release after decision we reduce security to the IND-CCA security of an abstract KEM with the interface of ML-KEM: for M keys drawn by an ideal dealer, the adversary's advantage is at most M times the sum of the KEM advantage and 2^-147.
+A BFT blockchain can hold a threshold decryption key for each future outcome and release it once that outcome is decided. We ask when a validator may publish its key share. Attaching the share to a Tendermint precommit under a key indexed by height and outcome is insecure for every reconstruction threshold: in a six-round execution, an adversary controlling f of n = 3f+1 validators and the message schedule obtains every honest validator's share for an outcome that is never decided, although each follows the protocol. We identify two safe rules. First, a share may accompany a Tendermint precommit if the key is bound to the height, round and block and the reconstruction threshold is 2f+1; because a sender encrypting before consensus cannot predict the deciding round, this rule serves per-block decryption contexts unless paired with per-round layered keys, and f+1 honest precommits let the adversary reconstruct the key before any validator decides, though no conflicting block can thereafter be decided. Second, a validator can release after its own decision at any threshold above f. Both rules are machine-checked in Isabelle/CryptHOL for models of Tendermint and of CometBFT's locking rule under adaptive corruption; for M keys drawn by an ideal dealer, post-decision security reduces to M times the IND-CCA advantage of an abstract ML-KEM-interface KEM plus 2^-147.
 
 ## Keywords
 
@@ -47,5 +47,4 @@ License, version 3 (`LICENSE`).
 - The table of other protocols is argued or replayed, not proved.
 - The CometBFT model is a reading of the Go source, and the conformance tests cover the abstract model only.
 - No audit theory checks the cited theorems for oracles outside the session `Consensus_Coupling`.
-- Two comments in the archived theories (the header of `Coupled_Release.thy` and one in `Threshold_Release.thy`) still describe z as a hash of (ek, s-hat); the paper's Section 5 describes the key as it is.
 - No external review has taken place.

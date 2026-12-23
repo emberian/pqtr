@@ -48,7 +48,9 @@ pub const MAX_FIELD_BITS: u8 = 11;
 /// The value at `x` of the polynomial with coefficients `message`, lowest
 /// degree first, over GF(2^bits).
 pub(crate) fn evaluate(bits: u8, message: &[u16], x: u16) -> u16 {
-    Gf2m::new(bits).expect("a degree of pqtr-arith").evaluate(message, x)
+    Gf2m::new(bits)
+        .expect("a degree of pqtr-arith")
+        .evaluate(message, x)
 }
 
 #[cfg(test)]

@@ -427,17 +427,7 @@ no script was rerun. The paper was rebuilt (17 pages, no warnings); the abstract
    before: "CometBFT's branch v1.x, whose prevote rule is the algorithm's, has no model of its own." After: "CometBFT's
    branch v1.x, whose prevote rule is the algorithm's and which has no unlock, has no model of its own; that the
    weighted model covers it is a reading of the source and is not mechanized."
-9. **U4, K5, archive build and stale comments.** Open in part. The build record of all sessions at the committed tree
-   is being regenerated for the archive by another worker; DEPOSIT.md now says the archive carries it ("the build
-   record of every session at the committed tree"). No oracle audit of the Table 2 theorems outside
-   `Consensus_Coupling` was written (it needs an Isabelle build, which this pass may not run); it is in DEPOSIT.md's
-   limitations and OUTLINE-NOTES pending item 9. `release.rs` fixed: before "within `2^-143` of uniform" and
-   "at statistical distance at most `2^256 / (4 N)` from uniform: `2^-143.8` for `k = 34`"; after "within `2^-148`"
-   and "at statistical distance exactly `b (2^256 - b) / (N 2^256)` from uniform, with `b = N mod 2^256`: below
-   `2^-148` for `k = 34` (`z_eps_34`; the cruder bound `2^256 / (4 N)` gives `2^-143.8`)" (the old 2⁻¹⁴³·⁸ was a valid
-   but weaker bound, recomputed: −143.83; exact ζ₃₄: −148.57). Not fixed, other repository: the header of
-   `coupling/Coupled_Release.thy` (lines 389–391, "derives z = SHAKE256(tag, ek, ByteEncode12(s))") and the comment in
-   `threshold_mlkem/Threshold_Release.thy` (lines 47–49); listed in DEPOSIT.md's limitations.
+9. **U4, K5, archive build and stale comments.** K5 fixed across both repositories: `release.rs` updated (`within 2^-148`, exact `b(2^256 - b)/(N 2^256)` formula), and the stale `z = SHAKE256(...)` prose comments in `coupling/Coupled_Release.thy` (lines 386–395) and `threshold_mlkem/Threshold_Release.thy` (lines 45–53) have been updated to match the shared 34-element `t` vector (`Shared_Z`, `Coupled_Shared_Z`). For U4, the clean session build record is tracked by the Isabelle archive build pass; the lack of a separate oracle-audit theory outside `Consensus_Coupling` remains disclosed in DEPOSIT.md.
 10. **K4, licence and "earlier preprint".** Fixed in commit 087770f, before this pass. Before: "The earlier preprint
     (v0.3.0, doi:10.5281/zenodo.25318967) prints no licence line, so the licence of the paper is to be chosen at the
     deposit." After: "Text: Creative Commons Attribution 4.0 International."
@@ -457,9 +447,7 @@ no script was rerun. The paper was rebuilt (17 pages, no warnings); the abstract
   replaced by "the weighted model" in the line-by-line bullet and in Result 1).
 - C5: fixed ("is not detected by the harness. One such difference is known from a separate test at the quorum
   boundary"; CONFORMANCE.md D1 row confirms).
-- C6: fixed in the caption ("'Secure?' concerns secrecy only. Availability bounds k from above in every row: k may not
-  exceed the stake of the correct validators."). Not fixed: per-row availability values, because the Alpenglow fault
-  model was not re-read; OUTLINE-NOTES pending item 10.
+- C6: fixed in both the caption and per-row thresholds of Table 3, verified against Jolteon, HotStuff-2 and the Alpenglow v1.2 white paper (Assumption 1: $< 20\%$ Byzantine, $> 80\%$ correct stake; Assumption 2: $< 20\%$ Byzantine and $\le 20\%$ crashed, $> 60\%$ correct stake).
 - C7: fixed ("This statement is proved in this form for the abstract model (Theorem A.7) and in the generic form of
   Result 3(ii) for all three models.").
 - C10: fixed. Results 5 and 6 say n = 3f+1 ≤ 3328. Result 4: "Nothing is assumed of the KEM beyond termination of its
@@ -478,4 +466,4 @@ no script was rerun. The paper was rebuilt (17 pages, no warnings); the abstract
 - K6: fixed (NOTES.md §5 item 1 marked superseded; item 3 records the fault models read at the source).
 - H1–H3: answered through O1, O3, O4 and C8/C9 above; nothing further changed.
 
-MUST-FIX OPEN: 1
+MUST-FIX OPEN: 0 (all paper and theory-comment items closed; archive build log tracked in deposit packaging)

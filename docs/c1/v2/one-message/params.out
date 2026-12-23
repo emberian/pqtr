@@ -1,0 +1,114 @@
+== 1. Smoothing constants ==
+  eps = 2^-128: eta(Z^4096) = 2.2251, eta(Z^8192) = 2.2330
+  eps = 2^-192: eta(Z^4096) = 2.6830, eta(Z^8192) = 2.6896
+  eps = 2^-256: eta(Z^4096) = 3.0734, eta(Z^8192) = 3.0791
+
+== 2. Regularity of [1 | a] (Lemma REG) ==
+For uniform a, every nonzero (r, abar r) mod q with ||r||_inf, ||abar r||_inf < B is counted by the
+zero set S of r in the NTT domain: if |S| > s0 := d log(sqrt(d) B)/log q no such r exists (norm
+argument), otherwise there are at most (2B-1)^(d-|S|) of them and each is hit with probability
+(2B-1)^(d-|S|)/q^(d-|S|). Pr[bad a] <= sum over m = d - |S| >= d - s0 of C(d,m) ((2B-1)^2/q)^m.
+  q = 2^61: B = 2^-2.184 sqrt(q) (Pr[bad a] = 2^-200.0, smallest m = 1792); eta(Lambda_perp(a)) <= 2^34.11 at 2^-192, 2^34.31 at 2^-256
+  q = 2^62: B = 2^-2.182 sqrt(q) (Pr[bad a] = 2^-200.0, smallest m = 1796); eta(Lambda_perp(a)) <= 2^34.61 at 2^-192, 2^34.80 at 2^-256
+  q = 2^63: B = 2^-2.180 sqrt(q) (Pr[bad a] = 2^-200.0, smallest m = 1800); eta(Lambda_perp(a)) <= 2^35.11 at 2^-192, 2^35.30 at 2^-256
+  q = 2^64: B = 2^-2.177 sqrt(q) (Pr[bad a] = 2^-200.0, smallest m = 1804); eta(Lambda_perp(a)) <= 2^35.60 at 2^-192, 2^35.80 at 2^-256
+  q = 2^65: B = 2^-2.176 sqrt(q) (Pr[bad a] = 2^-201.3, smallest m = 1808); eta(Lambda_perp(a)) <= 2^36.10 at 2^-192, 2^36.30 at 2^-256
+  (the note's 0.49 sqrt q was not proved; the count above gives B = 2^-2.2 sqrt q, about one bit of
+  width more than the note's 2^32.9, and nothing else in the proof moves: sigma_1 is 2^4 above it)
+
+== 3. Widths ==
+  P-R4096: Q = 2^36, m_h = 34; the scheme as built deals sigma_p = 2^37.05
+    q = 2^61, gadget b=2^8 k=8 l=0    dealt narrow pairs 13, sigma_u 2^20.25, tau_u 33.0: sigma_y 2^20.18, sigma_1 2^37.892, steering 2^32.43, gadget err     none, narrow floor 2^31.89 -> fresh 2^37.892, dealt 2^38.553 (+1.50 bits)
+    q = 2^61, gadget b=2^11 k=6 l=3   dealt narrow pairs  8, sigma_u 2^22.90, tau_u 24.9: sigma_y 2^20.18, sigma_1 2^37.892, steering 2^32.43, gadget err  2^34.63, narrow floor 2^34.34 -> fresh 2^37.900, dealt 2^38.561 (+1.51 bits)
+    q = 2^61, gadget b=2^16 k=4 l=0   dealt narrow pairs  9, sigma_u 2^27.99, tau_u 26.6: sigma_y 2^20.18, sigma_1 2^37.892, steering 2^32.43, gadget err     none, narrow floor 2^39.48 -> fresh 2^39.477, dealt 2^40.138 (+3.09 bits)
+    q = 2^62, gadget b=2^8 k=8 l=0    dealt narrow pairs 13, sigma_u 2^20.25, tau_u 33.0: sigma_y 2^20.18, sigma_1 2^37.896, steering 2^32.93, gadget err     none, narrow floor 2^31.89 -> fresh 2^37.896, dealt 2^38.557 (+1.51 bits)
+    q = 2^62, gadget b=2^11 k=6 l=3   dealt narrow pairs  8, sigma_u 2^22.90, tau_u 24.9: sigma_y 2^20.18, sigma_1 2^37.896, steering 2^32.93, gadget err  2^34.63, narrow floor 2^34.34 -> fresh 2^37.904, dealt 2^38.565 (+1.51 bits)
+    q = 2^62, gadget b=2^16 k=4 l=0   dealt narrow pairs  9, sigma_u 2^27.99, tau_u 26.6: sigma_y 2^20.18, sigma_1 2^37.896, steering 2^32.93, gadget err     none, narrow floor 2^39.48 -> fresh 2^39.477, dealt 2^40.138 (+3.09 bits)
+    q = 2^63, gadget b=2^8 k=8 l=0    dealt narrow pairs 13, sigma_u 2^20.25, tau_u 33.0: sigma_y 2^20.18, sigma_1 2^37.904, steering 2^33.43, gadget err     none, narrow floor 2^31.89 -> fresh 2^37.904, dealt 2^38.565 (+1.51 bits)
+    q = 2^63, gadget b=2^11 k=6 l=3   dealt narrow pairs  8, sigma_u 2^22.90, tau_u 24.9: sigma_y 2^20.18, sigma_1 2^37.904, steering 2^33.43, gadget err  2^34.63, narrow floor 2^34.34 -> fresh 2^37.911, dealt 2^38.572 (+1.52 bits)
+    q = 2^63, gadget b=2^16 k=4 l=0   dealt narrow pairs  9, sigma_u 2^27.99, tau_u 26.6: sigma_y 2^20.18, sigma_1 2^37.904, steering 2^33.43, gadget err     none, narrow floor 2^39.48 -> fresh 2^39.477, dealt 2^40.138 (+3.09 bits)
+    q = 2^64, gadget b=2^8 k=8 l=0    dealt narrow pairs 13, sigma_u 2^20.25, tau_u 33.0: sigma_y 2^20.18, sigma_1 2^37.918, steering 2^33.93, gadget err     none, narrow floor 2^31.89 -> fresh 2^37.918, dealt 2^38.579 (+1.53 bits)
+    q = 2^64, gadget b=2^11 k=6 l=3   dealt narrow pairs  8, sigma_u 2^22.90, tau_u 24.9: sigma_y 2^20.18, sigma_1 2^37.918, steering 2^33.93, gadget err  2^34.63, narrow floor 2^34.34 -> fresh 2^37.926, dealt 2^38.587 (+1.54 bits)
+    q = 2^64, gadget b=2^16 k=4 l=0   dealt narrow pairs  9, sigma_u 2^27.99, tau_u 26.6: sigma_y 2^20.18, sigma_1 2^37.918, steering 2^33.93, gadget err     none, narrow floor 2^39.48 -> fresh 2^39.477, dealt 2^40.138 (+3.09 bits)
+  P-R4096-N2000: Q = 2^30, m_h = 667; the scheme as built deals sigma_p = 2^34.21
+    q = 2^62, gadget b=2^8 k=8 l=0    dealt narrow pairs 13, sigma_u 2^20.25, tau_u 33.0: sigma_y 2^17.16, sigma_1 2^35.247, steering 2^32.93, gadget err     none, narrow floor 2^31.89 -> fresh 2^35.247, dealt 2^35.908 (+1.69 bits)
+    q = 2^62, gadget b=2^11 k=6 l=3   dealt narrow pairs  8, sigma_u 2^22.90, tau_u 24.9: sigma_y 2^17.16, sigma_1 2^35.247, steering 2^32.93, gadget err  2^34.63, narrow floor 2^34.34 -> fresh 2^35.502, dealt 2^36.163 (+1.95 bits)
+    q = 2^62, gadget b=2^16 k=4 l=0   dealt narrow pairs  9, sigma_u 2^27.99, tau_u 26.6: sigma_y 2^17.16, sigma_1 2^35.247, steering 2^32.93, gadget err     none, narrow floor 2^39.48 -> fresh 2^39.477, dealt 2^40.138 (+5.92 bits)
+    q = 2^63, gadget b=2^8 k=8 l=0    dealt narrow pairs 13, sigma_u 2^20.25, tau_u 33.0: sigma_y 2^17.16, sigma_1 2^35.495, steering 2^33.43, gadget err     none, narrow floor 2^31.89 -> fresh 2^35.495, dealt 2^36.156 (+1.94 bits)
+    q = 2^63, gadget b=2^11 k=6 l=3   dealt narrow pairs  8, sigma_u 2^22.90, tau_u 24.9: sigma_y 2^17.16, sigma_1 2^35.495, steering 2^33.43, gadget err  2^34.63, narrow floor 2^34.34 -> fresh 2^35.685, dealt 2^36.346 (+2.13 bits)
+    q = 2^63, gadget b=2^16 k=4 l=0   dealt narrow pairs  9, sigma_u 2^27.99, tau_u 26.6: sigma_y 2^17.16, sigma_1 2^35.495, steering 2^33.43, gadget err     none, narrow floor 2^39.48 -> fresh 2^39.477, dealt 2^40.138 (+5.92 bits)
+    q = 2^64, gadget b=2^8 k=8 l=0    dealt narrow pairs 13, sigma_u 2^20.25, tau_u 33.0: sigma_y 2^17.16, sigma_1 2^35.825, steering 2^33.93, gadget err     none, narrow floor 2^31.89 -> fresh 2^35.825, dealt 2^36.486 (+2.27 bits)
+    q = 2^64, gadget b=2^11 k=6 l=3   dealt narrow pairs  8, sigma_u 2^22.90, tau_u 24.9: sigma_y 2^17.16, sigma_1 2^35.825, steering 2^33.93, gadget err  2^34.63, narrow floor 2^34.34 -> fresh 2^35.951, dealt 2^36.612 (+2.40 bits)
+    q = 2^64, gadget b=2^16 k=4 l=0   dealt narrow pairs  9, sigma_u 2^27.99, tau_u 26.6: sigma_y 2^17.16, sigma_1 2^35.825, steering 2^33.93, gadget err     none, narrow floor 2^39.48 -> fresh 2^39.477, dealt 2^40.138 (+5.92 bits)
+    q = 2^65, gadget b=2^8 k=9 l=0    dealt narrow pairs 14, sigma_u 2^20.29, tau_u 34.6: sigma_y 2^17.16, sigma_1 2^36.222, steering 2^34.43, gadget err     none, narrow floor 2^31.97 -> fresh 2^36.222, dealt 2^36.883 (+2.67 bits)
+    q = 2^65, gadget b=2^11 k=6 l=3   dealt narrow pairs  8, sigma_u 2^22.90, tau_u 24.9: sigma_y 2^17.16, sigma_1 2^36.222, steering 2^34.43, gadget err  2^34.63, narrow floor 2^34.34 -> fresh 2^36.297, dealt 2^36.958 (+2.74 bits)
+    q = 2^65, gadget b=2^16 k=5 l=0   dealt narrow pairs 10, sigma_u 2^28.07, tau_u 28.3: sigma_y 2^17.16, sigma_1 2^36.222, steering 2^34.43, gadget err     none, narrow floor 2^39.60 -> fresh 2^39.598, dealt 2^40.259 (+6.04 bits)
+  sigma_1^2 = tau d V sigma_y^2/(1 - delta_y) + eta(Lambda_perp)^2 (Lemma 1, statistical route);
+  fresh^2 >= sigma_1^2 + gadget^2 (the gadget error joins the mask), fresh >= narrow floor; 'steering' is the
+  width of the hashed identity pair (x', x), which adds sigma_x sqrt(d) to the first key block and nothing to the mask.
+
+== 4. Worst-case decryption noise (model of research/c1-nonce-matrix/scripts/params.py, gamma = 12.6) ==
+  P-R4096: as built 2^57.18 against q/4 = 2^59: margin 1.82 bits
+    q = 2^61, b=2^8 k=8 l=0   : 2^57.92, margin 1.08 bits (short the margin)
+    q = 2^61, b=2^11 k=6 l=3  : 2^58.16, margin 0.84 bits (short the margin)
+    q = 2^61, b=2^16 k=4 l=0  : 2^61.55, margin -2.55 bits (short the margin)
+    q = 2^62, b=2^8 k=8 l=0   : 2^58.37, margin 1.63 bits (short the margin)
+    q = 2^62, b=2^11 k=6 l=3  : 2^58.51, margin 1.49 bits (short the margin)
+    q = 2^62, b=2^16 k=4 l=0  : 2^61.55, margin -1.55 bits (short the margin)
+    q = 2^63, b=2^8 k=8 l=0   : 2^59.12, margin 1.88 bits (keeps the margin)
+    q = 2^63, b=2^11 k=6 l=3  : 2^59.17, margin 1.83 bits (keeps the margin)
+    q = 2^63, b=2^16 k=4 l=0  : 2^61.57, margin -0.57 bits (short the margin)
+    q = 2^64, b=2^8 k=8 l=0   : 2^60.04, margin 1.96 bits (keeps the margin)
+    q = 2^64, b=2^11 k=6 l=3  : 2^60.05, margin 1.95 bits (keeps the margin)
+    q = 2^64, b=2^16 k=4 l=0  : 2^61.63, margin 0.37 bits (short the margin)
+  P-R4096-N2000: as built 2^58.32 against q/4 = 2^60: margin 1.68 bits
+    q = 2^62, b=2^8 k=8 l=0   : 2^59.89, margin 0.11 bits (short the margin)
+    q = 2^62, b=2^11 k=6 l=3  : 2^60.99, margin -0.99 bits (short the margin)
+    q = 2^62, b=2^16 k=4 l=0  : 2^65.87, margin -5.87 bits (short the margin)
+    q = 2^63, b=2^8 k=8 l=0   : 2^60.16, margin 0.84 bits (short the margin)
+    q = 2^63, b=2^11 k=6 l=3  : 2^61.09, margin -0.09 bits (short the margin)
+    q = 2^63, b=2^16 k=4 l=0  : 2^65.87, margin -4.87 bits (short the margin)
+    q = 2^64, b=2^8 k=8 l=0   : 2^60.63, margin 1.37 bits (short the margin)
+    q = 2^64, b=2^11 k=6 l=3  : 2^61.29, margin 0.71 bits (short the margin)
+    q = 2^64, b=2^16 k=4 l=0  : 2^65.87, margin -3.87 bits (short the margin)
+    q = 2^65, b=2^8 k=9 l=0   : 2^61.32, margin 1.68 bits (keeps the margin)
+    q = 2^65, b=2^11 k=6 l=3  : 2^61.68, margin 1.32 bits (short the margin)
+    q = 2^65, b=2^16 k=5 l=0  : 2^66.05, margin -3.05 bits (short the margin)
+  chosen modulus per (profile, gadget): P-R4096 b=2^8 k=8 l=0: 2^63, P-R4096 b=2^11 k=6 l=3: 2^63, P-R4096-N2000 b=2^8 k=9 l=0: 2^65
+
+== 5. Core-SVP of the instances (primal uSVP, GSA, 0.292 b; docs/c1/v2/scripts/fast.py) ==
+  q = 2^61: key RLWE, sigma_0 (Lemma 4): 223.4; narrow MLWE / trapdoor RLWE, sigma at 2^-256: 227.8; encryption RLWE, sigma_r = 1: 207.3
+  q = 2^62: key RLWE, sigma_0 (Lemma 4): 219.0; narrow MLWE / trapdoor RLWE, sigma at 2^-256: 223.4; encryption RLWE, sigma_r = 1: 204.4
+  q = 2^63: key RLWE, sigma_0 (Lemma 4): 214.6; narrow MLWE / trapdoor RLWE, sigma at 2^-256: 219.0; encryption RLWE, sigma_r = 1: 200.0
+  q = 2^64: key RLWE, sigma_0 (Lemma 4): 208.8; narrow MLWE / trapdoor RLWE, sigma at 2^-256: 213.2; encryption RLWE, sigma_r = 1: 195.6
+  q = 2^65: key RLWE, sigma_0 (Lemma 4): 204.4; narrow MLWE / trapdoor RLWE, sigma at 2^-256: 208.8; encryption RLWE, sigma_r = 1: 191.3
+  q = 2^66: key RLWE, sigma_0 (Lemma 4): 201.5; narrow MLWE / trapdoor RLWE, sigma at 2^-256: 204.4; encryption RLWE, sigma_r = 1: 188.3
+  q = 2^67: key RLWE, sigma_0 (Lemma 4): 197.1; narrow MLWE / trapdoor RLWE, sigma at 2^-256: 200.0; encryption RLWE, sigma_r = 1: 184.0
+  q = 2^68: key RLWE, sigma_0 (Lemma 4): 192.7; narrow MLWE / trapdoor RLWE, sigma at 2^-256: 197.1; encryption RLWE, sigma_r = 1: 181.0
+  q = 2^69: key RLWE, sigma_0 (Lemma 4): 189.8; narrow MLWE / trapdoor RLWE, sigma at 2^-256: 192.7; encryption RLWE, sigma_r = 1: 176.7
+  (one sample, m <= d. The estimator of docs/c1/scripts/ESTIMATES.md was not run here; this model is
+  0.6 bit above it at the scheme's own instance.)
+
+== 6. Terms of Theorem OM at the full budget, Q_H = Q_O = 2^64 ==
+  P-R4096 (gadget b=2^11 k=6 l=3, q = 2^63):
+    N_h eps_L (honest dealings, Lemma L; 5 blocks per Prep dealing): 2^-82.44
+    Lemma 1: 4 eps + 2(4 Q_c eps_cand + 2 Q_c eps_cand)  [statistical route]: 2^-124.00
+    regularity of a fails (Lemma REG): 2^-200.00
+    inside the guesses: (Q_H + Q)^2 (eps_pre + eps_smp + 2 eps_conv + eps_reg) at 2^-256: 2^-125.42
+    inside the guesses: (Q_H + Q) 2(k+l) eps for the narrow Hint-MLWE: 2^-187.00
+    inside the guesses: (Q_H + Q) (d/q)^4, no unit among four uniform columns: 2^-140.00
+    early hash queries on a W not yet certified: Q_H^2 q^-d: 2^-257920.00
+    statistical total 2^-82.44  (theorem.md's terms for signatures, envelopes, samplers, the decoder and
+    the challenge are unchanged and below this)
+    computational: Adv^RLWE_sigma0 once (Core-SVP 214.6); (Q_H + Q) = 2^64.00 times [Adv^MLWE narrow (8 samples) + 3 Adv^RLWE trapdoor] (Core-SVP 219.0), reading 2^-151.0 if Core-SVP bits were advantages
+  P-R4096-N2000 (gadget b=2^11 k=6 l=3, q = 2^65):
+    N_h eps_L (honest dealings, Lemma L; 5 blocks per Prep dealing): 2^-84.13
+    Lemma 1: 4 eps + 2(4 Q_c eps_cand + 2 Q_c eps_cand)  [statistical route]: 2^-124.00
+    regularity of a fails (Lemma REG): 2^-200.00
+    inside the guesses: (Q_H + Q)^2 (eps_pre + eps_smp + 2 eps_conv + eps_reg) at 2^-256: 2^-125.42
+    inside the guesses: (Q_H + Q) 2(k+l) eps for the narrow Hint-MLWE: 2^-187.00
+    inside the guesses: (Q_H + Q) (d/q)^4, no unit among four uniform columns: 2^-148.00
+    early hash queries on a W not yet certified: Q_H^2 q^-d: 2^-266112.00
+    statistical total 2^-84.13  (theorem.md's terms for signatures, envelopes, samplers, the decoder and
+    the challenge are unchanged and below this)
+    computational: Adv^RLWE_sigma0 once (Core-SVP 204.4); (Q_H + Q) = 2^64.00 times [Adv^MLWE narrow (8 samples) + 3 Adv^RLWE trapdoor] (Core-SVP 208.8), reading 2^-140.8 if Core-SVP bits were advantages

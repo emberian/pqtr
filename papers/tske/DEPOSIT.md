@@ -3,7 +3,7 @@
 **Title.** Slot Keys That 2f Validators Cannot Read
 **Subtitle.** Linear key generation for Module-LWE slot keys at Shamir degree 2f
 **Author.** Ember Arlynx
-**Series and version.** Dregg Winter Workshop, Preprint v0.1.0, December 2026
+**Series and version.** Preprint v0.1.0, December 2026
 **Type.** Preprint, with a companion archive
 
 ## Abstract

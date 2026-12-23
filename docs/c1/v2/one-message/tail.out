@@ -1,0 +1,45 @@
+== 1. Largest provable threshold (event lambda_min < theta has per-session probability <= 2^-128) ==
+    h    k  log2 theta  fresh width / sigma_dealer (log2)  typical (sqrt h - sqrt k)^2
+   34    2      -12.75                              -6.88                         19.5
+   34    4      -18.50                              -9.75                         14.7
+   50    2       -6.75                              -3.88                         32.0
+   50    4      -10.25                              -5.62                         25.7
+   50    8      -18.00                              -9.50                         18.0
+   67    2       -3.50                              -2.25                         45.8
+   67    4       -6.25                              -3.62                         38.3
+   67    8      -11.00                              -6.00                         28.7
+   67   16        none
+  100    4       -2.50                              -1.75                         64.0
+  100    8       -5.75                              -3.38                         51.4
+  100   16      -12.50                              -6.75                         36.0
+  100   24      -24.25                             -12.62                         26.0
+  667   64       -4.00                              -2.50                        317.8
+  667  150      -18.50                              -9.75                        184.4
+  667  250        none
+ 1334  150       -5.50                              -3.25                        589.3
+ 1334  300      -20.00                             -10.50                        368.8
+ 1334  500        none
+
+== 2. Yield and cost per pool ==
+A session's fresh width per output is sqrt(theta/2) sigma' where sigma' is one dealer's fresh width, so
+the dealt width grows by 0.5 log2(2/theta) bits when theta < 2, and the modulus by the same (section 4 of
+params.out: noise is linear in the dealt width). Dealing bytes per pool = dealers per session / k times one
+dealer's bytes. Relative to today's pool (67 dealers at n = 100, 1333 at n = 2000, one output).
+  n = 100, committee of 67, h >= 34, k =   2: +6.88 bits of width and modulus; dealing per pool 0.556 of today's (a factor 1.8)
+  n = 100, committee of 67, h >= 34, k =   4: +9.75 bits of width and modulus; dealing per pool 0.290 of today's (a factor 3.4)
+  n = 100, all 100 deal, h >= 50, k =   2: +3.88 bits of width and modulus; dealing per pool 0.794 of today's (a factor 1.3)
+  n = 100, all 100 deal, h >= 50, k =   4: +5.62 bits of width and modulus; dealing per pool 0.408 of today's (a factor 2.5)
+  n = 100, all 100 deal, h >= 50, k =   8: +9.50 bits of width and modulus; dealing per pool 0.216 of today's (a factor 4.6)
+  n = 100, all 100 deal, h >= 67, k =   2: +2.25 bits of width and modulus; dealing per pool 0.774 of today's (a factor 1.3)
+  n = 100, all 100 deal, h >= 67, k =   4: +3.62 bits of width and modulus; dealing per pool 0.395 of today's (a factor 2.5)
+  n = 100, all 100 deal, h >= 67, k =   8: +6.00 bits of width and modulus; dealing per pool 0.205 of today's (a factor 4.9)
+  n = 2000, committee of 1333, h >= 667, k =  64: +2.50 bits of width and modulus; dealing per pool 0.016 of today's (a factor 61.5)
+  n = 2000, committee of 1333, h >= 667, k = 150: +9.75 bits of width and modulus; dealing per pool 0.008 of today's (a factor 129.6)
+  n = 2000, all 2000 deal, h >= 1334, k = 150: +3.25 bits of width and modulus; dealing per pool 0.011 of today's (a factor 95.0)
+  n = 2000, all 2000 deal, h >= 1334, k = 300: +10.50 bits of width and modulus; dealing per pool 0.006 of today's (a factor 171.0)
+
+== 3. Monte Carlo (numpy; 256 of the 2048 embeddings, 40 draws) ==
+  h = 34, k = 4: least eigenvalue seen 10.51; proved threshold 2^-18.50
+  h = 67, k = 8: least eigenvalue seen 25.89; proved threshold 2^-11.00
+  h = 100, k = 16: least eigenvalue seen 30.26; proved threshold 2^-12.50
+  h = 667, k = 150: least eigenvalue seen 181.28; proved threshold 2^-18.50

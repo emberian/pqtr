@@ -10,39 +10,58 @@ Scripts: `docs/c1/v2/usable/sizes.py` (counts and sizes, output `sizes.out`) and
 
 ## 0. The answer in brief
 
-**Release to the claimant (§1).** The claimant R deals, for each attempt of its claim, a fresh one-time pad
-E ∈ R_q as a degree-f sharing among the seats. A seat posts ζ′_i = (z1_i + E(α_i), z3_i) in place of
-ζ_i = (z1_i, z3_i). Everything that was public stays public and is decoded and checked by anyone exactly as
-today: the padded shares lie on one polynomial of degree f, a padded share off it is evidence against its
-signer, and the decoded value is Y(0) = (z1 + E(0), z3), a key with its z1 under a one-time pad that only R can
-remove. The syndrome w, the echo, the release budget and one release per pool are unchanged. For committees
-with C(n, f) ≤ 128 (n = 4 and n = 7 among them) R's pad costs 6.1 kB (n = 4) or 20.2 kB (n = 7) per claim of
-three attempts, by replicated pseudorandom sharing; for larger committees R deals the pad with the masked
-combinations of the dealing proof, 31.7 kB per seat per attempt. Encrypting the shares to R's ML-KEM key
-loses attribution (§1.2), and a pad derived from a long-term committee secret is broken (§1.3 (C)).
+**Release to the claimant (§1).** Two designs are specified, both advancing the gate's incarnation counter `k`
+at **claim approval** rather than completion (*the record must move no later than the first moment at which any
+party could hold the key*, closing stealth key extraction without advancing `k`, finding `C1-2`) and charging
+retries per attempt:
+- **Mode E (recommended at every committee size `n`, §1.3):** The claim carries one fresh ML-KEM-768
+  encapsulation key `ek_R` (`1.2 kB` once per claim, vs `63.6 MiB` per attempt of claimant-dealt pads at
+  `n = 2000`), bound into `rb` in the gate's witness. Each seat seals its key share `ζ_i` to `ek_R` and signs
+  the ciphertext with the request tuple. R decapsulates, decodes with up to `f` errors and erasures, and sweeps
+  the spend-key / escrow note (§0.1). If any seat sent a wrong share and R wants it blamed, R publishes `dk_R`
+  for that single already-swept claim so everyone opens the signed ciphertexts and checks them against the
+  certified polynomial. Mode E cannot burn pools on unreadable pads and has no pad to reuse across pools.
+- **Claimant-dealt one-time pads (modes P and D, §1.4):** When immediate blame without revealing an unswept
+  key is required, R deals a fresh degree-`f` pad `E ∈ R_q` (`6.1 kB` at `n = 4`, `20.2 kB` at `n = 7` via
+  mode P; `3.10 MiB` at `n = 100`, `63.6 MiB` at `n = 2000` per attempt via mode D), enters the assignment
+  queue only after `n − f` `PadOk(claim)` messages (preventing garbage envelopes from burning pools), and each
+  seat posts `ζ′_i = (z1_i + E(α_i), z3_i)` while durably keying its lock/echo by `(request, attempt)` and
+  erasing the used pad share (preventing a forked board from adding one pad to two pools).
 
-**Adaptive corruption (§2).** (a) For n = 4, f = 1 and n = 7, f = 2 the static theorem gives adaptive security
-with a factor C(n, f) = 4 and 21, for the code as built, with nothing erased. (b) For every n, in particular
-n = 100 and n = 2000, adaptive security holds with the static bound and no factor (the new statistical terms
-are below 2^-139), for the protocol with five changes: dealing randomness that is fresh and erased after
-round 1, envelope keys that the dealer can no longer derive after round 3, a hash-based envelope cipher,
-per-receiver key commitments in the header (32 n bytes), and one new complaint kind (no new round). Without
-the dealer-side erasure, the proof breaks at the Hint-RLWE step (§2.4), although no attack is known.
+**Adaptive corruption without erasures (§2, `Lemma X` & `Theorem A-large′`).** (a) For `n = 4, f = 1` and
+`n = 7, f = 2`, the static theorem gives adaptive security with factor `C(n, f) = 4` and `21` (`Theorem A-small`).
+(b) **At every committee size `n` (in particular `n = 100` and `n = 2000`), full adaptive security holds with
+the static bound and no guessing factor, *without* assuming secure erasure of dealing randomness or envelope
+ratchets (`Lemma X` and `Theorem A-large′`, §2.3–2.4)**, requiring only the hash-based envelope DEM (`E3`),
+per-receiver key commitments (`E4`, `32 n` bytes), and the `KeyMismatch` complaint (`E5`). Because a dealing's
+header is statistically independent of its fresh part (`theorem.md` Lemma L) and public protocol messages
+depend only on sums over qualified dealers, unrevealed honest fresh parts are exchangeable given their sum: a
+simulator holding `m − r` prepared Gaussian draws and an unknown sum `U` of `r` draws hands over the `k`-th
+prepared draw upon the `k`-th adaptive dealer corruption, re-designating lazily without erasing anything. The
+dealer-side randomness erasure (`E1`) and `pqtr_core::durable` ratchet erasure (`E2`) remain valuable as
+**defense-in-depth** (and `E1` becomes load-bearing if multi-pool-per-session monomial mixing, `horizon/06
+§A6.2`, is adopted), while only the `Lock`, echo, and pool-consumption records are safety-critical durable state.
 
-**The board (§3).** Solana serves as an ordered log: a program that appends signed records and stores their
-data, and a state function that every seat evaluates over the records of finalized slots only. With four
-guards kept by every seat (one record per session, one identity per pool, one echo per pool *and per
-assignment number*, an echo on the DKG record before vk) and a rule to stop on a contradiction, secrecy, one
-release per pool and the budget hold **whatever the chain does**. Agreement and liveness of the chain are needed for liveness only.
+**The board and the pre-`ω` `Lock` (§3).** Solana (or any untrusted log / third-party RPC) serves as an
+ordered board evaluated over finalized slots. On a forked or inconsistent board, two honest seats shown two
+identities `id₁, id₂` for one pool `σ` before `ω` would reveal two syndromes `w₁, w₂`, letting an adversary
+solve `p₃ = (w₁ − w₂)/(h₁ − h₂)` and `w₀₁ = p₀ + a·p₁` and grind `J` candidate identities to steer the
+challenge norm `|c₀(ζ)|²` by `≈ ln J` (breaking the `Theorem B` item 5 Hint-RLWE bound, and provably
+impossible to repair black-box without an extra round by `theorem.md` Theorem 2′). Adding **`G6`: a durable
+signed `Lock(σ, u, request, attempt, record_digest)`** requiring `n − f` matching `Lock`s before any honest
+seat sends `ω` (one signed digest per seat, zero extra cost when the log is the committee's own BFT consensus)
+ensures at most one syndrome per pool on every board, closes one-pad-on-two-pools via its `(request, attempt)`
+key, and restores `Theorem B` item 5 in full.
 
 | Statement | Status |
 |---|---|
-| Theorem P (secrecy with claims; static) | proved here, on `theorem.md` Theorem 1 |
-| Proposition P-rob (padded release is robust and attributable) | proved here |
+| Theorem P (secrecy with claims, incl. `CorruptRecipient` `Hyb6′` repair; Mode E & pads) | proved here (§1.5–1.6), on `theorem.md` Theorem 1 |
+| Proposition P-rob (padded / Mode E release is robust and attributable) | proved here |
 | Proposition P-dec (the claimant's decryptions of ciphertexts of the adversary's choice) | proved here |
 | Theorem A-small (adaptive, factor C(n, f); code as built) | proved here |
-| Theorem A-large (adaptive, no factor; protocol with changes E1 to E5) | proved here |
-| Theorem B (safety on any board; liveness on Solana) | proved here |
+| Lemma X & Theorem A-large′ (adaptive at every n, **nothing erased**; changes E3–E5) | proved here (§2.3–2.4; `docs/reeval/lattice-tier.md` §2) |
+| Theorem A-large (adaptive with E1–E2 erasure as defense-in-depth) | proved here (§2.4–2.5) |
+| Theorem B (safety & exact secrecy bounds on any board, with pre-`ω` `Lock` G6) | proved here (§3.5; `docs/reeval/lattice-tier.md` §3) |
 | Machine-checked parts | none new; §2.7 says what `C1_Pool` and `mpc_adaptive` already cover |
 
 ## 0.1 What the first use does today [READ]
@@ -105,61 +124,80 @@ z0_i + a·z1_i + h_id·z3_i = ω_i + c0·vk_i (full format). For every (δ1, δ3
 Evidence that a share is wrong must therefore show it is off the polynomial of the others (`OffPolynomial`),
 and such evidence contains 2f + 1 values on the polynomial, f + 1 of them honest.
 
-## 1.3 The candidates
+## 1.3 The candidates, and why Mode E is recommended at every `n`
 
-**(A) Shares encrypted to R's ML-KEM key.** Seat i posts ct_i = Encaps(ek_R), body_i = DEM(K_i, ζ_i).
-- *Robustness:* R decapsulates and decodes privately with up to f errors and erasures. Holds.
-- *Who can verify what:* R can show what a seat sent by revealing the encapsulation message m_i (anyone
-  recomputes ML-KEM.Encaps_internal(ek_R, m_i) = ct_i and the DEM), so a seat is bound to its ciphertext.
-  To show that the revealed share is wrong, R must publish a certificate of the polynomial, which by
-  Lemma 1.1 publishes the key. A seat that sends a ciphertext that is not an encapsulation of any m leaves R
-  with nothing it can reveal. Lemma 1.2 rules out a check against public values.
-- *R colluding with f seats* gains nothing beyond the key: their joint view is the view of the public release.
-- *Fate: rejected.* It keeps K1, K3 to K6, and gives K2 only at the price of the claimant's key and not for a
-  malformed ciphertext.
+**(A / Mode E) Shares encrypted to R's fresh per-claim ML-KEM-768 key (recommended at every `n`).**
+The claim carries one fresh ML-KEM-768 encapsulation key `ek_R` (`1,184 B`), bound into the recipient binding
+`rb` that the gate's witness certifies. Seat `i` seals `ζ_i = (z1_i, z3_i)` under `ek_R` using the hash-based
+DEM, signs `(request, attempt, σ, u, id, D, ct_i, body_i)`, and delivers it to R:
+- *Robustness:* R decapsulates with `dk_R` and decodes privately with up to `f` errors and erasures. Holds.
+- *Attribution after sweep:* By Lemma 1.1 and Lemma 1.2, proving publicly that a share is off the polynomial
+  reveals `Z(0)`. In the primary escrow / spend-key workflow (§0.1), R sweeps the note immediately upon
+  recovering `(z1, z3)`, after which the single-incarnation identity key protects nothing further. If any seat
+  sent a malformed encapsulation or an off-polynomial share and R wishes to convict that seat, R simply
+  publishes `dk_R` (bound to its deterministic `keygen` seed) for that one claim: anyone opens all signed
+  ciphertexts and checks them against the certified polynomial identically to a public release.
+- *Structural advantages over claimant-dealt pads:*
 
-**(B) Blinded extraction.** The response is linear: F_id·(z̄ + e) = t + F_id·e.
-- *A short mask e:* the posted z̄ + e is a short preimage of t + F_id·e, which anyone could check if R
-  published F_id·e. It is a noisier hint on (s′, s) and hides z̄ only if e is at least as wide as z̄, whose
-  norm bound is B_z = 2^54.4; at that width the posted vector is not short and the check means nothing.
-- *A uniform pad, shared at degree f:* the seats add shares of a uniform E ∈ R_q to z1_i. The padded shares
-  are a codeword again (K1, K2 unchanged), and Y(0) = (z1 + E(0), z3) hides z1 by a one-time pad. What is
-  leaked: w, c0 and z3 = p3, all functions of the pool's masks and of t, with no s in them.
-- *Why z3 needs no pad:* s enters the key only through z1 = p1 + s·c0 (and z0, which the combiner rebuilds
-  from z1). Once z1 is padded, everything the adversary sees of the attempt is a function of the masks, which
-  the simulator samples itself; no lattice statement is needed for it (§1.6). Decryption needs z1, so z3 alone
-  is useless to anyone else.
-- *Fate: chosen.* §1.4 gives the protocol.
+| Property | Claimant-dealt pad (Modes P / D, §1.4) | **Mode E** (`ek_R` per claim) |
+|---|---|---|
+| Claimant upload, per attempt | `6.1 kB` (`n = 4`) to **`63.6 MiB`** (`n = 2000`) | **`1.2 kB` once per claim** (independent of `n`) |
+| Unservable claim burning pools | Possible unless gated by `n − f` `PadOk` (§1.4.4) | **Impossible:** R sends no shares for seats to verify |
+| One pad added to two pools on a forked board | Possible without `(request, attempt)` Lock + pad erasure | **Impossible:** no pad exists |
+| Public blame for a bad share | Immediate, while keeping `(z1, z3)` hidden | At R's choice after sweeping the note |
+| Stealth extraction without advancing `k` (`C1-2`) | Closed by approve-time incarnation advance (Rule 1) | Closed by approve-time incarnation advance (Rule 1) |
+
+- *Fate: **recommended default at every committee size `n`.***
+
+**(B) Blinded extraction via claimant-dealt one-time pads (Modes P and D, retained when pre-sweep blame is required).**
+The response is linear: `F_id·(z̄ + e) = t + F_id·e`.
+- *A short mask `e`:* a noisier hint on `(s′, s)` that hides `z̄` only if wider than `B_z = 2^54.4`, destroying
+  the shortness check.
+- *A uniform degree-`f` pad `E ∈ R_q`:* seats add `E(α_i)` to `z1_i` (keeping `z3_i = [p3]_i` unpadded, since
+  `s` enters only through `z1 = p1 + s·c0`). The padded shares form a degree-`f` codeword decoded in public to
+  `Y(0) = (z1 + E(0), z3)`. To prevent three protocol attacks (`docs/reeval/lattice-tier.md` §1.1) — (a) a
+  corrupt claimant holding one seat sending `2f` good pad envelopes and 1 bad one to interpolate `z1` privately
+  while letting the claim lapse so incarnation `k` never advances (`C1-2`), (b) garbage envelopes burning `K`
+  pools, and (c) a forked board assigning one `(claim, attempt)` to two pools `σ, σ′` so an honest seat leaks
+  `(p1 − p1′) + s·(c0 − c0′)` — §1.4 enforces four mandatory rules:
+  1. **Approve-time incarnation advance:** `k` advances the moment a claim is *approved*, before any seat acts.
+  2. **`PadOk` quorum (pad modes):** a pad-mode claim enters the pool queue only after `n − f` `PadOk(claim)`
+     records (`PadRefused` is deleted).
+  3. **`(request, attempt)` Lock & durable pad erasure:** `Lock` (§3.5) and echo records are keyed by `(σ, u,
+     (request, attempt))`, and a seat durably erases `E_a(α_i)` when recording its echo.
+  4. **Paid retries:** retries are requested and paid per attempt rather than bundling `K` free pools per fee.
 
 **(C) A key posted under an encryption that committee and recipient jointly remove.**
-- If the pad is derived from a long-term committee secret k and R's key (pad share [k]_i·pk_R, so the pads
-  lie on K(X)·pk_R): a corrupt recipient with pk_R = 1 is given z̄ legitimately and reads k = Y(0) − z̄; every
-  later pad k·pk_R is then known. *Counterexample, rejected.*
-- If the pad is dealt by the committee in the pools, its value must reach R, which is (A) for the pad.
-- If each seat pads with a key it shares with R alone (XOF of a per-seat KEM secret), the padded shares are
-  not a codeword: robust decoding and attribution happen at R only, as in (A).
-- *Fate:* the only form that keeps K2 is (B) with the pad dealt by R.
+- If the pad is derived from a long-term committee secret `k` and R's key (`[k]_i·pk_R`), a corrupt recipient
+  with `pk_R = 1` recovers `k = Y(0) − z̄` and breaks every future pad. *Rejected.*
 
 ## 1.4 The protocol
 
 ### 1.4.1 Identities, keys and the claim
 
-- **Identity of a claim:** id = "c1v2/claim:" ‖ chain_id ‖ epoch ‖ gate_id ‖ k (little-endian u64s, 32-byte
-  gate_id), where k is the *incarnation* of gate_id: the number of earlier claims of gate_id that the board
-  records as completed (§3.3). A sender reads k from the board and encrypts with `ibe::encrypt` to id.
-- **Seat keys (new):** each seat i registers, at the start of the epoch, an ML-KEM-768 encapsulation key ek_i
-  (1,184 B; the `libcrux-ml-kem` that `pqtr-sched` uses), signed with its ML-DSA-65 key, as a board record.
-- **Claim header:** ch = H("c1u/claim-head", board id, epoch, gate_id, k, pk_R, nonce_R), with pk_R the
-  claimant's ML-DSA-65 key and nonce_R 32 fresh bytes. Every pad value below is bound to ch.
-- **Attempts:** a claim carries pads for K attempts (board parameter, K = 3 in the figures); attempt a uses
-  pad a. A pad is never used for two attempts: two padded releases under one pad give
-  z1_a − z1_b = (p1_a − p1_b) + s·(c0_a − c0_b), which contains s next to masks that the simulator of §1.6
-  samples itself, so that proof does not cover it (it is one more hint, not counted in the budget).
-- **Hash-based DEM** (also used in §2): for a one-time key K and a context ctx, Seal(K, ctx, m) =
-  (κ, c, τ) with κ = H("c1u/dem-kc", K), c = m ⊕ XOF("c1u/dem-pad", K, ctx), τ = H("c1u/dem-tag", K, ctx, c);
-  Open checks κ, then τ, then unpads. 64 bytes of overhead. H and XOF are SHAKE256.
-- **Recipient binding:** rb = H("c1u/rb", ch, H(PC), H(ENV)) for the pad commitments PC and the envelopes ENV
-  below. The witness of the gate must state rb wherever the present code makes it state `eph_root`.
+- **Identity of a claim (approve-time incarnation advance, closing `C1-2`):**
+  `id = "c1v2/claim:" ‖ chain_id ‖ epoch ‖ gate_id ‖ k` (little-endian u64s, 32-byte `gate_id`), where `k` is
+  the *incarnation* of `gate_id`: **the number of earlier claims of `gate_id` that the board has *approved***
+  (§3.3), advancing immediately at approval before any seat sends a `Lock` or `ω`. An approved incarnation `k`
+  that fails delivery remains retryable by a paid retry for `(gate_id, k)` without advancing the counter
+  again, while new deposits read the current counter and encrypt to the next unused incarnation. Thus a
+  corrupt claimant that quietly extracts `(z1, z3)` from `f + 1` honest shares without posting `Accept` gains
+  nothing on subsequent deposits.
+- **Seat keys (pad modes P/D) and claimant key (Mode E):** in Mode E, the claim carries R's fresh ML-KEM-768
+  encapsulation key `ek_R` (`1,184 B`) directly and seats need no KEM key; in pad modes P and D, each seat `i`
+  registers at epoch start an ML-KEM-768 encapsulation key `ek_i` signed with its ML-DSA-65 key.
+- **Claim header:** `ch = H("c1u/claim-head", board id, epoch, gate_id, k, pk_R, nonce_R)`, with `pk_R` the
+  claimant's ML-DSA-65 key and `nonce_R` 32 fresh bytes.
+- **Paid per-attempt retries:** each attempt `a` is requested and paid individually (preventing a corrupt
+  claimant from forcing `K` pools for one fee). In pad modes, attempt `a` uses fresh pad `a`; a pad is never
+  used on two pools (enforced on all boards by the `(request, attempt)` key in `Lock` G6 and durable pad-share
+  erasure at echo time).
+- **Hash-based DEM** (also used in §2): for a one-time key `K` and context `ctx`, `Seal(K, ctx, m) =
+  (κ, c, τ)` with `κ = H("c1u/dem-kc", K)`, `c = m ⊕ XOF("c1u/dem-pad", K, ctx)`, `τ = H("c1u/dem-tag", K,
+  ctx, c)`; `Open` checks `κ`, then `τ`, then unpads. 64 bytes of overhead. `H` and `XOF` are SHAKE256.
+- **Recipient binding:** in **Mode E**, `rb = H("c1u/rb-e", ch, ek_R)`; in **pad modes P/D**,
+  `rb = H("c1u/rb", ch, H(PC), H(ENV))`. The gate's witness must state `rb` wherever the legacy code stated
+  `eph_root`.
 
 ### 1.4.2 The pad, mode P (replicated pseudorandom sharing; for C(n, f) ≤ 128)
 
@@ -201,34 +239,42 @@ polynomial of degree ≤ f, for every schedule, except with ε_cons. Sizes [RAN]
 4,897 B (n = 100), 215,281 B (n = 2000); envelope 32,447 B per seat (32,462 B at n = 100, 33,246 B at
 n = 2000); 0.13 MiB per attempt at n = 4, 3.10 MiB at n = 100, 63.6 MiB at n = 2000.
 
-### 1.4.4 The claim record and approval
+### 1.4.4 The claim record, approval, and `PadOk` gating
 
-Claim = (ch fields, K, mode, PC or the K pad headers, ENV, the witness, rb, signature of pk_R over all of it).
-Approval is a function of the board (§3.3): the first claim for (gate_id, k) whose witness the gate's verifier
-accepts for rb is approved, and its attempt 1 enters the queue of requests to which pools are assigned. A
-seat verifies the witness itself, inside the state function, and never on someone's word.
+- **Mode E claim:** `(ch fields, Mode::E, ek_R, witness, rb, signature of pk_R)`. Approval is a deterministic
+  function of the board (§3.3): when the gate verifier accepts `witness` for `rb` on unused `(gate_id, k)`, the
+  claim is approved, the gate's counter advances immediately to `k + 1`, and `(claim, 1)` enters `demand` at
+  once (no `PadOk` step is needed because R sends no shares to seats).
+- **Pad-mode (P/D) claim:** `(ch fields, mode, pad commitment/header, ENV, witness, rb, signature of pk_R)`.
+  Upon witness verification on `(gate_id, k)`, the claim is approved and the counter advances immediately to
+  `k + 1`, **but `(claim, a)` enters `demand` only after `n − f` seats have posted `PadOk(claim, a)`**
+  confirming their pad envelope opened and verified. An honest claimant receives `n − f` `PadOk`s from the
+  honest seats alone; a claim with unreadable envelopes is never assigned a pool or budget unit, and
+  `PadRefused` is eliminated.
 
 ### 1.4.5 Release of one attempt
 
-The chain assigns attempt (claim, a) a pool σ with assignment number u (§3.3). Seat i:
-1. sends nothing for (claim, a) unless its state approves the claim, assigns σ to (claim, a) with u < Q, and it
-   holds an accepted pad share for attempt a. A seat whose pad check failed sends nothing for the claim and
-   may post `PadRefused(claim, i)` (no evidence needed; the failure is the claimant's);
-2. ω, the W-certificate and the echo are those of `spec.md` §7 and §8, with the request (claim, a) in place of
-   the height, and the echo extended by §3.5 (u and the record digest in its digest);
-3. with n − f echoes of one digest, it computes ζ_i = ([p1]_i + [s]_i·c0, [p3]_i), erases the pool share as
-   today, and sends `PadRelMsg` = Sign_i(claim, a, σ, u, id, D, y1_i, y3_i) with
-   (y1_i, y3_i) = (z1_i + E_a(α_i), z3_i). Its size is that of `RelMsg` plus 72 bytes: 65.9 kB at n = 100.
-4. Anyone decodes Y from the `PadRelMsg`s exactly as `combine` decodes ζ (2f + 1 agreeing rows, same decoder,
-   same salt rule). A signed row off the decoded polynomial is `OffPolynomial` evidence, checked on every
-   column as today. The decoder outputs Y(0) = (y1, y3).
-5. R computes z1 = y1 − E_a(0), z3 = y3, (c0, ·) = Decomp_β(t − w),
-   z0 = t − a·z1 − b·c0 − h_id·z3, and checks `KeyValid`. The key is z̄ = (z0, z1, c0, z3).
-6. Completion: R posts `Accept(claim, a)` signed by pk_R; or f + 1 seats post `Decoded(claim, a, H(y1, y3))`.
-   Without either, T slots after the assignment, attempt a + 1 enters the queue if a < K. After K attempts the
-   claim lapses and a new claim for (gate_id, k) may be approved. A completed claim makes the incarnation k
-   used; deposits name (gate_id, k) and go to the next incarnation once k is used.
-7. R may publish E_a(0) to make its key public; nothing in the protocol needs it.
+The chain assigns attempt `(claim, a)` a pool `σ` with assignment number `u < Q` (§3.3). Seat `i`:
+1. checks that its finalized state approves `claim`, assigns `σ` to `(claim, a)` with `u < Q` (and in pad
+   modes that `n − f` `PadOk(claim, a)` are on the board and it holds an accepted pad share for `(claim, a)`).
+   It durably records and signs **`Lock(σ, u, claim, a, digest(record of σ))`** (§3.5 `G6`), refusing if any
+   of the three keys `σ`, `u`, or `(claim, a)` was already locked to another tuple;
+2. **only after `n − f` matching `Lock`s**, sends `ω`, forms the `W`-certificate, and records/sends its echo
+   `D = H(claim, a, σ, u, digest(record of σ), id, w)` (`G3`, keyed by `σ`, `u`, and `(claim, a)` — in pad
+   modes durably erasing `E_a(α_i)` into the pending response in the same atomic write);
+3. with `n − f` echoes of `D`, computes `ζ_i = ([p1]_i + [s]_i·c0, [p3]_i)`, erases the pool share, and:
+   - in **Mode E**, encapsulates `(ct_i, K_i) = ML-KEM.Encaps(ek_R)`, seals `body_i = Seal(K_i,
+     ("c1u/mode-e", ch, a, i), ζ_i)`, and sends `EncRelMsg = Sign_i(claim, a, σ, u, id, D, ct_i, body_i)`;
+   - in **pad modes P/D**, sends `PadRelMsg = Sign_i(claim, a, σ, u, id, D, z1_i + E_a(α_i), z3_i)`;
+4. in Mode E, R decapsulates `≥ 2f + 1` shares and decodes `(z1, z3)` privately (publishing the deterministic
+   keygen seed of `dk_R` after sweeping the note if it wishes to convict a faulty `EncRelMsg` in public); in
+   pad modes, anyone decodes `Y(0) = (y1, y3)` from `2f + 1` agreeing `PadRelMsg`s and R computes
+   `z1 = y1 − E_a(0)`, `z3 = y3`;
+5. R reconstructs `(c0, ·) = Decomp_β(t − w)` and `z0 = t − a·z1 − b·c0 − h_id·z3`, and checks `KeyValid`.
+6. Completion & paid retries: R may post `Accept(claim, a)` (or `f + 1` seats post `Decoded` in pad modes). If
+   an attempt times out without delivery, R may submit a paid `Retry(claim, a + 1)` (carrying a fresh pad in
+   pad modes, or reusing `ek_R` in Mode E) for the already-assigned incarnation `(gate_id, k)` without moving
+   the gate's counter.
 
 The A7 schedule of `consistency-liveness.md` §2.4 (an honest seat without the pool, corrupt seats
 withholding ζ) no longer gives the adversary the key: 2f honest padded rows and its own f give it the
@@ -253,15 +299,19 @@ any number of attempts, before or after the challenge.
 Let N_pad be the number of pad envelopes from honest recipients to honest seats and Q the budget (attempts and
 heights together, by Lemma Q).
 
-**Theorem P (secrecy with claims) [PROVED].** Under the assumptions of `theorem.md` Theorem 1, IND-CCA of
-ML-KEM-768 and the random oracles of the DEM, for every adversary in G-ID-CPA-C with f static corruptions,
-the advantage is at most the bound of `theorem.md` §3 plus
+**Theorem P (secrecy with claims, repaired for post-release `CorruptRecipient`) [PROVED].** Under the
+assumptions of `theorem.md` Theorem 1, IND-CCA of ML-KEM-768 and the random oracles of the DEM, for every
+adversary in G-ID-CPA-C with `f` static corruptions (in either **Mode E** or **pad modes P/D**), the advantage
+is at most the bound of `theorem.md` §3 (with `Q*·(ε_smp + Adv^{RLWE}_{σ′_p})` added inside the bracket
+multiplied by `Q_id`, `Q*` the number of attempts of `id*`, requiring zero parameter/width change) plus
 
-  ε_pad = N_pad·(Adv^{IND-CCA}_{ML-KEM} + 3·Q_H·2^-256) + N_r·Q_O·2^-255,
+  `ε_claim = N_ct·(Adv^{IND-CCA}_{ML-KEM} + 3·Q_H·2^-256) + N_r·Q_O·2^-255`,
 
-where N_r is the number of pad keys r_{a,B} (mode P) or of pad leaves (mode D) of honest recipients. The terms
-Q·(2ε_conv + ε_smp) and the hint count cover every attempt. At the full budget the statistical part of ε_pad
-is below 2^-147 at both profiles [RAN], and the statistical total stays 2^-83.73 and 2^-85.44.
+where `N_ct` is the number of ML-KEM-DEM ciphertexts under honest keys (`EncRelMsg` ciphertexts to honest
+`ek_R` of `id*` in Mode E, or pad envelopes `N_pad` to honest seats in modes P/D) and `N_r` is `0` in Mode E
+(or the number of pad keys/leaves of honest claims of `id*` in modes P/D). At the full budget the statistical
+part of `ε_claim` is below `2^-147` at both profiles [RAN], and the statistical total stays `2^-83.73` and
+`2^-85.44`.
 
 **Proposition P-rob (robust, attributable padded release) [PROVED].** If the claimant is honest, the attempt's
 pool satisfies the hypotheses of `theorem.md` Theorem 3, and honest messages are delivered, then R obtains a
@@ -302,24 +352,37 @@ shares, the header and the leaves of C are independent of E_a(0): g_c is uniform
 because μ_c is (`small-dealing-proof.md` §3), and the other leaves hide their openings (salted, Q_O·2^-256
 each). ∎
 
-*Proof of Theorem P.* Insert two hybrids after Hyb1 of `theorem.md` §4 and change Hyb4 for honest claims.
-- *HybP1 (pad envelopes).* Replace the plaintext of every pad envelope from an honest recipient to an honest
-  seat by zeros. Each is a KEM-DEM ciphertext under a fresh encapsulation to an honest key: IND-CCA of ML-KEM
-  (the seat decapsulates ciphertexts of the adversary under the same key, hence CCA) and the DEM in the ROM,
-  N_pad·(Adv^{IND-CCA} + 3·Q_H·2^-256).
-- *HybP2 (padded releases of honest claims).* By Lemma 1.4 the pad's constant is now uniform and independent;
-  by Lemma 1.3, applied to the honest dealers' parts as in Hyb2, every honest `PadRelMsg` of an honest claim
-  is a function of (b′, w, p3) and of uniform values. Exact, plus N_r·Q_O·2^-255. From here an honest claim's
-  attempt shows the adversary w, c0 and z3 = p3: functions of the pool's masks and of t, with no s.
-- *Hyb4 (order change).* Releases of corrupt claims and of heights are changed as in `theorem.md`. The
-  attempts of honest claims are not: the simulator samples their masks itself (its own fresh part of the
-  designated dealer) and computes w and p3 from them, for any h_id, the challenge identity's included. No
-  preimage is sampled and no hint is produced for them.
-- *Hyb5* has at most Q hints, one per released attempt of a height or a corrupt claim (Lemma Q).
-- *Hyb6 to Hyb8* unchanged: the guess aborts if id* is the identity of an approved corrupt claim (excluded by
-  the restriction); in Hyb7 h* becomes uniform at one NTRU advantage, which is legitimate because nothing in
-  the simulation of id*'s attempts uses a trapdoor of h*. In Hyb8 the masks of id*'s attempts are independent
-  of the encryption randomness and of b, so the four-sample RLWE step is unchanged. ∎
+*Proof of Theorem P (with the `Hyb4`/`Hyb5`/`Hyb6′` repair for `CorruptRecipient`, `docs/reeval/lattice-tier.md` §1.2).*
+Notice first why an honest claim for a non-challenge identity `id ≠ id*` cannot simply be simulated without a
+Hint-RLWE hint: `G-ID-CPA-C` permits `CorruptRecipient(claim)` *after* `claim`'s attempt has already released!
+If the simulator drew `Y_1(0)` uniformly without holding a valid short key `z̃_1 = p_1 + s·c_0`, handing over
+`E(0)` (or `dk_R` in Mode E) upon `CorruptRecipient(claim)` would yield `Y_1(0) − E(0)` that fails `KeyValid`.
+Instead, we trapdoor **every** released attempt in `Hyb4` and decouple honest claims of `id*` only in `Hyb6′`,
+after `id*` is guessed (where `CorruptRecipient` is forbidden by the game restriction):
+- *Hyb4 (trapdoor order on **all** released attempts).* Switch **every** released attempt — heights, corrupt
+  claims, and honest claims alike — to the trapdoor order (uniform `u`, `w = t − u`, `(x, p_3) ← SamplePre`,
+  hint masks `y`). The total number of hints remains at most `Q` because the budget `Q` counts pool
+  assignments (`u < Q`), regardless of request kind.
+- *Hyb5 (Hint-RLWE).* Replace the `≤ Q` hints by simulated hints `z̃_1`. Every released attempt of an honest
+  claim for `id ≠ id*` now holds a genuine short `z̃_1` passing `KeyValid`! In pad modes, the simulator
+  publishes uniform `Y_1(0)` (justified by `HybP1` + Lemmas 1.3–1.4 for uncorrupted claims) and, if
+  `CorruptRecipient(claim)` is called later, programs/opens the pad to `E(0) := Y_1(0) − z̃_1` (or in Mode E,
+  encrypts shares of `(z̃_1, p_3)` to `ek_R` directly so handing over `dk_R` on `CorruptRecipient(claim)` is
+  exact!).
+- *Hyb6 (guess `id*`) and **`Hyb6′` (decouple honest claims of `id*` before removing `id*`'s trapdoor)**.*
+  Guess `id*` (factor `Q_id`; abort if an approved corrupt claim or `Decide` targets `id*`). Now `CorruptRecipient`
+  is never called on any claim for `id*`. In `Hyb6′`:
+  - In **Mode E**, replace the `EncRelMsg` ciphertexts to `ek_R` on attempts of `id*` by encryptions of zeros
+    (IND-CPA/CCA of fresh `ek_R` + ROM DEM), so `z̃_1` is unused on `id*`.
+  - In **both Mode E and pad modes** (after `HybP1`–`HybP2` zero out pad envelopes for `id*`'s honest claims
+    so `Y_1(0)` is uniform), the adversary's view of each attempt of an honest claim for `id*` is `(w, p_3)`
+    generated via `(x, p_3) ← SamplePre(h*, T*, w − known − ψ)` with `ψ = y_0 + a·(y_1 + x_1)` and `x, ψ`
+    never revealed. By `theorem.md` Lemma G, `(target, x, p_3)` is within `ε_smp` of `(x + h*·p_3, x, p_3)`
+    for fresh Gaussians, making the view `(p_0 + a·p_1 + h*·p_3 + known, p_3)` for fresh `p_0, p_1` of width
+    `σ′_p ≈ 2^36`. Replacing `p_0 + a·p_1` by uniform independent of `p_3` costs `Q*·(ε_smp + Adv^{RLWE}_{σ′_p})`
+    (inside the `Q_id` bracket). From `Hyb6′` onward, no attempt of `id*` uses `T*`!
+- *Hyb7 to Hyb8* unchanged: in `Hyb7`, `h*` becomes uniform at one NTRU advantage (since `Hyb6′` removed the
+  last use of `T*`); in `Hyb8`, the four-sample RLWE challenge step goes through unchanged. ∎
 
 *Proof of Proposition P-rob.* The honest ζ_i lie on one polynomial Z of degree ≤ f (Theorem 3's argument:
 Lemma W and linearity). The honest pad shares lie on E_a, one polynomial over R_q: in mode P by the commitments (an accepted r_{a,B} is
@@ -433,9 +496,61 @@ Nothing else is erased: the pool share, the long-term share, received envelopes 
 openable by the simulator when a receiver is corrupted; E4 and E5 replace the setup signature, which bound a
 long-term key that E2 does away with.
 
-### 2.3.2 The theorem
+### 2.3.2 `Lemma X` & `Theorem A-large′` (Adaptive at every `n`, **nothing erased**)
 
-**Theorem A-large (adaptive secrecy) [PROVED].** For the protocol with E1 to E5, in the model of secure
+While §2.3.1 lists five changes `E1`–`E5`, **neither `E1` (erasing dealing randomness) nor `E2` (ratchet
+erasure) is required for full adaptive security at every committee size `n`** (`docs/reeval/lattice-tier.md`
+§2.2–2.3)! Because a dealing's header `(R_j, v_{0,j}, g, u)` is statistically independent of its fresh part
+`φ_j ← Φ` (`theorem.md` Lemma L) and `vk, ω, ζ` depend only on sums over qualified dealers, the simulator
+never needs to pin an unknown Hint-RLWE mask to a specific designated dealer `D_σ` in advance: when any
+honestly dealt qualified dealer is corrupted, the simulator hands it a pre-sampled draw `v_k ← Φ` and lets the
+remaining uncorrupted qualified dealer(s) carry the unknown summand `U`!
+
+**Lemma X (lazy designation without erasures) [PROVED].** *Work after `Hyb1(a)–(d)` of `theorem.md` §4 in the
+random-oracle model, with the hash-based envelope DEM (`E3`), per-receiver key commitments (`E4`–`E5`), and
+salted Merkle leaves, and **assume nothing is ever erased** (corrupting seat `j` at any moment reveals every
+secret `x_j`, blinding vector, polynomial coefficient, mask `μ`, salt, and envelope key it ever held, plus all
+received shares). For a session with `m` honestly dealt qualified dealings where at most `m − r` (`r ≥ 1`) of
+their dealers are ever corrupted, let the simulator hold `m − r` known independent draws `v_1, …, v_{m−r} ← Φ`
+and oracle access to public functions of `S := U + Σ_{k=1}^{m−r} v_k` where `U` is the sum of `r` unknown
+independent draws of `Φ`. Answering the `k`-th corruption of an honestly dealt qualified dealer `j` with fresh
+part `v_k` (`x_j = κ_j + v_k`, blinding vector `v_{0,j} − R_j·x_j`, uniform consistent degree-`f` polynomial
+coefficients, and salted leaves / `E3` DEM envelopes opened by ROM programming) and answering corrupted
+receivers via Lemma LS produces the exact real distribution of the adversary's view (up to the existing ROM
+programming terms `ε_L` and Lemma E).*
+
+*Proof.* Conditioned on the adversary's view `V_t` after `t < m − r` corruptions of honestly dealt qualified
+dealers — which depends on the unrevealed fresh parts only through their sum `S − Σ_{i≤t} φ_{j_i}` — the
+remaining `m − t` fresh parts in both the real game and the simulation are `m − t` independent draws from `Φ`
+conditioned on a fixed sum, an **exchangeable** joint law invariant under coordinate permutations. Because the
+adaptive index `j_{t+1}` is a function of `V_t`, `v_{t+1}` has the exact conditional law of `φ_{j_{t+1}}`.
+Given `(header_j, x_j)` and at most `f − 1` already-revealed receiver shares, the dealer's degree-`f`
+polynomials are uniform on a non-empty affine slice, and since `r ≥ 1` uncorrupted honestly dealt dealers
+remain unfixed, their unrevealed polynomials absorb the aggregate difference at every evaluation point `α_i`. ∎
+
+**Theorem A-large′ (adaptive secrecy at every `n`, nothing erased) [PROVED, from Lemma X].** *For the protocol
+with **`E3`, `E4`, and `E5` only** in the random-oracle model — with **no erasure of dealing randomness (`E1`)
+and no envelope ratchet (`E2`)** (dealers may even derive session coins from a long-term seed) — every
+adversary `A` in `G-ID-CPA-C-ad` making at most `f` adaptive corruptions has advantage bounded by `Theorem P`
+with `N_e·(Adv^{SKE} + Q_H·2^-256)` replaced by `3·N_e·Q_H·2^-256` (statistical totals unchanged at
+**`2^-83.73` (`P-R4096`) and `2^-85.44` (`P-R4096-N2000`)**).*
+
+*Proof.* Apply Lemma X with `r = 1` per pool (`m ≥ f + 1` qualified dealings, at most `f` ever corrupt or
+dishonestly dealt, so `m − 1` known samples `v_k` suffice and `U` carries the `Hyb4` hint-masked summand within
+`2ε_conv + ε_smp`) and `r = m_h` for the DKG (`n − 2f ≥ m_h` never-corrupted honestly dealt qualified dealers
+whose sum `U` has width `√m_h·σ′_s` as in `Hyb1(e)`). No corruption answer ever touches `U`. ∎
+
+**Role of `E1` and `E2` (`pqtr_core::durable` ratchet erasure) as defense-in-depth:**
+- Operational backups, VM snapshots, or non-durable ratchet restarts no longer threaten the adaptive secrecy
+  theorem (`Theorem A-large′` holds without any erasure assumption!).
+- We retain `E1` and `E2` (`pqtr_core::durable`) in the crate as **defense-in-depth** (limiting post-compromise
+  transcript exposure in practice, and keeping `E1` ready should the multi-pool-per-session monomial rule of
+  `docs/horizon/06-keygen-and-one-message.md` §A6.2 be enabled, where adaptive subset selection after a public
+  coin does rely on `E1`).
+- What **is** unconditionally safety-critical in durable storage is the state backing one-release-per-pool and
+  the budget `Q`: **`G1`–`G6` (especially the pre-`ω` `Lock`, the echo record, and pool consumption)**.
+
+**Theorem A-large (adaptive secrecy with E1–E5 defense-in-depth) [PROVED].** For the protocol with E1 to E5, in the model of secure
 erasures and the random-oracle model, for every adversary A in G-ID-CPA-C-ad (at most f adaptive
 corruptions), at both profiles and for every schedule:
 
@@ -447,10 +562,6 @@ number of ratchet values. The envelope cipher is no longer an assumption (the te
 the full budget and Q_H = Q_O = 2^64 the new statistical terms are 2^-141.7 and 2^-142.7 at n = 100 and
 2^-139.1 and 2^-140.1 at n = 2000 [RAN], so the statistical totals stay **2^-83.73 (P-R4096) and 2^-85.44
 (P-R4096-N2000)**. Every other term is that of `theorem.md` §3, with the same constants.
-
-What is erased, and when: by each dealer, its dealing's randomness and plaintexts at the end of its round 1,
-and its envelope keys and the ratchet states that derive them at o + 3R. Nothing else: a seat's long-term KEM
-key opens its own pad shares, which Hyb2 hands over anyway.
 
 ## 2.4 The proof, hybrid by hybrid
 
@@ -539,22 +650,18 @@ adversary's decision to corrupt. ∎
   program H_id; no seat's state contains a trapdoor or depends on one. The challenge step does not involve
   seats. ∎
 
-**Where the proof breaks without E1 and E2 (the code as built).** A seat corrupted after the release of a pool
-σ of which it was D_σ hands over `seed`, hence its dealing x and in particular its part of p1. The simulator of
-Hyb5 must then output a value of D_σ's mask consistent with the released z1 = p1 + s·c0, and the Hint-RLWE
-reduction knows neither the hint mask y nor s, so it cannot. Re-designating another honest qualified dealer
-D′ does not help: revealing D_σ's part then needs y − (D′'s part), which needs y. Guessing at release time which
-qualified dealer will never be corrupted costs a factor per pool, a product over up to Q pools. The other
-route, a Hint-RLWE game in which the adversary may learn, after the hint, all but one summand of each hint's
-mask, would close it without erasure; it is not proved here. No attack is known on the code as built: a pool's
-f + 1 qualified dealers cannot all be corrupted, so its mask is never known in the real game. The strongest
-statement proved for the code as built is Theorem A-small, which is worthless at n = 100 and n = 2000.
+**Why fixed-index designation needed E1–E2, and how `Lemma X` removes them.** If the reduction committed upfront
+to `D_σ` (the least-numbered qualified dealer honest at `o + 3R`), a later corruption of `D_σ` without `E1`
+would demand `D_σ`'s share of `p_1`, which equals `(unknown Hint-RLWE mask y) − (known shares)` only if the
+other qualified dealers' shares were already fixed! `Lemma X` (§2.3.2) avoids fixing *which* uncorrupted
+qualified dealer holds `U`: it hands `D_σ` one of the `m − 1` pre-sampled Gaussian masks `v_k` and lets an
+still-uncorrupted honest qualified dealer `D′` absorb `U`, closing full adaptive security with **zero
+erasures** (`Theorem A-large′`).
 
-**What remains open.** Nothing in the proof. Its assumptions are those of `theorem.md` Theorem 1 (synchronous
-DKG; honestly set-up signature keys and pairwise roots), secure erasure (the implementation must leave no copy:
-§4 item 2), IND-CCA of ML-KEM-768, and the random-oracle model for the DEM, the ratchet and the commitments. A
-recipient is not a seat: its corruption is `CorruptRecipient` and is excluded for id*. No part of Theorem
-A-large is machine-checked; §2.7 says what exists.
+**What remains open.** Nothing in the proof. `Theorem A-large′` rests solely on the assumptions of
+`theorem.md` Theorem 1 (synchronous DKG; honestly set-up signature keys), IND-CCA of ML-KEM-768 (for claims),
+and the random-oracle model for `E3`–`E5` and the commitments — **with no secure-erasure assumption**. No part
+of `Theorem A-large′` or `Theorem A-large` is machine-checked yet; §2.7 lists existing Isabelle theories.
 
 ## 2.5 Per message: the simulator under corruption at any moment
 
@@ -660,49 +767,65 @@ one ciphertext (about 100 kB, only on a complaint), a `Done` key 48.7 kB. Solana
 
 A seat acts on Γ(F) only for F the highest slot that its own Solana node reports as *finalized* (rooted). It
 never acts on `confirmed` or `processed`. "Its own" means a validator or RPC node it runs, or a light client
-that checks votes of more than two thirds of the epoch's stake for F; a seat that reads a third-party RPC
-trusts that RPC with its liveness (with the guards below, not with secrecy).
+that checks votes of more than two thirds of the epoch's stake for F; **with the pre-`ω` `Lock` (`G6` below), a
+seat that reads a third-party RPC trusts that RPC only with its liveness, never with secrecy or the Hint-RLWE
+security bound** (without `G6`, a dishonest RPC showing two seats different assignments for one pool before `ω`
+would expose two syndromes of that pool; see §3.5).
 
-## 3.5 Forks, reverted records, and the guards
+## 3.5 Forks, reverted records, the two-syndrome steering attack, and the `Lock` guard (`G6`)
 
 Below finality, Solana forks are resolved before a seat sees them: an entry on an abandoned fork is never in
-any Γ(F). A finalized slot that is later reverted is a failure of Solana's safety. The seats do not rely on its
-absence for safety; each keeps these durable guards (the engineering lane's storage), G5 being the rule to stop:
-- **G1** one record per session number: the first record it computes for σ, as `prep_finish` does today;
-- **G2** one identity per pool: the lock (`Locked`), as today;
-- **G3** one echo per pool *and one echo per assignment number*: the echo record maps σ ↦ D and u ↦ D, and the
-  echo's digest is D = H(request, attempt, σ, u, digest(record of σ), id, w); a seat echoes only if neither entry
-  exists or both equal D, and only for u < Q;
-- **G4** an echo on the DKG record: before sending vk_i a seat signs `RecordEcho(epoch, digest(V_dkg))`, and it
-  sends vk_i only after n − f `RecordEcho`s of the digest it computed;
-- **G5** a seat whose later Γ contradicts a durable entry (another record for a closed σ, another assignment of
-  a locked pool, a reused u) stops signing for the epoch and posts its evidence.
+any Γ(F). A finalized slot that is later reverted — or a dishonest third-party RPC feeding seats inconsistent
+views — is handled without trusting the board for safety or secrecy.
 
-**Theorem B (safety on any board) [PROVED].** Let each honest seat be shown any sequence of finalized views,
-inconsistent across seats or over time, with G1 to G5 kept and requests approved by the seat's own state
-function. Then, with at most f corrupt seats, static or adaptive:
-1. all honest key shares (ζ or `PadRelMsg`) of one pool are for one (request, attempt, u, record, identity, w);
-2. at most Q pools have an honest key share;
-3. honest seats send vk under one DKG record, so one b is certifiable;
-4. an honest key share is for a request the seat approved itself; for id* that excludes corrupt claims
-   (gate soundness) and undecided heights;
-5. Theorem 1, Theorem P and Theorem A-large hold with the same bounds.
+**Why `G1`–`G5` alone were insufficient for `Theorem B` item 5 (`docs/reeval/lattice-tier.md` §3).** Suppose
+`f ≥ 2` and an inconsistent board shows honest seat A that pool `σ` is assigned to `id₁` and honest seat B
+that `σ` is assigned to `id₂`. Without a quorum check *before* `ω`, seat A sends `ω_A(id₁)` and seat B sends
+`ω_B(id₂)`. Combined with `f` corrupt points on the degree-`f` syndrome sharing, the adversary interpolates
+both `w₁ = w₀₁ + h₁·p₃` and `w₂ = w₀₁ + h₂·p₃`, solves
+`p₃ = (w₁ − w₂)/(h₁ − h₂)` and `w₀₁ = p₀ + a·p₁`, and can now evaluate `c₀(y) = Decomp₀(t − w₀₁ − h_y·p₃)`
+offline across `J` candidate identities `y` (inflating `max_ζ |c₀(ζ)|²` by `≈ ln J` above the unselected
+Lemma B hint bound before showing `2f − 1 ≥ f + 1` remaining honest seats its chosen winner!). Moreover, once
+`(w₀₁, p₃)` are fixed in public, `theorem.md` Theorem 2′ rules out any black-box reduction preserving the
+static Hint-RLWE bound.
 
-*Proof.* (1) Two honest shares of pool σ need n − f echoes each, of digests D and D′; two sets of n − f seats share
-n − 2f ≥ f + 1, one of which stays honest and echoes once per σ (G3), so D = D′, and D binds everything listed.
-(2) Map each such pool to its u: two pools with one u would need two quorums under u, impossible by G3; and
-u < Q. (3) Likewise for `RecordEcho` (G4). (4) The state function is the seat's own. (5) Where `theorem.md`
-and `consistency-liveness.md` §2.8 used agreement of the chain: (I1) is G1 per seat; (I2) and (I4) are replaced
-by (1) and G2; (I6) by (2); (I3) and (I5) are local; Lemma P holds per record, since a seat computes its record's
-size; Lemma S is about signed messages and holds per view. One case is new: honest seats in different views
-may send ω for one σ under two records, or for two identities. Only one of them is released, by (1). The
-simulator must then compute every other public syndrome of the pool. For a release in the clear (a height, a
-corrupt claim) with designated dealer D₁, a syndrome of D₁'s mask under another identity y is
-p0 + a·p1 + h_y·p3 of that mask, and in Hyb5 the reduction has p0 + a·p1 = (y0 + x) + a·(y1 + x1) with
-y0 + a·y1 = z̃0 + a·z̃1 − b′·c0 from the hints z̃ and the public b′, and x, x1, p3 from its own preimage sample;
-so it computes it. For an honest claim's attempt and for a pool that is never released, the simulator sampled
-the masks itself. Syndromes that involve other dealers add masks the simulator knows. So the hybrids go
-through unchanged. ∎
+**The repair (`G6`: durable quorum `Lock` before `ω`).** Every seat keeps six durable guards before emitting
+messages:
+- **G1** one record per session number: the first record it computes for `σ`, as `prep_finish` does today;
+- **G2** one assignment per pool (`Locked`);
+- **G3** one echo per pool, *per assignment number `u < Q`*, and *per `(request, attempt)`*: the echo map keys
+  `σ ↦ D`, `u ↦ D`, and `(request, attempt) ↦ D` for `D = H(request, attempt, σ, u, digest(record of σ), id, w)`
+  (and in pad modes durably erases `E_a(α_i)` on recording `D`);
+- **G4** an echo on the DKG record: before sending `vk_i` a seat signs `RecordEcho(epoch, digest(V_dkg))`, and
+  sends `vk_i` only after `n − f` matching `RecordEcho`s;
+- **G5** a seat whose later `Γ` contradicts a durable entry stops signing for the epoch and posts its evidence;
+- **G6 (`Lock` before `ω`):** before sending `ω` for pool `σ`, a seat durably records and signs
+  **`Lock(σ, u, request, attempt, digest(record of σ))`**, signing at most **one `Lock` per pool `σ`, one per
+  assignment number `u < Q`, and one per `(request, attempt)`**; **an honest seat sends `ω` for `σ` only after
+  receiving `n − f` valid `Lock`s for the exact same 5-tuple!** (When the log is the committee's own BFT
+  consensus, finalized block agreement already provides `G6` at zero extra messages; on an external public
+  board, `G6` costs one signed digest per seat and one off-chain message delay.)
+
+**Theorem B (safety and exact secrecy bounds on any board, with `G1`–`G6`) [PROVED].** Let each honest seat be
+shown any sequence of finalized views, inconsistent across seats or over time, with **`G1` to `G6`** kept and
+requests approved by the seat's own state function. Then, with at most `f` corrupt seats, static or adaptive:
+1. all honest syndromes `ω_i` and all honest key shares (`ζ`, `EncRelMsg`, or `PadRelMsg`) of one pool `σ` are
+   for **one** `(request, attempt, u, record, identity)`, and all honest key shares are under one `w`;
+2. at most `Q` pools ever have an honest `ω_i` or key share, and each `(request, attempt)` uses at most one pool;
+3. honest seats send `vk` under one DKG record, so one `b` is certifiable;
+4. an honest `Lock`, `ω`, or key share is for a request the seat approved itself; for `id*` that excludes
+   corrupt claims (gate soundness) and undecided heights;
+5. `Theorem 1`, `Theorem P`, `Theorem A-large′`, and `Theorem A-large` hold **with the exact same bounds**.
+
+*Proof.* (1) Two honest `ω` messages for different 5-tuples on pool `σ` require two quorums of `n − f` `Lock`s,
+which intersect in `n − 2f ≥ f + 1` seats containing at least one seat that is never corrupted and signed at
+most one `Lock` for `σ` (`G6`); hence **every honest `ω` of `σ` is for one identity and one session record**
+(eliminating the two-syndrome leak completely!), and `G3` likewise ensures one `w` for key shares. (2) By the
+`u` and `(request, attempt)` keys of `G6` and `G3`, quorum intersection maps each active pool injectively to
+`u < Q` and prevents one `(request, attempt)` (and hence one pad in modes P/D) from ever touching two pools.
+(3)–(4) follow from `G4` and local state evaluation. (5) Because at most one syndrome `(id, w)` is ever formed
+by honest seats per pool `σ`, the `Hyb4` order of events (identity fixed before the single syndrome `w` of `σ`
+exists) is preserved identically to a consistent chain, and `Lemma X` / `Theorem P` apply unchanged. ∎
 
 So the chain is trusted for nothing in safety, given G1 to G5 and the soundness of the gate. One policy property
 does rest on its order: which of two claims for one (gate_id, k) is first. Under a reverted finalized slot both
@@ -763,21 +886,28 @@ named tests only (`cargo nextest run -p pqtr-c1 -E 'test(<name>)'`).
    `c1a_open_checks_the_key_commitment`, `c1a_dealer_after_window_cannot_open_its_envelopes` (from
    `corruption_view()` after o + 3R, no envelope of σ decrypts). Mutations `key-commit-unchecked`,
    `ratchet-not-erased`, `mismatch-unanswered-qualifies`.
-4. **G3 and the echo digest** (`release.rs`, `validator.rs`): `EchoMsg` gains `u` and the record digest;
-   `w_digest` becomes D of §3.5; the echo record is keyed by pool and by u; `send_echo` refuses u ≥ Q.
-   Tests: `c1b_one_echo_per_assignment_number` (two pools shown with one u: the second gets no honest echo),
-   `c1b_echoes_split_release_nothing_on_a_forked_board` (half the honest seats see one assignment, half another:
-   no pool is released twice, the u count holds). Mutation `echo-record-by-pool-only`.
-5. **G4, the DKG record echo** (`validator.rs`): `RecordEcho` message; `dkg_round4` waits for n − f of them on
+4. **`G6` (`Lock` before `ω`) and `G3` echo keys** (`release.rs`, `validator.rs`): add signed
+   `Lock(σ, u, request, attempt, record_digest)` durably keyed by `σ`, `u < Q`, and `(request, attempt)`;
+   require `n − f` matching `Lock`s before sending `ω`; key `EchoMsg` / `w_digest` (`D` of §3.5) by `σ`, `u`,
+   and `(request, attempt)`. Tests: `c1b_omega_waits_for_lock_quorum` (forked board showing two assignments
+   for `σ` produces at most one syndrome), `c1b_one_lock_and_echo_per_attempt` (one `(request, attempt)` never
+   touches two pools), `c1b_one_echo_per_assignment_number`, `c1b_echoes_split_release_nothing_on_a_forked_board`.
+   Mutations `omega-without-lock`, `echo-record-by-pool-only`.
+5. **G4, the DKG record echo** (`validator.rs`): `RecordEcho` message; `dkg_round4` waits for `n − f` of them on
    its own digest. Test: `c1b_vk_waits_for_the_record_echo`, `c1b_two_dkg_records_give_no_vk_under_the_second`.
-6. **G1, G2, G5 durable** (with the engineering lane's storage): the session records, locks and echo record are
-   written before use; a contradicting view stops the seat. Test: `c1b_contradicting_view_stops_the_seat`.
-7. **Seat KEM keys** (`msg.rs`): ML-KEM-768 per seat (the `libcrux-ml-kem` of `pqtr-sched`), registered as a
-   signed record. Test: `c1u_seat_kem_key_registered_and_checked`.
-8. **Requests in the chain state** (`chain.rs`): request kinds (heights, claims, public requests), attempts up to
-   K, incarnations, approval by the gate verifier as an injected deterministic function, `Accept` and
-   `Decoded`, retries; assignments carry u. Tests: `c1u_first_valid_claim_is_approved`,
-   `c1u_claim_retries_stop_at_k`, `c1u_incarnation_advances_on_completion`,
+6. **G1, G2, G5, G6 durable** (with `pqtr_core::durable`): the session records, `Lock` table, echo table and
+   pool consumption are persisted before any message leaves (note: `E1`/`E2` ratchet durability in items 2–3 is
+   defense-in-depth by `Theorem A-large′`, whereas `G1`–`G6` durability is safety-critical). Test:
+   `c1b_contradicting_view_stops_the_seat`.
+7. **Mode E claimant release (default at every `n`) & optional seat KEM keys** (`msg.rs`, `release.rs`,
+   `claimant.rs`): support `Mode::E` (`1.2 kB` fresh `ek_R` in the claim bound into `rb`, `EncRelMsg` sealing
+   `ζ_i` to `ek_R`, optional post-sweep `dk_R` blame check); retain seat ML-KEM-768 `KeyReg` only when pad
+   modes P/D are configured. Tests: `c1u_mode_e_end_to_end`, `c1u_mode_e_post_sweep_blame_convicts_bad_share`.
+8. **Requests & approve-time incarnation advance in chain state** (`chain.rs`): request kinds (heights, claims,
+   public requests), **incarnation `k` advancing immediately on claim approval** (`C1-2` fix), `n − f`
+   `PadOk(claim, a)` gating before pool assignment in pad modes (`PadRefused` removed), paid per-attempt
+   `Retry`, assignments carrying `u < Q`. Tests: `c1u_first_valid_claim_is_approved`,
+   `c1u_incarnation_advances_on_approval_before_release`, `c1u_unreadable_pad_never_consumes_a_pool`,
    `c1u_assignment_numbers_are_the_budget`.
 9. **Pads** (`pad.rs`, new): mode P (key generation, commitments, envelopes, a seat's check and share) and mode D
    (a dealing of d coordinates over the existing `v3s` commitment and masked combinations, with no norm block). Tests:

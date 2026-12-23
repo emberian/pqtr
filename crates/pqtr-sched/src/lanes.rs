@@ -406,13 +406,22 @@ impl Resolver {
     /// founding: the lane is sealed with this ticket space, and the seed
     /// generates the member's key for the ticket. No decision is needed,
     /// because no decision releases anything of a sealed lane.
-    pub fn verify_sealed(&self, evidence: &crate::SealedOpening, c: &Commitment) -> Result<(), Error> {
+    pub fn verify_sealed(
+        &self,
+        evidence: &crate::SealedOpening,
+        c: &Commitment,
+    ) -> Result<(), Error> {
         let t = evidence.key.ticket;
         if t.tag.kind != Kind::Sealed {
             return Err(Error::NotSealed);
         }
-        let l = self.lanes.get(&(t.tag.kind, t.tag.lane())).ok_or(Error::WrongLane)?;
-        if l.book.as_ref().is_none_or(|b| b.bits != t.bits) || t.tag != self.tag(t.tag.kind, t.tag.lane(), 0) {
+        let l = self
+            .lanes
+            .get(&(t.tag.kind, t.tag.lane()))
+            .ok_or(Error::WrongLane)?;
+        if l.book.as_ref().is_none_or(|b| b.bits != t.bits)
+            || t.tag != self.tag(t.tag.kind, t.tag.lane(), 0)
+        {
             return Err(Error::WrongSlot);
         }
         evidence.verify(c)

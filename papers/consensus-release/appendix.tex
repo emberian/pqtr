@@ -581,30 +581,32 @@ function never trusts it. The key-validity predicate is a parameter as well.
 
 \begin{table*}[t]
 \caption{Release with a vote in other protocols, by key index and vote. $k$ is the reconstruction threshold.
-``Secure?'' concerns secrecy only. Availability bounds $k$ from above in every row: $k$ may not exceed the
-stake of the correct validators. Every row is argued or replayed, and none is proved.}\label{tab:protocols}
+``Secure?'' concerns secrecy, paired with the upper bound on $k$ imposed by availability (that honest stake alone
+reaches $k$). In Jolteon and HotStuff-2 ($< 1/3$ Byzantine stake), availability requires $k \le 2/3$ of stake
+($2f+1$ at unit weights). In Alpenglow v1.2, Assumption~1 ($< 20\%$ Byzantine, $> 80\%$ correct stake) allows
+$k \le 80\%$, while its $20\%{+}20\%$ Assumption~2 ($< 20\%$ Byzantine and $\le 20\%$ crashed, $> 60\%$ correct stake)
+caps $k$ at $60\%$. Every row is argued or replayed, and none is proved.}\label{tab:protocols}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}>{\RR}p{2.5cm}>{\RR}p{2.3cm}>{\RR}p{1.8cm}>{\RR}p{2.6cm}>{\RR}X>{\RR}p{1.9cm}@{}}
 \toprule
 Protocol & Share bound to & Sent with & Secure? & Reason & Basis \\
 \midrule
 AptosBFT: Jolteon~\cite{gelashvili2022jolteon} with order votes & epoch, round, digest & order vote &
-  yes, at $k \ge 2/3$ of stake &
-  $f+1$ honest order voters force every later certified block to extend this one & argued; a replay attains
+  yes, at $k = 2/3$ of stake ($2f+1$) &
+  $f+1$ honest order voters force every later certified block to extend this one, matching the $2/3$ availability cap & argued; a replay attains
   exposure $f$ \\
  & outcome or digest, no round & order vote & no, up to $k = 3f$ &
   two blocks with one outcome collect $2f$ honest order votes and a third block is ordered & replayed \\
  & any & first vote & no & a certificate that the adversary withholds is abandoned after a timeout & argued \\
 \addlinespace
 HotStuff-2~\cite{malkhi2023hotstuff2} & view, block & second-phase vote & yes, at $k = 2f+1$ &
-  the protocol's own locking lemma & argued \\
+  the protocol's own locking lemma, matching the $2f+1$ availability cap & argued \\
 \addlinespace
 Alpenglow v1.2~\cite{kniep2026alpenglow} & slot & notarization vote &
-  no at $k = 60\%$ of stake; yes at $k = 80\%$ &
-  a skip certificate can override a notarization at 60\%; at 80\% the protocol's fast-finalization lemma
-  excludes it & argued \\
- & slot & finalization vote & yes, at $k \ge 60\%$ of stake &
-  under its 20\% fault bound, more than 40\% correct finalization voters exclude a skip certificate & argued \\
+  no at $k = 60\%$; yes at $k = 80\%$ (Assump.~1) &
+  a skip certificate can override a notarization at 60\%; at 80\% fast finalization excludes it, though extra crashes under Assump.~2 lose availability & argued \\
+ & slot & finalization vote & yes, at $k = 60\%$ of stake (Assump.~2) &
+  under its 20\% Byzantine bound, $> 40\%$ correct finalization voters exclude a skip certificate, meeting the 60\% availability cap of Assump.~2 & argued \\
 \bottomrule
 \end{tabularx}
 \end{table*}

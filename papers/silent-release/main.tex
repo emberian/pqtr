@@ -52,22 +52,27 @@
 \vspace{1.6ex}
 {\large Ember Arlynx\par}
 \vspace{0.3ex}
-{\small Dregg Winter Workshop \quad$\cdot$\quad Preprint v0.1.0 \quad$\cdot$\quad December 2026\par}
+{\small \texttt{ember@ember.software} \quad$\cdot$\quad ORCID 0009-0002-3750-9516\par}
+\vspace{0.2ex}
+{\small Preprint v0.1.0 \quad$\cdot$\quad December 2026 \quad$\cdot$\quad \emph{IACR AI Policy: Predominantly AI-generated work}\par}
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-Threshold encryption to a committee normally begins with a distributed key generation that fixes the committee and
-its access structure. We study a construction with no joint setup. Each member independently derives one ML-KEM-768
-key pair per named future event from a 32-byte master secret and publishes a Merkle commitment to these keys. A
-sender chooses a monotone formula of threshold gates over members and events, secret-shares a message key along it,
-and encapsulates one share to each selected key. To release an event's key, a member publishes a 64-byte seed,
-publicly verifiable against the commitment. We prove in Isabelle/CryptHOL that all decryptors of a ciphertext, even
-a maliciously formed one, obtain the same result, and that the scheme is confidential in the random-oracle model
-under the IND-CPA security of the KEM, also under adaptive corruption after publication of one challenge ciphertext,
-for a policy fixed before key generation or chosen from a fixed family. With one key per reserved ticket,
-transactions that a block omits stay confidential. As an encrypted mempool for Ethereum, the scheme meets every
-requirement stated by Herold except bandwidth: a ciphertext grows by 1,120 bytes per committee member. The mempool
-flow has no security proof.\par}
+Threshold encryption to a committee normally begins with an interactive distributed key generation that fixes the
+committee and its access structure. We study threshold release with no joint setup. Each member independently derives
+ML-KEM-768 key pairs for future events from a 32-byte master secret and publishes one 56-byte Merkle commitment; a
+sender shares a message key along any monotone threshold formula over members and events, and each member releases an
+event by publishing a verifiable 64-byte seed and puncturing its tree. We prove in Isabelle/CryptHOL that all
+decryptors obtain the same result even on malicious ciphertexts, and establish selective-opening confidentiality under
+adaptive corruption after a challenge ciphertext (for a fixed policy or policy family), extending the bound on paper
+to the quantum random-oracle model via adaptive reprogramming and semi-classical one-way-to-hiding directly to K-PKE
+IND-CPA. With per-ticket keys, omitted transactions remain confidential. Applied to Ethereum's encrypted-mempool
+architecture, Reed--Solomon code-indexed schedules close same-slot proposer twin-block equivocation under unmodified
+FIPS~203 ML-KEM and collision resistance. Because interactive possession-voted private delivery forces
+$t + f \le t_h \le n - f$ and thus caps option-free thresholds at $t \le n - 2f$, we pair committed schedules with a
+compact common-matrix Module-LWE tier (Construction~S: 2.61\kB{} ramp and 8.24\kB{} adaptive-ROM ciphertexts at
+$n = 128$, $\ge 119$-bit one-release sibling security) reaching full $t = 2f+1$ with zero time-locks, zero stake, and a
+prepaid one-keyset-per-slot dispute bound.\par}
 \vspace{2.5ex}
 }]
 
@@ -103,14 +108,18 @@ corruption~\cite{reyzin2018turning}. Release by publishing a secret is older. In
 described agents that do not coordinate and that each publish one secret per time period, with the user choosing
 the agents and a threshold~\cite{rivest1996timelock}. Neither is new here.
 
-This paper works the design out for release on the outcomes of a consensus protocol, with the keys of the
-standard post-quantum KEM~\cite{nist2024fips203}. It determines what a member must commit to in advance so that
-the five requirements hold (Sections~\ref{sec:scheme} and~\ref{sec:why}), and proves the last of them for an
-adversary that corrupts after the ciphertext is published (Section~\ref{sec:late}). The cost is ciphertext size:
-a ciphertext has one ML-KEM ciphertext per member, 1,120 bytes with the share. Section~\ref{sec:tickets} adds a
-key per ticket, which the application of Section~\ref{sec:mempool} needs: an encrypted mempool for Ethereum,
-where the size is compared with a stated bandwidth requirement. Section~\ref{sec:proved} states every formal
-result once, with its assumptions and what it does not cover.
+This paper works out silent threshold release for consensus outcomes from unmodified FIPS~203 ML-KEM~\cite{nist2024fips203}
+and pairs it with a compact Module-LWE mempool tier. Sections~\ref{sec:scheme} and~\ref{sec:why} derive what each
+member must commit to in advance for the five requirements to hold, and show why naive shared randomness fails under
+rogue or revealed keys. Section~\ref{sec:late} proves receiver selective-opening secrecy under adaptive corruption
+after the ciphertext is published, in both the classical and quantum random-oracle models. Section~\ref{sec:tickets}
+introduces per-ticket tree covers so transactions omitted from a decided block stay confidential.
+Section~\ref{sec:mempool} applies the framework to Ethereum's encrypted mempool: we prove that Reed--Solomon
+code-indexed schedules close same-slot proposer twin-block equivocation under stock ML-KEM, prove that interactive
+possession-voted private delivery is bounded by $t \le n - 2f$ once endogenous reveal optionality is excluded, and
+present Construction~S, a common-matrix Module-LWE tier with zero-slack registration proofs and 2.61--8.24\kB{} public
+ciphertexts at full $t = 2f+1$ threshold and prepaid one-keyset-per-slot disputes. Section~\ref{sec:proved} states
+every formal result in one place, separating machine-checked Isabelle/CryptHOL theorems from paper proofs.
 
 \section{The construction}\label{sec:scheme}
 
@@ -283,9 +292,11 @@ keys are revealed, and members register keys with no check of their form. We ran
 scheme at ML-KEM-768 parameters, in a numerical model. Three members with chosen public keys recover the shared
 randomness and every other member's share. With honest keys, 1,024 members whose secret keys are revealed
 recover it by least squares, and at $n = 2{,}000$ with $t = 1{,}334$ that is below the threshold
-(Appendix~\ref{app:shared}). The construction therefore uses one KEM ciphertext per member. The two
-alternatives that we know change something else: a different lattice scheme with proofs of well-formed
-keys~\cite{arlynx2026master}, or keys delivered in private (Section~\ref{sec:mempool}).
+(Appendix~\ref{app:shared}). Stock ML-KEM schedules therefore use one KEM ciphertext per member. Breaking the
+$1{,}120\,n$-byte ceiling requires changing either the transport or the lattice parameters: delivering per-member wraps
+point to point (which caps option-free thresholds at $t \le n - 2f$), running an interactive threshold
+IBE~\cite{arlynx2026master}, or lifting to a 25--27-bit common-matrix Module-LWE ring with zero-slack registration
+proofs and noise flooding (Construction~S, Section~\ref{sec:mempool}).
 
 \section{Secrecy under adaptive corruption after the ciphertext}\label{sec:late}
 
@@ -372,6 +383,39 @@ occur in the extensions of this paper (Appendix~\ref{app:sum}, Section~\ref{sec:
 a seed hash: in the place of $H(\sigma)$ its leaf contains a fixed value or the hash of a signature key, and a
 sender rejects a leaf of that kind that contains anything else.
 
+\para{Quantum random-oracle queries.} When the adversary queries $H$, $X$ and ML-KEM's internal hash $G$ in quantum
+superposition, two obstacles break a naive translation of~\eqref{eq:late}. First, the challenger cannot leave a pad
+undefined and program it lazily after an opening. Second, treating ML-KEM as a black-box KEM incurs a square-root
+one-way-to-hiding (O2H) loss inside ML-KEM's own QROM key-indistinguishability proof, and nesting that square root
+inside a second O2H square root for the wrap pad yields a fourth-root bound that is vacuous at $q = 2^{64}$ queries.
+
+Opening ML-KEM one layer to its underlying public-key encryption scheme $\mathrm{K\text{-}PKE}$ avoids the nested root
+and eliminates any factor in the number of openings (Appendix~\ref{app:qrom}). At the moment the challenge ciphertext
+is formed, the derivation bundle $\rho(K, h)$, ML-KEM's hash input $g_l = \mathrm{cn}_l \cat H(ek_l)$, and the wrap
+pad input $x_l = (\text{``wrap''}, \mathit{ss}_l, h, l)$ for each leaf $l \notin O_0$ have 256 bits of min-entropy
+from $K$, $\mathrm{cn}_l$ and $\mathit{ss}_l$; tight adaptive reprogramming~\cite{grilo2021tight} replaces all
+$1 + 2L'$ values by fresh randomness at additive cost
+$\varepsilon_{\mathrm{rep}} = (1 + 2L')(\sqrt{q_0 \cdot 2^{-256}} + q_0 \cdot 2^{-257})$ over the $q_0$ pre-challenge
+queries. From the challenge onward, a windowed semi-classical O2H reduction~\cite{ambainis2019semiclassical} answers
+in-window queries with the pre-challenge oracle and closes each leaf's window—restoring the challenge value at zero
+cost—when its atom opens. Because the reduction to $\mathrm{K\text{-}PKE}$ IND-CPA holds both candidate coin messages
+$(m_0, m_1)$, it implements the semi-classical membership check at $g_l$ coherently without measuring a random query.
+For query depth $d = d_0 + d_1 \le q = q_0 + q_1$, $L'$ unopened leaves and $A'$ unopened atoms, the QROM advantage
+satisfies (proved on paper, Appendix~\ref{app:qrom}):
+\begin{multline}\label{eq:qrom}
+  \Adv \;\le\; \Adv^{\mathrm{body}} \\
+  {} + \sum_{b \in \{0,1\}} \Bigl(
+    2\sqrt{(d+1) P_{\sigma,b}} + \varepsilon_{\mathrm{rep}} + 2\sqrt{(d_1+1) P_{2,b}}
+  \Bigr),
+\end{multline}
+where $P_{\sigma,b} \le 4q A'\, 2^{-256} + \sum_{a \notin O_0} \Adv^{\mathrm{tree}}_{\sigma,a,b}$ and
+$P_{2,b} \le 4q_1(1 + L')\, 2^{-256} + \sum_{l \notin O_0} (\Adv^{\mathrm{cpa\text{-}kpke}}_{l,b} +
+\Adv^{\mathrm{tree}}_{l,b})$. Unlike the generic QROM selective-opening bound of Pan and Zeng~\cite{pan2023selective},
+which scales as $(n_{\mathrm{op}} + 1)^2 q \sqrt{\Adv^{\mathrm{ow}}}$, \eqref{eq:qrom} has no factor in the number of
+openings and achieves $\sqrt{d \cdot \Adv^{\mathrm{cpa\text{-}kpke}}}$. At $q = d = 2^{64}$ and $L' = A' = 7$, the
+statistical terms sum to $2^{-58.5}$ ($2^{-56.5}$ at $L' = 128$) and the computational term is $2^{-44.6}$ when each
+leaf's $\mathrm{K\text{-}PKE}$ and tree advantage is at most $2^{-160}$.
+
 \section{Per-ticket keys and omitted transactions}\label{sec:tickets}
 
 \para{Omitted transactions under one key per event.} Suppose Alice's bid is an order for the batch that block
@@ -444,30 +488,36 @@ adversary chooses another ticket. No guess is sampled, so the loss is at most a 
 outcome and list after the ciphertext costs nothing.
 
 \begin{table*}[t]
-\caption{The post's requirements for the threshold scheme, against committed key schedules with public
-encrypted shares and with private key delivery. Neither has a security proof for this flow.}\label{tab:req}
+\caption{Herold's encrypted-mempool requirements~\cite{herold2026towards} across our three silent-setup tiers:
+code-indexed stock ML-KEM schedules (Construction~A), possession-voted private key delivery, and common-matrix
+Module-LWE with sliced wraps (Construction~S).}\label{tab:req}
 \centering\small
-\begin{tabularx}{\textwidth}{@{}>{\RR}p{3.3cm}>{\RR}p{2.1cm}>{\RR}X@{}}
+\begin{tabularx}{\textwidth}{@{}>{\RR}p{3.1cm}>{\RR}p{2.4cm}>{\RR}X@{}}
 \toprule
 Requirement & Met & Remarks \\
 \midrule
-Post-quantum & yes, in its primitives & ML-KEM-768, SHAKE256 and Keccak-256, with ML-DSA-65~\cite{nist2024fips204}
-  or hash-based signatures on submissions, refusals and members' messages. The proofs of Section~\ref{sec:proved} are for classical
-  queries to the random oracles. \\
-Silent setup, so that the committee can rotate & yes, among members & One 56-byte commitment per member per period,
-  computed alone. Members or mirrors must still serve keys to senders: $n$ keys per ticket, 249\kB{} with paths
-  at $n = 128$ and 256 tickets per slot, between the block and the deadline. \\
-Each member computes its part alone & yes & A cover, from the member's state and the chain. With private
-  delivery, the keys it was sent, after one message from each sender. \\
-Public combination & yes & Counting releases is hashing only. Decrypting one ticket is $t$ key generations and $n$
-  encapsulations, 5\,ms at $n = 128$; with private delivery about $2n$ hash calls and one interpolation,
-  0.4\,ms, and 0.3\,ms to check the result against the public ciphertext. \\
-Threshold a parameter & yes & Any $1 \le t \le n$, exact, with no gap between secrecy and reconstruction. \\
-Bandwidth & \textbf{no} with public encrypted shares & 1,120 bytes per member per transaction on the critical path:
-  143.6\kB{} at $n = 128$, 286.9\kB{} at 256. With private delivery 32 bytes per member in public and 2.1\kB{}
-  per member point to point. \\
-No batch decryption needed & yes & One cover per member decrypts the slot's seen tickets and no others. With
-  private delivery the release is per ticket. \\
+Post-quantum & yes & Stock FIPS~203 ML-KEM-768 (Construction~A and private delivery) or rank-5 Module-LWE with
+  hash-based Ligero key proofs (Construction~S), plus SHAKE256, Keccak-256 and ML-DSA-65~\cite{nist2024fips204} or
+  WOTS+C~\cite{hulsing2022sphincsc}. Construction~A's secrecy bound extends to the QROM~\eqref{eq:qrom}. \\
+Silent setup, so that the committee can rotate & yes, among members & Zero inter-member messages. Construction~A posts
+  one 56-byte root per member (tables served by mirrors: 249--303\kB{} at $n = 128$). Construction~S posts 8.0--8.6\kB{}
+  of column pairs plus 13.2--14.3\kB{} amortized Ligero proof per member per active batch. \\
+Each member computes its part alone & yes & One seed or ticket cover (Construction~A), one 640\,B short vector
+  per block hash (Construction~S), or signed delivered keys after one sender message (private delivery). \\
+Public combination & yes & Construction~A: 5\,ms per ticket at $n = 128$. Private delivery: 0.4\,ms plus 0.3\,ms
+  re-encryption check. Construction~S: 7.7\,ms key combination once per block plus 3.8\,ms per transaction. \\
+Threshold a parameter & exact in A \& S; capped in private delivery & Construction~A and Construction~S (48-byte ROM
+  mode; $t - 16$ privacy ramp in 4-byte mode) reach full $t = 2f+1$. Option-free private delivery is capped at
+  $t \le n - 2f$ ($t = f+1 = 43$ at $n = 128, f = 42$). \\
+Bandwidth & \textbf{yes} in S \& private delivery; \textbf{no} in public A & Public Construction~A: 143.6\kB{} per
+  ciphertext at $n = 128$ ($1{,}120\,n$\,B). Private delivery: 4.3\kB{} public + 2.1\kB{} point-to-point per member.
+  Construction~S: \textbf{2.61\kB{}} public ciphertext (4-byte ramp wraps) or \textbf{8.24\kB{}} (48-byte ROM wraps) at
+  $n = 128$, zero point-to-point messages. \\
+Same-slot twin-block equivocation & closed in code-indexed A, S \& private delivery & Reed--Solomon
+  \texttt{CodeIndex} bounds cross-block key agreement to $\le k - 1$, closing twin-block equivocation under collision
+  resistance in stock ML-KEM and Construction~S alike. \\
+No batch decryption needed & yes & Per-ticket cover (ticketed A), per-block vector opening all included tapes
+  (Construction~S, with prepaid 1-keyset-per-slot \texttt{Void} disputes), or per-ticket key (private delivery). \\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -528,68 +578,219 @@ every ciphertext under the block hash. And once the members have erased the inst
 voided or orphaned cannot be decrypted by any number of corrupted members, where a share of an identity-based
 master key decrypts for every identity for as long as it exists.
 
-\para{Bandwidth.} The one requirement that is not met is the cost identified in Section~\ref{sec:why}: 1,120
-bytes per member in every encrypted transaction, 143.6\kB{} at 128 members and 286.9\kB{} at 256. Hall-Andersen, Simkin and Wagner share to
-a sampled committee, and their post-quantum instantiation, by the sizes they report, adds about 430\kB{} to a ciphertext for any
-committee, at up to a third of the members corrupted~\cite{hallandersen2025silent}. It is the one post-quantum
-scheme with silent setup, a ciphertext independent of the committee and concrete sizes that we know of. Public
-encrypted shares are smaller up to about $n = 384$ and larger beyond. The two are not the same
-object: theirs has a soft threshold, a second assumption and a release per ciphertext
-(Section~\ref{sec:related}). A lattice threshold identity-based scheme of ours has, as its paper reports, a ciphertext of 74.4\kB{}
-for any committee, which public encrypted shares exceed from 67 members on, and needs an interactive key
-generation and interactive preparation for every identity~\cite{arlynx2026master}. Taking the whole
-validator set as the committee is infeasible: at $10^6$ members one ciphertext would be 1.1\,GB.
+\para{Bandwidth.} In stock ML-KEM schedules (Construction~A), the one unmet requirement is ciphertext size: 1,120 bytes
+per member in every encrypted transaction, 143.6\kB{} at 128 members and 286.9\kB{} at 256 (1.1\,GB across $10^6$
+validators). Hall-Andersen, Simkin and Wagner share to a sampled virtual committee of 500 entries of 860 bytes, adding
+about 431\kB{} of post-quantum overhead for any committee size at $< n/3$ corruptions~\cite{hallandersen2025silent}
+(larger than Construction~A up to $n = 384$, with a soft threshold and per-ciphertext partial decryptions;
+Section~\ref{sec:related}), while our interactive lattice threshold IBE produces 74.4\kB{} ciphertexts at the cost of
+an interactive Gaussian pool per identity~\cite{arlynx2026master}. Before introducing Construction~S, which reduces
+public ciphertexts to 2.61\kB{} at $n = 128$ under silent setup, we resolve two structural problems in the stock
+ML-KEM mempool itself: same-slot proposer equivocation, and the exact threshold ceiling of private key delivery.
 
-\para{Private key delivery.} The public ciphertext can be made small by sending each member its part in
-private. The sender draws $K$ and derives from it one symmetric key $k_i$ per member, a Merkle root over the
-$H(k_i)$, a sharing of $K$ at threshold $t$, and for each member an encrypted share of 32 bytes, its share
-masked under $k_i$. The public encrypted transaction is a header with the root, the $n$ encrypted shares and
-the body: $161 + 32n$ bytes with a 32-byte payload, 4,257 bytes at $n = 128$. To member $i$ the sender sends a
-\emph{delivery}, 2,105 bytes at $n = 128$: the signed header, an ML-KEM encapsulation to that member's
-committed key for $(s, j)$,
-$k_i$ masked under the encapsulated secret, and the Merkle path of $H(k_i)$ to the root. A member stores a key
-only if the ticket's holder signed the header and the decapsulated key hashes to the leaf that the path
-identifies. When the release condition holds, it signs the keys of the seen tickets that it holds and erases
-the slot's keys and its instance. Anyone with $t$ keys recovers $K$, rebuilds the public ciphertext from it and
-compares. $B_2$ then contains one 32-byte $K$ per seen ticket, and a validator checks it with hashes alone
-(Figure~\ref{fig:mempool}).
+\subsection{Reed--Solomon code-indexed schedules close twin-block equivocation}\label{sec:codeindex}
 
-This meets the bandwidth requirement in the public ciphertext, and it differs from public encrypted shares in
-three respects.
-\begin{itemize}
-\item \emph{Delivery is a second availability problem.} The voting committee sees the public ciphertext and
-  cannot see whether the members received their keys. A sender that delivers to $t - 1$ members, with one
-  member silent, would leave a seen ticket that can be neither decrypted nor refused. So each member signs a
-  \emph{possession statement}, which lists the tickets for which it holds a key, and a bit must not be set for
-  a ticket that fewer than $t_h$ members hold. The single tolerance of public encrypted shares, $n - t$ silent
-  members, splits into two that add up to it: $n - t_h$ members without a delivery, and $t_h - t$ holders that
-  withhold. At $n = 128$ and $t = 86$, $t_h = 107$ tolerates 21 of each.
-\item \emph{A released key is not attributable by itself.} $k_i$ is the sender's own value, so the sender can
-  publish it too. A key is evidence against a member only under that member's signature. With public encrypted
-  shares any seed that becomes public is evidence against its member through the committed tree.
-\item \emph{The KEM must be IND-CCA secure.} A member decapsulates what a sender chose, and its signed
-  possession statement reveals in public whether the result matched. These keys are therefore keys of instances
-  that are never released, and their leaves commit to no seed hash (Section~\ref{sec:late}).
+\para{The twin-block attack under slot-and-index keys.} Herold takes the hash of $B_0$ as the IBE identity so that any
+reorganization invalidates ciphertexts encrypted for the orphaned block. Indexing committed keys by $(s, j)$ achieves
+this across different slots, since an orphaned slot receives no release, and fails within a single slot: a proposer
+who signs two blocks $B_0 \ne B'_0$ for slot $s$ (incurring an initial slashing penalty of only $1/4096$ of effective
+balance~\cite{ethereum2026specs}) can show $B_0$ privately to a victim with ticket $j$, wait for the victim's
+ciphertext, and publish $B'_0$ with the proposer's own ticket at index $j$. Every honest member releases $(s, j)$ for
+$B'_0$, disclosing the victim's unexecuted transaction.
+
+At first sight, closing this non-interactively with pre-committed ML-KEM keys appears impossible by pigeonhole: each
+member commits to finitely many keys $L$ in slot $s$ before $B_0$ exists, whereas the proposer chooses both block
+hashes from $2^{256}$ strings, so two blocks must collide at a member's key. That single-member pigeonhole is
+harmless, because one colliding leaf exposes \emph{one} share while decryption requires $t$. To read the victim's
+ciphertext after corrupting $f$ members, the proposer must find two block hashes whose selected leaves coincide at
+$t - f$ honest members simultaneously.
+
+\para{Polynomial evaluation turns equivocation into root counting.} Equip the $n$ committee members with distinct
+public points $\alpha_1, \dots, \alpha_n \in \GF(2^m)$ ($2^m \ge n$), let each member commit to $L = 2^m$ ML-KEM-768
+leaves below slot $s$ (still under one 56-byte epoch Merkle root), and map any slot-and-block identity $(s, \mathit{id})$
+via a collision-resistant 256-bit hash $H(s, \mathit{id}) = (m_0, \dots, m_{k-1}) \in \GF(2^m)^k$ with
+$k = \lceil 256/m \rceil$ to the degree-$(k-1)$ Reed--Solomon evaluation (\texttt{CodeIndex}):
+\begin{equation}\label{eq:codeindex}
+  y_i(s, \mathit{id}) = P_{H(s,\mathit{id})}(\alpha_i),\;
+  P_m(X) = \sum_{j=0}^{k-1} m_j X^j .
+\end{equation}
+Geometrically, for $k = 2$, each block digest defines a line over $\GF(2^m)$ and member $i$ selects the key on that
+line at abscissa $\alpha_i$; two distinct lines meet in at most one point, regardless of how an adversary chooses
+them. In general, write $\mathrm{Agr}(\mathit{id}, \mathit{id}') = \{\,i \in [n] : y_i(s, \mathit{id}) =
+y_i(s, \mathit{id}')\,\}$.
+
+\smallskip\noindent\textbf{Proposition 1} (\emph{Reed--Solomon agreement bound vs.\ independent hashing}).
+\emph{(i)~Code form.} Under~\eqref{eq:codeindex}, if $H(s, \mathit{id}) \ne H(s, \mathit{id}')$ then
+$|\mathrm{Agr}(\mathit{id}, \mathit{id}')| \le k - 1$. If each honest member releases at most one leaf in slot $s$
+(for canonical block $\mathit{id}_1 \ne \mathit{id}^*$) and punctures the slot node, an adversary adaptively
+corrupting at most $f$ members holds at most $f + k - 1$ shares of $\mathit{id}^*$; when $t \ge f + k$, twin-block
+confidentiality reduces directly to Result~\ref{res:late} (in its per-(key, position) form) plus collision resistance
+of $H$.
+\emph{(ii)~Hash form.} Under independent per-member hashing $y_i = H'(i, s, \mathit{id}) \bmod L$ in the random-oracle
+model, a proposer making $Q$ queries prepares $\binom{Q}{2}$ candidate pairs and chooses its $f$ corruptions
+\emph{after} observing where two candidates agree, yielding collision probability up to
+$\tfrac{1}{2}Q(Q-1)\Pr[\mathrm{Bin}(n, 1/L) \ge t - f]$.
+
+\smallskip\emph{Proof.} For~(i), $P_{H(s,\mathit{id})} - P_{H(s,\mathit{id}')}$ is a nonzero polynomial of degree at
+most $k - 1$ over $\GF(2^m)$ and vanishes at at most $k - 1$ distinct points $\alpha_i$. An uncorrupted member $i$
+releases $y_i(s, \mathit{id}_1)$ and erases all other leaves of slot $s$, exposing $y_i(s, \mathit{id}^*)$ if and only
+if $i \in \mathrm{Agr}(\mathit{id}^*, \mathit{id}_1)$, so at most $f + |\mathrm{Agr}(\mathit{id}^*, \mathit{id}_1)| \le
+f + k - 1 < t$ leaves of $\mathit{id}^*$'s policy ever open. For~(ii), any two distinct queried identities induce
+independent uniform vectors in $[L]^n$, agreeing at $a \ge t - f$ of the $n$ positions with probability
+$\Pr[\mathrm{Bin}(n, 1/L) \ge a]$; corrupting $f$ non-agreeing positions afterwards exposes $f + a \ge t$ shares, and
+summing over $\binom{Q}{2}$ pairs gives the bound (tight up to constants in pair-search experiments,
+Appendix~\ref{app:mempool}).\qed
+
+\smallskip Both factors in Proposition~1(ii) matter concretely. At $n = 128, f = 42, t = 86$ and $L = 32$, a static
+single-pair tail $\Pr[\mathrm{Bin}(86, 1/32) \ge 44] = 2^{-139.5}$ falls to $2^{70}$ under pair search and to just
+\textbf{54 bits} ($\frac{1}{2}\cdot 108.7$) once corruptions are chosen after seeing the agreement set; reaching 128 bits
+by independent hashing requires $L = 512$ keys per slot with zero offline tolerance ($L = 4{,}096$ with 12 offline).
+Under \texttt{CodeIndex} over $\GF(2^8)$ ($L = 256$ leaves per slot, 303\kB{} table, $k = 32$), agreement never exceeds
+$k - 1 = 31$, closing twin-block equivocation deterministically under 256-bit collision resistance for every
+$t \ge 74$ (allowing up to 12 offline honest members at $n = 128$, 54 at $n = 256$, and 143 at $n = 512$ over
+$\GF(2^9), k = 29$; Table~\ref{tab:codeindex}). Nesting the ticket index beneath $y_i(s, \mathit{id})$ preserves
+omitted-ticket privacy as well.
+
+\subsection{Private key delivery and the \texorpdfstring{$t \le n - 2f$}{t <= n - 2f} reveal-optionality bound}\label{sec:private}
+
+\para{Protocol.} Public ciphertext bandwidth can be reduced under stock ML-KEM by sending each member its key material
+point to point (Figure~\ref{fig:mempool}). From $K$ the sender derives symmetric keys $k_1, \dots, k_n$, a Merkle root
+over $H(k_i)$, and a threshold-$t$ sharing of $K$, broadcasting a public transaction of $161 + 32n$ bytes (4,257 bytes
+at $n = 128$) and sending each member $i$ a 2,105-byte private delivery containing an ML-KEM encapsulation of $k_i$ to
+member $i$'s IND-CCA key for $(s, j)$ (whose leaf omits $H(\sigma)$, Section~\ref{sec:late}) and the Merkle path of
+$H(k_i)$. Because the timeliness committee cannot observe private deliveries, each member broadcasts a signed
+\emph{possession statement} listing the tickets for which it verified a valid delivery, and $B_1$ sets a ticket's bit
+only if at least $t_h$ members signed possession for it. After $B_1$ is confirmed, holders sign and release their
+$k_i$; $B_2$ records the reconstructed 32-byte $K$ per included ticket, verifiable by hashing alone.
+
+\para{Why option-free possession voting forces $t \le n - 2f$.} Splitting non-interactive public ciphertexts into
+private delivery plus a possession vote $t_h$ pinches the threshold between two adversarial margins that cannot share
+slack:
+\begin{enumerate}[leftmargin=1.8em]
+\item \emph{Censorship resistance for honest senders ($t_h \le n - f$).} An honest sender delivers valid keys to all
+  $n$ members, of whom up to $f$ Byzantine members may stay silent. To guarantee that every honest transaction collects
+  $t_h$ possession signatures, the protocol must set $t_h \le n - f$.
+\item \emph{Zero post-ordering reveal optionality ($t + f \le t_h$).} Suppose $t_h < t + f$, so $w = t_h - t + 1 \le f$.
+  A strategic sender colluding with $w$ Byzantine committee members delivers valid keys to $t - 1$ honest members and
+  to its $w$ colluders, collecting $(t - 1) + w = t_h$ possession signatures so its ticket is included and ordered in
+  $B_1$. After observing external market prices and the public ordering at $B_1$, the coalition holds binary control:
+  releasing one colluder's key brings the public count to $t$ and executes the trade, while withholding all $w$ keys
+  leaves $t - 1$ honest keys and aborts execution without penalty. Eliminating this free endogenous reveal/block
+  option requires at least $t$ \emph{honest} holders among every $t_h$ possession signers, hence $t + f \le t_h$.
+\end{enumerate}
+
+\smallskip\noindent\textbf{Proposition 2} (\emph{Private-delivery threshold ceiling}). \emph{In any possession-voted
+private-delivery protocol over $n$ members tolerating $f$ Byzantine members, simultaneous censorship-free inclusion of
+honest senders and forced post-ordering decryption require}
+\begin{equation}\label{eq:optbound}
+  t + f \;\le\; t_h \;\le\; n - f \quad\Longrightarrow\quad t \;\le\; n - 2f .
+\end{equation}
+\emph{For $n = 3f+1$, the highest option-free reconstruction threshold is $t = f + 1$ with $t_h = 2f + 1$.}
+
+\smallskip Concretely, at $n = 128$ and $f = 42$, choosing $(t = 86, t_h = 107)$ violates both halves
+of~\eqref{eq:optbound}: 22 silent Byzantine members prevent any honest sender from reaching $t_h = 107$, while a
+sender colluding with $107 - 86 + 1 = 22 < f$ validators obtains a 100\% free post-ordering reveal/block option.
+Enforcing~\eqref{eq:optbound} caps private delivery at $t = f + 1 = 43, t_h = 2f + 1 = 85$ (or $t = 44, t_h = 86$ at
+$n = 128$), reducing early-decryption resistance from $2f + 1 = 85$ down to $f + 1 = 43$ (Table~\ref{tab:private}).
+
+\para{Comparison with time-locked and staked optionality defenses.} Naraghi~\cite{naraghi2026reveal} formalizes
+exogenous and endogenous reveal optionality ($V^{\mathrm{endo}}$) and proves that under public reconstruction and
+last-mover release, any blocking coalition of $n - t + 1$ members reconstructs plaintexts privately before choosing
+whether to withhold ($\min(t, n - t + 1) \le \lceil n/2\rceil$, Theorem~4), proposing \emph{Blind Simultaneous Release
+(BSR)} in which releasers lock shares under 1--2\,s sequential hash chains (assuming $\gamma$-solver hardware parity)
+backed by a slashable deposit $S$ exceeding the largest single MEV gain. Buterin, Dao and Drake's
+\emph{leanSeal}~\cite{buterin2026leanseal} removes the committee altogether via 30\,s Mahmoody--Moran--Vadhan
+chained-SHA-256 puzzles (452\,B, 21\,s all-core M4 build assuming $\ell^* = 3.5$\,ns ASIC latency, plus a bond for
+malformed puzzles), at the cost of per-ciphertext parallel hashing, hardware-latency risk, and inevitable disclosure
+of excluded transactions. By contrast, non-interactive public ciphertexts at $t = 2f+1$ have $n - t + 1 = f + 1 > f$,
+so \emph{no} $f$-coalition can block release or exercise an endogenous option—achieving forced opening with zero
+time-locks, zero hardware-speed assumptions, and zero slashing stake. What remains is achieving $t = 2f+1$ public
+ciphertexts in kilobytes rather than $1{,}120\,n$ bytes.
+
+\subsection{Construction S: compact public ciphertexts at \texorpdfstring{$t = 2f+1$}{t = 2f+1}}\label{sec:srpw}
+
+\para{Why common-matrix Module-LWE with sliced wraps and zero-slack proofs breaks the bandwidth wall.} Naive
+shared-randomness ML-KEM failed in Section~\ref{sec:why} for two reasons: rogue public vectors directly extract the
+shared randomness $r$, and ML-KEM's 12-bit modulus $q = 3329$ leaves no room for flooding noise wide enough to drown
+the linear hints leaked by $t - 1$ honestly released keys. Construction~S works over
+$R_q = \mathbb{Z}_q[X]/(X^{256}+1)$ at module rank $K = 5$ under a public 25--27-bit NTT prime $q$ and one common
+matrix $\bar{A} \in R_q^{5 \times 5}$, pairing an extractable zero-slack registration proof with Gaussian noise
+flooding, 13-bit shared vector $c_1$ ($2{,}080$\,B, keeping per-coefficient wrap failure $< 2^{-157}$ even for the
+worst key admitted by the proof) and 2-bit sliced share wraps (4 bytes per member; Table~\ref{tab:srpw}).
+
+\begin{itemize}[leftmargin=1.6em]
+\item \emph{Column pairs and the sum-of-3-ternaries mask ($\ge 119$-bit one-release sibling security).} For each batch
+  of a 256-batch epoch, member $i$ registers $(a_i, b_i) = (\bar{A}^{\!\top} x_i + x'_i,\; \bar{A}^{\!\top} y_i + y'_i)$.
+  For block hash $\mathit{id}$ with monomial challenge $c_i \in \{\pm X^s\}_{s < 256}$, member $i$'s slot-block public
+  key is $u_i = a_i + c_i b_i$ and its released secret is $z_i = x_i + c_i y_i$ ($640$\,B in 4-bit nibble packing).
+  Sampling $(x_i, x'_i)$ from a single ternary $\{-1,0,1\}$ alongside ternary $(y_i, y'_i)$ leaks too much on a sibling
+  block after one release: whenever $|z_{i,h}| = 2$ (probability $2/9 = 22.2\%$), both summands are pinned, revealing
+  $284$ exact secret coordinates of $y_i$ and $284$ noiseless equations from $z'_i = u_i - \bar{A}^{\!\top} z_i$ and
+  dropping rank-5 primal Core-SVP from $136.7$ bits to $58.4$ bits ($\beta = 200$). Drawing the mask $(x_i, x'_i)$ as a
+  \emph{sum of three independent ternaries} in $[-3, 3]$ while keeping $(y_i, y'_i)$ ternary (public check
+  $\|z_i\|_\infty, \|u_i - \bar{A}^{\!\top} z_i\|_\infty \le 4$, adding 1 bit to $q$ for the doubled key norm) reduces
+  exact coordinate exposure to $2/81 = 2.5\%$ and restores \textbf{119.1 Core-SVP bits} after one release.
+\item \emph{Reed--Solomon codeword challenges.} Rather than hashing $(i, s, \mathit{id})$ independently into 512
+  signed monomials (which leaves an 83-bit pair-search bound at $n = 128$), member $i$'s challenge $c_i$ is the $i$-th
+  symbol of a degree-28 Reed--Solomon codeword over $\GF(2^9)$ ($k = 29$ for $n \le 512$). By Proposition~1(i), any two
+  distinct block hashes share challenges at \textbf{at most 28 members}, deterministically and at zero byte cost.
+\item \emph{Zero-slack Ligero cubic registration proof.} Once per 256-batch epoch, each member proves in zero knowledge
+  that every secret and error summand across all registered pairs satisfies the exact ternary cubic $v^3 - v = 0$
+  (committing six ternary ring-vectors $x_{1}, x_{2}, x_{3}, x'_{1}, x'_{2}, y$ per batch and deriving the remaining two
+  error vectors $x'_{3}, y'$ linearly from $(a_i, b_i)$ and $\bar{A}^{\!\top}$ at opened columns) via an interleaved
+  Reed--Solomon code ($8{,}192$ columns, subgroup $\ell = 256$, $138$ opened columns over
+  $\mathbb{Z}_q[T]/(T^6 - T - a)$). Because the final error vectors are never committed, the proof achieves zero norm
+  slack ($s = 1$), stage soundness $\le 2^{-128.65}$ per query stage, and perfect algebraic HVZK (3.39\MB{} per
+  256-batch epoch at $n = 128$, or 13.2\kB{} amortized per active batch).
+\item \emph{4-byte ramp wraps and 48-byte adaptive-ROM wraps.} In ramp mode, the sender packs a 32-byte key and
+  $t - 16$ uniform mask words (the $2t$-byte \emph{tape}) into $\GF(2^{16})$ polynomials so member $i$ receives one
+  16-bit share encoded across 16 two-bit coefficients of $\langle u_i, r\rangle + \text{flood} + \lfloor q/2\rfloor
+  \text{bit}$ (\textbf{4 bytes per member}): total ciphertext overhead including the 16-byte AEAD tag is
+  \textbf{2,608\,B at $n = 128$} (4,144\,B at $n = 512$; 10,288\,B at $n = 2{,}048$), perfectly hiding the key against
+  $t - 16 = 70 \ge f + 28$ shares at $n = 128, t = 86$. For a static release schedule, secrecy reduces to Module-LWE
+  via centered subgaussian replenishment (Lemma~CSR); for fully adaptive post-ciphertext openings without
+  $\binom{n}{|O|}$ guessing loss, a second mode wraps a 128-bit per-member seed $r_i$ in 32 bytes plus a 16-byte
+  random-oracle-masked share (\textbf{48 bytes per member}, \textbf{8,240\,B} total overhead and a 32-byte seed tape at
+  $n = 128$), reducing adaptively in the ROM with loss $n \cdot q_H$.
+\item \emph{Directory-free validator recomputation and empty-slot skipping.} Validators on chain hold only one 32-byte
+  epoch Merkle root per member (4.1\kB{} total state at $n = 128$) and advance the batch index only on slots with at
+  least one encrypted transaction (0 bytes and 0 consumed pairs on empty slots). In $B_2$ each consistent ticket carries
+  its $2t$-byte tape (172\,B at $n = 128$; 32\,B in 48-byte ROM mode), from which validators re-encrypt and compare all
+  $n$ wraps. Because $(z_i, z'_i)$ reconstructs $u_i = \bar{A}^{\!\top} z_i + z'_i \bmod q$ directly, supplying
+  authenticated $(z_i, z'_i)$ for $t$ releasers and Merkle-opened $u_j$ for the $n - t$ silent members requires only
+  \textbf{348.0\kB{} per active slot} at $n = 128$ (vs.\ 1.02\MB{} for the full pair directory, which resides in a
+  sampled data-availability layer). At 64 encrypted transactions per active slot ($n = 128$), a directory-free
+  validator processes \textbf{526\kB{} per slot (64\,B/member/tx)}, compared with 9.33\MB{}/slot (1,139\,B/member/tx)
+  in Construction~A.
+\item \emph{Prepaid one-keyset-per-slot \texttt{Void} disputes (griefing amplification $= 1$).} If a malicious sender
+  posts an inconsistent ciphertext, $B_2$ marks that ticket \texttt{Void} and attaches, \textbf{once for the entire
+  slot}, $t$ valid released keys (55,214\,B at $n = 128$, 2.21\,M calldata gas = 3.7\% of a 60\,M gas block). Because
+  release is per block hash, one keyset convicts 1 or 64 spoiled tickets alike (whereas private delivery requires
+  22\kB{} \emph{per ticket}, 1.43\MB{} for 64). Every ticket pre-reserves one keyset's gas at $B_0$; consistent
+  \texttt{Opened} tickets receive a full refund in $B_2$, while \texttt{Void} tickets split the single keyset's gas
+  equally, bounding peak block overhead and eliminating free dispute griefing with zero stake.
 \end{itemize}
-Every validator then receives about 1.43\MB{} per slot at $n = 128$ with 64 encrypted transactions, where
-public encrypted shares cost 9.31\MB: a factor of 6.5 and not 34, because the members' two signed messages per
-slot are most of what remains. The sender sends $n$ point-to-point messages inside the half slot between the
-block and the deadline, which was not tested on a network. Nothing is proved about private delivery
-(Appendix~\ref{app:mempool}).
 
-\para{Equivocating proposers.} The post takes the block hash as identity so that a reorganization invalidates
-the encrypted transaction. Keys per slot and index give that for every reorganization but one. If $B_0$ is
-replaced by a block of another slot, the instance of its slot gets no release. But two blocks that one proposer
-signs for the same slot share their keys, and the release for the block that becomes canonical decrypts the
-tickets of the other block. The proposer shows a block with the victim's ticket at index $j$ to the victim
-alone, waits for the encrypted transaction, and publishes another block with a ticket of its own at index $j$.
-Every member releases $(s, j)$. In the prototype all seven do, and the victim's transaction is disclosed and
-not executed. Signing two blocks for a slot is slashable, with an initial penalty of 1/4096 of the validator's
-effective balance in the current specification~\cite{ethereum2026specs}, which a proposer that gains from
-reading one transaction may accept. Private delivery prevents this, since the delivered keys are per
-ciphertext. Three other countermeasures are built, and each has a different cost: a rule by which a member that
-holds two signed headers for a slot refuses it, keys per ticket that the sender fetches when the ticket is
-made, and a pad per ciphertext (Appendix~\ref{app:mempool}).
+\begin{table*}[t]
+\caption{Comparison of our encrypted-mempool tiers at $n = 128, f = 42$ (64 encrypted transactions/slot) against
+recent silent-setup and timed designs.}\label{tab:tiers}
+\centering\footnotesize\setlength{\tabcolsep}{4.5pt}
+\begin{tabularx}{\textwidth}{@{}>{\RR}p{3.0cm}rrrr>{\RR}p{2.2cm}>{\RR}X@{}}
+\toprule
+Scheme & PQ & Public CT & Option-free $t$ & Twin-block safe & Dispute / Griefing & Assumptions \& Setup \\
+\midrule
+Code-indexed Construction~A (§\ref{sec:codeindex}) & yes & 143.6\kB{} & $t = 86$ ($2f{+}1$) & deterministic ($\le 31$) & re-encrypt from releases (0 extra) & Stock FIPS~203 ML-KEM IND-CPA, ROM/QROM; 56\,B silent root \\
+Private delivery (§\ref{sec:private}) & yes & 4.3\kB{} (+2.1\kB{} p2p) & $t = 43$ ($f{+}1$) & per-ciphertext keys & 22\kB{} \emph{per voided tx} & Stock ML-KEM IND-CCA; $n$ p2p sends in $\frac{1}{2}$ slot \\
+Construction~S, ramp / ROM (§\ref{sec:srpw}) & yes & \textbf{2.61\kB{}} / \textbf{8.24\kB{}} & $t = 86$ ($70$ / $85$ priv.) & deterministic ($\le 28$) & \textbf{55.2\kB{} once/slot}, prepaid gas & Rank-5 Module-LWE + hints, 3-ternary mask, hash-only Ligero proof \\
+\addlinespace
+Hall-Andersen et al.~\cite{hallandersen2025silent} & yes & $\approx 431$\kB{} & soft ($(c\pm\varepsilon)n$) & per-ct partial dec. & per-ct partial dec. & IK-PKE + isogeny NIKE, ROM, one-shot adaptive \\
+He et al.\ \emph{c-STE}~\cite{he2026practical} & \textbf{no} & $O(1)$ ($\mathbb{G}_1,\mathbb{G}_2,\mathbb{G}_T$) & exact $t$ & epoch key & Eq-DL per share & Bilinear pairings, powers-of-$\tau$ CRS, AGM+PROM, static \\
+Xuan et al.\ \emph{LiSTEn}~\cite{xuan2026listen} & yes & $O(\tau_{\max}^{3+\theta}\text{--}\tau_{\max}^{11+\theta})$ & exact $t$ & static policy & unquantified & dLWE / $\ell$-sLWE with $2^{O(n^\phi)}$ modulus, asymptotic only \\
+Naraghi \emph{BSR}~\cite{naraghi2026reveal} & host & host + hash pad & $t = 86$ w/ stake $S$ & host-dependent & bisection + stake $S \ge \max\text{MEV}$ & Sequential SHA-256 ($\gamma$-solver parity) + slashable stake $S$ \\
+Buterin et al.\ \emph{leanSeal}~\cite{buterin2026leanseal} & yes & +152--512\,B & committee-free & discloses omitted & bond + bisection & 21\,s M4 parallel SHA-256 per tx, $\ell^* = 3.5$\,ns ASIC bet \\
+\bottomrule
+\end{tabularx}
+\end{table*}
 
 \para{Release timing.} The rule of Section~\ref{sec:scheme} is: after the member's own decision.
 Ethereum's present consensus has no decision short of finality, which takes 64 to 95
@@ -621,8 +822,8 @@ premise on the runs of the adversary.
 
 \begin{table*}[t]
 \caption{Status of the results. Machine-checked: a theorem of the Isabelle/CryptHOL development, named in the last
-column. Argued: an argument in a report that the companion archive contains, which is not a proof in this paper. No
-result is proved on paper only.}\label{tab:status}
+column. Proved on paper: a self-contained mathematical proof in Section~\ref{sec:mempool}, Appendix~\ref{app:qrom} or
+the companion archive's soundness report, not mechanized in Isabelle.}\label{tab:status}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}r>{\RR}p{3.5cm}>{\RR}p{4.6cm}>{\RR}X@{}}
 \toprule
@@ -733,8 +934,9 @@ erased node is gone. The game's ciphertext is that of Result~\ref{res:static} wi
 as in the code.
 \rpart{Does not cover.} A context, keys or
 messages that depend on seeds which the adversary chose to open: what is open before the challenge is $O_0$.
-Quantum queries: the proof defines oracle values after the adversary's choices, which a classical oracle allows
-and which needs an argument of its own against quantum queries~\cite{pan2023selective}. Corruption between two challenge ciphertexts: for $k$ ciphertexts to one policy, each under its own context, the
+Quantum queries in the Isabelle theories: the mechanized proof defines oracle values after the adversary's choices,
+whereas quantum random-oracle queries are covered on paper by the K-PKE reduction of~\eqref{eq:qrom}
+(Appendix~\ref{app:qrom}), improving on~\cite{pan2023selective}. Corruption between two challenge ciphertexts: for $k$ ciphertexts to one policy, each under its own context, the
 bound is $k$ bounds for one ciphertext with enlarged query counts, provided that atoms outside $O_0$ are opened only
 after the last ciphertext (machine-checked, Statement~\ref{stm:multi}). A policy chosen after
 the keys are seen, except in two forms. Machine-checked: the adversary chooses, after it has seen the keys,
@@ -803,46 +1005,54 @@ identity-based encryption and with keys returned to an authorized requester~\cit
 al.\ encrypt to committees that a lottery will select in the future~\cite{campanelli2021encryption}; our members
 are fixed when the ciphertext is created, and only the event lies ahead.
 
-\para{Sender-chosen policies over independent keys.} Share-and-encrypt is the first construction of ad hoc
-threshold encryption, proved statically secure from any CPA-secure scheme~\cite{reyzin2018turning}; a dynamic
-threshold KEM with sender-chosen recipients exists from Diffie--Hellman~\cite{kim2024dynamic}. Work on silent
-threshold encryption calls it the trivial construction that a compact scheme must
-beat~\cite{champion2026silent}, and a sender-chosen policy over independently published keys is distributed
-monotone-policy encryption, of which ``what makes the primitive non-trivial is
-compactness''~\cite{goyal2026distributed}. Our formulas are that primitive without compactness. Compact schemes
-exist from pairings~\cite{garg2024threshold,waters2025silent} and from lattice assumptions with asymptotic
-parameters~\cite{afshar2026silent,goyal2026distributed,champion2026silent,xuan2026listen}; we found no concrete
-ciphertext size in the lattice papers. The lattice threshold KEMs of~\cite{lapiha2025lattice,boudgoust2026indcca}
-start from a trusted setup, and their senders do not use ML-KEM. Hall-Andersen, Simkin and Wagner have concrete sizes, by sharing to a
-sampled committee of 500 entries of 860 bytes~\cite{hallandersen2025silent}. Against their 430\kB, ours is
-$168 + 1{,}120\,n$ bytes. What ours keeps is an exact threshold for any $t$, no sampling and so no statistical
-parameter (theirs is 40 bits), the standard KEM alone where theirs adds an isogeny-based key exchange, and a
-release that is a key per event and not a partial decryption per ciphertext. They prove security against one
-further set of corruptions chosen after the ciphertext, and state that they cannot at present prove the fully
-adaptive notion.
+\para{Sender-chosen policies and silent threshold encryption.} Share-and-encrypt is the baseline ad hoc threshold
+construction, proved statically secure from any CPA-secure scheme~\cite{reyzin2018turning}; a dynamic threshold KEM
+with sender-chosen recipients exists from Diffie--Hellman~\cite{kim2024dynamic}. Silent threshold encryption (STE) and
+distributed monotone-policy encryption seek sublinear ciphertexts over independently generated
+keys~\cite{goyal2026distributed}. Pairing-based schemes achieve constant-size ciphertexts under powers-of-$\tau$ setups
+and generic/algebraic group models~\cite{garg2024threshold,waters2025silent}: most notably, He et
+al.'s \emph{c-STE}~\cite{he2026practical} introduces the first STE for dynamically rotating committees of size
+$n \ll N$, replacing Plonk range checks with root-of-unity polynomial divisibility to reduce aggregation from
+$O(N \log N)$ to $O(n \log^2 n)$ ($0.145$\,s + $3.2$\,ms at $N = 2^{20}, n = 2^{10}$) and per-party hint setup from
+$O(N^2)$ to $O(N)$, though it relies on bilinear pairings (not post-quantum), a powers-of-$\tau$ CRS, unweighted
+thresholds and static corruptions. Among post-quantum lattice STE works~\cite{afshar2026silent,goyal2026distributed,champion2026silent,xuan2026listen},
+Xuan et al.'s \emph{LiSTEn}~\cite{xuan2026listen} addresses the Shamir Lagrange-denominator bottleneck over
+$\mathbb{Z}_q$ via binary-lifted programmable secret sharing—bounding integer clearing and adjugate reconstruction
+factors to $O(\min\{t \log N \log(t\log N),\, (N-t)\log N\})$ bits and achieving asymptotic ciphertext sizes
+$O(\tau_{\max}^{11+\theta})$ under decomposed LWE and $O(\tau_{\max}^{3+\theta})$ under $\ell$-succinct LWE—at the
+cost of subexponential modulus-to-noise ratios $2^{O(n^\phi)}$, static challenge-phase security and no concrete
+byte sizes. Trusted-setup lattice threshold KEMs~\cite{lapiha2025lattice,boudgoust2026indcca} do not have silent setup.
+Hall-Andersen, Simkin and Wagner~\cite{hallandersen2025silent} give concrete post-quantum sizes ($\approx 431$\kB{} overhead for
+a 1\MB{} payload at $< n/3$ corruptions) via IK-PKE and optional isogeny NIKE over a 500-slot sampled virtual
+committee, trading exact thresholds for a soft $(c \pm \varepsilon)n$ gap (40-bit statistical security), one-shot
+adaptive corruption, and per-ciphertext partial decryptions. Construction~A retains exact monotone formulas, unmodified
+FIPS~203 ML-KEM and full post-ciphertext adaptive corruption at $168 + 1{,}120\,n$ bytes, while Construction~S reaches
+\textbf{2.61\kB{}} (ramp) and \textbf{8.24\kB{}} (adaptive-ROM) public ciphertexts at $n = 128$ under concrete 25--27-bit moduli
+by sharing over $\GF(2^{16})$ outside LWE, slicing 2-bit wraps, and proving exact ternary key bounds via Ligero~\cite{ames2017ligero,ben2020proximity}.
 
-\para{Selective opening.} Result~\ref{res:late} is receiver selective opening. IND-CPA security
-does not imply it~\cite{bellare2011standard}; it follows from variants of non-committing
-encryption~\cite{hazay2015selective,yang2020possibility}, and our encrypted share is non-committing in the way that a random oracle
-makes possible. With several ciphertexts per key, security in the non-programmable random-oracle model needs long
-secret keys~\cite{yang2020possibility}; the proof for several ciphertexts programs the pad oracle. In
-the quantum random-oracle model, reprogramming after a corruption is the hard step~\cite{pan2023selective}.
-Adaptive compromise is also treated for symmetric encryption in ideal models~\cite{jaeger2020handling}. For
-share-and-encrypt the earlier proofs that we know are the static one and the one-round one cited above.
+\para{Selective opening and QROM.} Result~\ref{res:late} is receiver selective opening, which standard IND-CPA security
+does not imply~\cite{bellare2011standard} and which follows in the ROM from non-committing wrap
+pads~\cite{hazay2015selective,yang2020possibility}. In the QROM, Pan and Zeng~\cite{pan2023selective} obtain a bound
+scaling as $(n_{\mathrm{op}} + 1)^2 q \sqrt{\Adv^{\mathrm{ow}}}$; combining tight adaptive
+reprogramming~\cite{grilo2021tight} at challenge generation with windowed semi-classical
+O2H~\cite{ambainis2019semiclassical} directly to $\mathrm{K\text{-}PKE}$ IND-CPA yields~\eqref{eq:qrom}, removing all
+factors in the number of openings. Adaptive compromise of symmetric primitives is studied
+in~\cite{jaeger2020handling}.
 
-\para{Pending transaction privacy.} When a committee releases one key per epoch, ciphertexts that were
-omitted lose their privacy~\cite{choudhuri2024mempool}. Batched threshold encryption decrypts a block with 80
-bytes from each member and keeps the other ciphertexts confidential, from pairings, with a key generation and a
-setup per epoch.
-BEAST-MEV adds silent setup, again with pairings~\cite{bormet2025beast}, and a lattice-based batch scheme shares
-a trapdoor among the decryptors~\cite{boneh2025threshold}. A recent survey states that ``a construction combining
-silent setup, batched decryption, collision-free encoding, and post-quantum security under standard assumptions
-does not exist in the current literature''~\cite{passeratpalmbach2026sok}. Ticketed instances do not fill that
-gap. They are post-quantum from a standard KEM, need no setup and keep an omitted order confidential, but a
-ciphertext is bound to its slot and its ticket, the sender must hold a funded reservation, the release is not
-of constant size, and the ciphertext is linear in the committee. Deployed and proposed designs use
-pairing-based threshold or identity-based
-encryption~\cite{bebel2022ferveo,fernando2025trx,fairblock2026fairyring}.
+\para{Encrypted mempools, reveal optionality and equivocation.} Omitted-transaction leakage under epoch keys is
+formalized by Choudhuri et al.~\cite{choudhuri2024mempool}; pairing-based batched threshold schemes
+(including silent-setup BEAST-MEV~\cite{bormet2025beast}), shared-trapdoor lattice batch IBE~\cite{boneh2025threshold},
+and deployed designs~\cite{bebel2022ferveo,fernando2025trx,fairblock2026fairyring} are surveyed
+in~\cite{passeratpalmbach2026sok}. Polynomial cover-free key selection for single-holder key-insulated and
+bounded-collusion IBE goes back to Dodis et al.~\cite{dodis2002key}; running the Reed--Solomon codeword across the
+committee (\texttt{CodeIndex}, Proposition~1) replaces cover-freeness by threshold erasure, closing same-slot twin-block
+equivocation with one key per member. On post-ordering manipulation, Naraghi~\cite{naraghi2026reveal} separates
+exogenous from endogenous reveal optionality, proves option migration to $n - t + 1$ blocking coalitions, and introduces
+Blind Simultaneous Release using short hash-chain time-locks and MEV-sized slashing stake $S$, while Buterin, Dao and
+Drake's \emph{leanSeal}~\cite{buterin2026leanseal} replaces the committee by 30\,s parallel-to-serial SHA-256 puzzles
+and malformed-puzzle bonds. Proposition~2 derives the complementary $t \le n - 2f$ ceiling for interactive
+possession-voted private delivery, and Construction~S / code-indexed Construction~A eliminate endogenous blocking
+options at $t = 2f+1$ with zero time-locks and zero stake.
 
 \para{Companion papers.} The complementary construction shares one ML-KEM key per event among the validators,
 which gives a ciphertext of 1,088 bytes and needs a key-generation
@@ -856,8 +1066,11 @@ punctured trees, and the one-time signature. \emph{New in this setting, as far a
 schedule of standard post-quantum KEM keys per consensus outcome, released by seed, with evidence, instances
 and erasure; consistency of decryption against a malicious sender, by a check that is itself standard; tickets
 as an answer to pending transaction privacy; and a bound for share-and-encrypt against corruption chosen
-adaptively after the ciphertext, by a known technique. \emph{New:} the machine-checked proofs; the account of
-the post's requirements with the bandwidth measured; and the countermeasures against two blocks in one slot.
+adaptively after the ciphertext, in both the classical ROM and (via direct $\mathrm{K\text{-}PKE}$ O2H) the QROM.
+\emph{New:} the machine-checked Isabelle/CryptHOL proofs; Reed--Solomon code-indexed schedules closing same-slot
+twin-block equivocation under stock ML-KEM and collision resistance; the $t \le n - 2f$ reveal-optionality bound for
+possession-voted private delivery; and Construction~S with zero-slack Ligero key proofs, 3-ternary masks and prepaid
+one-keyset-per-slot \texttt{Void} disputes.
 Among published papers and preprints other than the companion papers, we know of no earlier machine-checked
 security proof of a threshold encryption or threshold decryption scheme, with or without joint setup. The nearest machine-checked work is on
 other threshold primitives: EasyCrypt proofs for stake-based threshold multisignatures under adaptive
@@ -867,13 +1080,15 @@ computation~\cite{eldefrawy2019high}.
 \section{Limitations}\label{sec:limits}
 
 \para{Key distribution.} No member sends a message to another member. Senders still need the keys, and some
-party must serve them: a member, a mirror, or the chain. A ticketed tag has a public table of 4.85\MB{} per
-member, and a decryptor needs the key of every member of a committee, also of those that did not release. Who
-serves this is open.
+party must serve them: a member, a mirror, or a data-availability layer. A ticketed tag has a public table of
+4.85\MB{} per member (303\kB{} per slot under $\GF(2^8)$ \texttt{CodeIndex}), while Construction~S posts 1.02\MB{} of
+committee column pairs per active batch at $n = 128$ (reduced to 348.0\kB{} on validators via $(z_i, z'_i)$
+recomputation and 0\,B on empty slots, still fetched in full by senders and builders).
 
 \para{Authenticity of commitments.} A root supplied by an untrusted party proves nothing about who controls it.
-A member may also commit to a copy of another member's key. A policy that contains both is rejected, and the
-sender must drop one without knowing which one copied.
+In Construction~A a member may commit to a copy of another member's key (rejected if both appear in one policy); in
+Construction~S the Ligero registration proof binds the member's index and epoch into the Fiat--Shamir statement so
+copied pairs are rejected at admission.
 
 \para{Erasure.} Every claim about events that did not occur is about members that erased. The wiping of tree
 nodes is tested for memory that is returned to the allocator. Nothing is established about copies on the stack,
@@ -881,31 +1096,33 @@ on disk, in backups or in swap.
 
 \para{Release timing and collusion.} The library releases only against a decision, but what makes a
 block decided is determined by the caller. Evidence does not date a release. And $t$ members that pool their
-master secrets can decrypt everything encrypted to them as it is broadcast, without detection, as in any
+secrets can decrypt everything encrypted to them as it is broadcast, without detection, as in any
 threshold scheme.
 
-\para{Scope of the secrecy proofs.} The primitives are post-quantum. The proofs are in the classical
-random-oracle model and for an abstract KEM. Under corruption after the ciphertext the machine-checked statements
-are for a policy that is fixed before the keys or chosen afterwards from a fixed family, and with several ciphertexts
-they allow corruption only after the last one.
+\para{Scope of the secrecy proofs.} The Isabelle/CryptHOL theorems (\isa{Consensus\_Release\_A}) are in the classical
+random-oracle model for an abstract KEM; under post-ciphertext corruption the mechanized statements fix the policy or a
+one-shape family (the per-(key, position) bound used by Proposition~1 is argued on paper, and the QROM bound~\eqref{eq:qrom}
+is proved on paper in Appendix~\ref{app:qrom}). In Construction~S, the Ligero registration proof and 3-ternary
+one-release bound are paper/estimator results; encryption secrecy reduces via centered subgaussian replenishment
+(Lemma~CSR) for static release schedules in the 4-byte ramp mode and in the ROM (loss $n \cdot q_H$) in the 48-byte
+wrap mode, while a loss-free adaptive selective-opening reduction for 4-byte ramp wraps remains an open problem.
 
-\para{Keys that decapsulate before release.} A member's key in the scheme of Section~\ref{sec:scheme} never
-decapsulates before its seed is public, and needs IND-CPA security. Keys for summed release, for pads, for
-private delivery and for a recipient decapsulate what others chose and need IND-CCA security. Summed release and
-release to a recipient have machine-checked statements under it (Appendix~\ref{app:statements}). Pads and
-private delivery have none.
+\para{Keys that decapsulate before release.} A member's key in Section~\ref{sec:scheme} never decapsulates before its
+seed is public, and needs IND-CPA security. Keys for summed release, pads, private delivery and recipient mode
+decapsulate adversarial ciphertexts and need IND-CCA security (whose QROM reduction~\cite{bindel2019tighter} carries an
+explicit injectivity term for derandomized $\mathrm{K\text{-}PKE}$, Appendix~\ref{app:qrom}). Summed release and
+recipient mode have machine-checked classical statements; pads and private delivery do not.
 
-\para{The mempool.} No countermeasure has a proof. The possession threshold is a single threshold, with no
-margin for validators that see different sets of signed possession statements, and it was run at seven members.
-The key fetch before encryption stays on the critical path. The prototype has no fork choice, and ``confirmed''
-is an input to it.
+\para{The mempool.} Private delivery's half-slot point-to-point fan-out was not tested over a wide-area network, and
+the prototypes abstract away fork choice. In Construction~S, pre-reserving one keyset's gas (2.21\,M gas at $n = 128$,
+8.78\,M at $n = 512$) requires block capacity for one 55.2--219.6\kB{} keyset whenever an attacker pays to spoil a
+ticket; above $n \approx 250$, replacing that keyset by a succinct non-zero-knowledge re-encryption proof ($\approx 114$\kB{})
+is preferable and not yet built.
 
 \para{Reproducibility and disclosure.} The companion archive contains the Rust library and the mempool prototype
 with their tests, mutation runners, measurement programs and saved outputs, the scripts for the arithmetic in the
 text, the Isabelle theories with their session file, the Python reference vectors, and the reports and audits that
-this paper draws on. Ember Arlynx
-directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with derivations,
-proofs, software, audits, analysis and drafting. This preprint has not undergone external peer review or a
+this paper draws on. Under the IACR Policy on the Use of Artificial Intelligence Tools, this article is designated \textbf{Predominantly AI-generated work}: AI systems (Anthropic Claude, Google Gemini and OpenAI Codex) performed the bulk of the technical derivations, mechanized Isabelle/CryptHOL theories, Rust implementations, internal audits and drafting under Ember Arlynx's problem formulation, architectural direction and critique. Ember Arlynx takes full responsibility for the work's content and integrity. This preprint has not undergone external peer review or a
 production security audit, and the software must not be used to protect anything of value.
 
 {\footnotesize

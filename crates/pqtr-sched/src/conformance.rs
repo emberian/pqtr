@@ -94,10 +94,10 @@ pub fn master_node(m: &Master, path: &[u8; WIDE], bits: usize) -> Result<[u8; 32
 /// Route M (`linear.rs`): the field p = 2^32 - 5, the sharing of a mask, the batch rule and a
 /// member's sum over a batch.
 pub mod linear {
+    use crate::Error;
     use crate::linear::{self as lin, F32, LinearPolicy};
     use crate::master::Master;
     use crate::schedule::Epoch;
-    use crate::Error;
     use libcrux_ml_kem::mlkem768 as kem;
     use pqtr_core::Hash;
 
@@ -126,13 +126,21 @@ pub mod linear {
     }
 
     /// The batch rule: the batch digest and every order's digest, or the refusal.
-    pub fn digests(policy: &LinearPolicy, ctx: &[u8], orders: &[&[u8]]) -> Result<(Hash, Vec<Hash>), Error> {
+    pub fn digests(
+        policy: &LinearPolicy,
+        ctx: &[u8],
+        orders: &[&[u8]],
+    ) -> Result<(Hash, Vec<Hash>), Error> {
         policy.digests(ctx, orders)
     }
 
     /// An order as the rule reads it: the head (everything up to the first wrap), then every
     /// member's KEM ciphertext and padded share, the share as field elements.
-    pub fn parts(policy: &LinearPolicy, order: &[u8], n: usize) -> (Vec<u8>, Vec<(Vec<u8>, Vec<u64>)>) {
+    pub fn parts(
+        policy: &LinearPolicy,
+        order: &[u8],
+        n: usize,
+    ) -> (Vec<u8>, Vec<(Vec<u8>, Vec<u64>)>) {
         let head = order[..policy.wraps_at()].to_vec();
         let wraps = (0..n)
             .map(|j| {

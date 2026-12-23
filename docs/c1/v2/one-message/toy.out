@@ -1,0 +1,23 @@
+== 1. Every isometric extraction fixes the coefficient-sum parity ==
+  2000 sessions (half with Galois automorphisms composed): sessions with outputs of different parity: 0
+  (a signed permutation of coefficients never changes the parity of their sum, so o_r(1) = sum_j x_j(1) mod 2)
+
+== 2. The leak, and the parity-fixed challenge ==
+  monomial   : the attacker's guess of s(1) mod 2 is right in 4000 of 4000 runs (1.000)
+  independent: the attacker's guess of s(1) mod 2 is right in 1958 of 4000 runs (0.489)
+  fixed      : the attacker's guess of s(1) mod 2 is right in 1987 of 4000 runs (0.497)
+
+== 3. Lemma 7 on the sublattice 2Z, one dimension, exactly ==
+  c = 2, sigma_y = 3.0, sigma_1 = 20.0, f on 2Z: statistical distance from D_(2Z, sigma_1) = 8.37e-17
+  c = 4, sigma_y = 2.5, sigma_1 = 30.0, f on 2Z: statistical distance from D_(2Z, sigma_1) = 9.28e-17
+  c = 2, sigma_y = 3.0, sigma_1 = 20.0, f on Z (control: the output leaves 2Z): statistical distance from D_(2Z, sigma_1) = 5.00e-01
+
+== 4. The claimant holes at n = 4, f = 1 (GF(97), degree-1 sharings) ==
+  as-written extract: board incarnation 0, pools assigned 3, completed False, voided before assignment False; R holds the key: True
+  as-written burn   : board incarnation 0, pools assigned 3, completed False, voided before assignment False; R holds the key: False
+  repaired   extract: board incarnation 1, pools assigned 0, completed False, voided before assignment True; R holds the key: False
+  repaired   burn   : board incarnation 1, pools assigned 0, completed False, voided before assignment True; R holds the key: False
+  'extract' = finding 5: valid pads to two honest seats, a bad one to the third, the corrupt seat withholds.
+  'burn'    = finding 6: garbage pads to every seat, no corrupt seat needed.
+  As written: R decrypts with the key of incarnation 0 while the board still lists 0 as unclaimed (the next
+  approved claimant of incarnation 0 receives a key R already has), and each garbage claim burns K = 3 pools.

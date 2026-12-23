@@ -387,7 +387,10 @@ impl KeyList {
         purchases: &[Purchase],
         mint: &mut dyn Mint,
     ) -> Result<Self, Error> {
-        if purchases.iter().any(|p| p.class != class || p.epoch != epoch) {
+        if purchases
+            .iter()
+            .any(|p| p.class != class || p.epoch != epoch)
+        {
             return Err(Error::InvalidAccess);
         }
         let hidden: Vec<&[u8]> = purchases
@@ -548,7 +551,12 @@ mod tests {
     /// Everything public from the purchases to the cells, as bytes, when
     /// the key posted in slot s is order `owner[s]`'s and is hidden with
     /// `coins[s]`. The orders act in their own fixed sequence.
-    fn view(m: &Members, owner: &[usize; 4], coins: &[[u8; 32]; 4], mint: &mut dyn Mint) -> Vec<u8> {
+    fn view(
+        m: &Members,
+        owner: &[usize; 4],
+        coins: &[[u8; 32]; 4],
+        mint: &mut dyn Mint,
+    ) -> Vec<u8> {
         let orders = orders();
         let mut out = Vec::new();
         let mut purchases: Vec<Purchase> = Vec::new();
@@ -659,7 +667,11 @@ mod tests {
         // And the cells themselves are the same in both: only the
         // purchases differ.
         let cells = reference.len() - (3 * 33 + 4 * 32) - 4 * 32;
-        assert!(clear.iter().all(|v| v[v.len() - cells..] == reference[reference.len() - cells..]));
+        assert!(
+            clear
+                .iter()
+                .all(|v| v[v.len() - cells..] == reference[reference.len() - cells..])
+        );
     }
 
     /// Every cell of a class under one policy has one length, whatever its
@@ -675,7 +687,10 @@ mod tests {
             let ct = CLASS.seal(&access, b"lane", payload).unwrap();
             assert_eq!(ct.len(), len);
             assert_eq!(CLASS.check(&access, &ct), Ok(()));
-            assert_eq!(CLASS.open(&access, b"lane", &ct, &releases).unwrap(), payload);
+            assert_eq!(
+                CLASS.open(&access, b"lane", &ct, &releases).unwrap(),
+                payload
+            );
         }
         assert_eq!(
             CLASS.seal(&access, b"lane", &[0u8; 41]).err(),
@@ -764,10 +779,7 @@ mod tests {
         // Posting spends nothing.
         assert_eq!(list.unspent(), 3);
         // The charge is for the reservation the spend names.
-        assert_eq!(
-            list.charge(&reservation, &[0; 32]),
-            Err(Error::Unfunded)
-        );
+        assert_eq!(list.charge(&reservation, &[0; 32]), Err(Error::Unfunded));
         let other_holder = Reservation {
             ticket,
             holder: key(b"thief", 0).holder(),
@@ -846,7 +858,11 @@ mod tests {
         let again = KeyList::mint(CLASS.id, EPOCH, &[purchase(hidden)], &mut pad).unwrap();
         assert!(again.keys().is_empty());
         // Whatever a mint returns, a commitment is listed once.
-        let twice = purchase(vec![commitments[3].to_vec(), commitments[1].to_vec(), commitments[3].to_vec()]);
+        let twice = purchase(vec![
+            commitments[3].to_vec(),
+            commitments[1].to_vec(),
+            commitments[3].to_vec(),
+        ]);
         let list = KeyList::mint(CLASS.id, EPOCH, &[twice], &mut Clear).unwrap();
         let mut two = vec![commitments[1], commitments[3]];
         two.sort_unstable();
@@ -876,8 +892,7 @@ mod tests {
         reversed.push(vec![3; cascade.hidden_len()]);
         let mut bent = hidden[4].clone();
         bent[cascade.hidden_len() - 1] ^= 1;
-        let list =
-            KeyList::mint(CLASS.id, EPOCH, &[purchase(reversed)], &mut cascade).unwrap();
+        let list = KeyList::mint(CLASS.id, EPOCH, &[purchase(reversed)], &mut cascade).unwrap();
         assert_eq!(list.keys(), sorted);
         // One batch per key: a replay into the same mixers opens nothing.
         let replay = KeyList::mint(CLASS.id, EPOCH, &[purchase(hidden)], &mut cascade).unwrap();
