@@ -1,0 +1,68 @@
+{
+  "metadata": {
+    "title": "When May a Committee Sign? Post-quantum threshold and durable-puncture quorum signatures on the outcome of BFT consensus",
+    "creators": [
+      {
+        "name": "Arlynx, Ember",
+        "orcid": "0009-0002-3750-9516"
+      }
+    ],
+    "upload_type": "publication",
+    "publication_type": "preprint",
+    "language": "eng",
+    "access_right": "open",
+    "license": "cc-by-4.0",
+    "version": "Draft: Release 1",
+    "publication_date": "2026-12-23",
+    "description": "<p><strong>Draft: Release 1</strong>, 23 December 2026. This is a draft release. Later releases will appear as new versions of this record.</p><p>A Byzantine-fault-tolerant committee of n = 3f + 1 validators often signs consensus outcomes for external verifiers that hold only the committee&#x27;s verification key. We determine when an honest validator may emit a partial signature and present two post-quantum signing constructions meeting that bound. First, attaching partial signatures of an un-rounded outcome to Tendermint precommits is insecure at every reconstruction threshold k &lt;= 3f + 1: in a six-round execution, an adversary controlling f validators obtains all 3f + 1 valid shares and reconstructs a verifiable signature on an outcome that is never decided, while even round-bound precommit signing at k = 2f + 1 yields a valid signature before any validator decides. External verifiers without consensus finality state therefore require the decision rule, under which multi-slot unforgeability across M slots and f adaptive corruptions reduces in Isabelle/CryptHOL with loss M to single-key EUF-CMA security. Second, we construct a one-post-decision-message Module-LWE threshold signature scheme with durable pre-sign lock quorums, an exact integer cyclotomic-trace challenge cap, BDLOP share attribution, and erasure-free adaptive dealer simulation; signatures are 9,256 bytes at every committee size and verify in 0.233 ms. For committees beyond n = 2,000, a cohort of about 390 dealers drawn by anonymous sortition replaces all-validator dealing, which lowers the dealing messages a validator receives per pool at n = 100,000 from 1,198 to 4.70 MiB; the cohort&#x27;s 2^-128 survivor bound, erasure-free exchangeability, and number-theoretic transform share evaluation are machine-checked in Lean 4. Third, for committees avoiding distributed key generation and lattice assumptions, durable-puncture WOTS+C quorum signatures over 56-byte epoch roots sign at 2,606 bytes for n = 4.</p><p>The companion archive (<code>threshold-signing-v0.1.0-archive.tar.gz</code>) contains:</p><ul><li><code>paper/</code>: LaTeX sources (<code>main.tex</code>, <code>appendix.tex</code>, <code>refs.bib</code>, <code>figures/</code>) and <code>main.pdf</code></li><li><code>isabelle/</code>: <code>isabelle/signing/Threshold_Signing.thy</code> and its parent sessions in <code>ROOT</code></li><li><code>code/docs/threshold-signing-checks/</code>: <code>numbers.py</code> and its saved output, the arithmetic behind the cohort and byte figures of sparse dealing; <code>commitment.py</code> and its saved output, the lattice-estimator run behind the block sizes of Regime A and of its share commitments</li><li><code>code/</code>: <code>crates/pqtr-sign</code> (Regime A Module-LWE threshold signing, Regime B durable-puncture WOTS+C quorum signing, <code>pqtr-bft</code> coupling, unit and adversarial tests, <code>examples/sign_bench.rs</code>, and <code>research/bench.out</code>) and <code>crates/pqtr-sparse</code> (anonymous-ticket sortition and rank-closed cuts, transform-based Shamir evaluation and fast Lagrange interpolation over Z_268369921, the sparse key and pool ceremonies, their byte model, tests, <code>examples/sparse_bench.rs</code>, and <code>research/bench.out</code>), with the crates they depend on</li><li><code>evidence/panzk/lean/PanZk/Bushel/</code>: the Lean 4 modules <code>SparseDealing.lean</code> (Result 7) and <code>WalletAuthority.lean</code> (the custody state machine named in Section 7). They are single files of a larger Lean project and are archived as source, without that project&#x27;s build files</li></ul><p>Known limitations of this draft:</p><ul><li>Regime A uses a standalone 5,416-byte Module-LWE verification key and 9,256-byte signature format rather than FIPS 204 ML-DSA.</li><li>Regime A consumes one pre-dealt signing pool per signed decision (up to 2,796,202 pools per epoch key), and Regime B fixes the epoch slot count in each 56-byte <code>EpochRoot</code> at epoch start.</li><li>At Shamir degree f, any f + 1 colluding validators can sign off-chain without detection.</li><li>Single-use pool consumption and Rule P puncturing rely on <code>Durable</code> writes not retaining overwritten blocks on copy-on-write storage media.</li><li>Sparse dealing: the anonymity of the dealer cohort rests on a verifiable shuffle of ticket leaves and on envelopes that do not identify their sender, neither of which the implementation supplies (its tests and benchmark use a permutation known to the caller and run a ceremony in one process, at n &lt;= 256; the shuffle and the signature scheme of the votes on a cut are interfaces). The cohort floor of 81 requires honest winners&#x27; tickets to reach every honest validator before the vote on a cut; without that the floor is 1,389 and the expected cohort 2,889 at n = 100,000. The cohort is sized for one uncorrupted honest dealer, for which the Hint-MLWE residual width is 1/2 rather than 1/sqrt(2) and no lattice estimate is given. Reconstruction still takes f + 1 partial signatures (33,334 of 36,724 bytes at n = 100,000). A dealer does not prove to the seats that its shares lie on one degree-f polynomial or open to A s + e with short s and e, so a bad dealer makes signing fail on the norm check and is not identified. The Merkle root over the seat commitments is computed in one process; a deployment needs the seats to agree on it. Evidence of two tickets excludes a slot and does not name a seat. The per-validator megabytes at n = 100,000 are computed from message encodings; no ceremony was run at that size. The binomial tails that fix the win threshold and the cap on a cut are computed in floating point; Lean certifies the cap&#x27;s tail at n = 100,000 to 2^-123.</li><li>Binding of the share commitments: the rank k0 = 4 that binds a seat to its share gives 149.8 classical Core-SVP bits at n = 4 but 115.6 at n = 100, 96.4 for the largest sparse cut (674 dealers) and 91.1 at n = 2,000, because the bound on an opening grows with the number of dealers. A seat that finds a short kernel vector can send wrong shares that pass the share check; signing then fails on the norm check and no seat is blamed. Unforgeability does not depend on it. k0 = 6 with m_r = 18 gives 162.1 bits at n = 2,000 for a 19,242-byte partial signature; the implementation and all measurements are at (k0, m_r) = (4, 16).</li><li>The Lean 4 module <code>PanZk.Bushel.SparseDealing</code> proves the transform identity, the conditional exchangeability for a fixed cohort and corruption set, the counting bound 2^128 C(f, m) &lt;= C(n, m) and the closure of a certified cut. That the lowest-ranked seats are uniformly distributed to an adaptive adversary, and the composition with the Isabelle Lemma X simulation, are argued on paper.</li><li>Session <code>Threshold_Signing</code> mechanizes the consensus timing lower bounds, the multi-slot EUF-CMA reduction against an ideal Shamir functionality, durable lock fork prevention, Lemma X exchangeability, trace positivity, and Rule P accountability; the concrete Hint-MLWE, Module-SIS and QROM arguments for Regime A, and the hiding and binding of its share commitments, are paper proofs; their block sizes are outputs of the lattice estimator.</li><li>No external review has taken place.</li></ul>",
+    "keywords": [
+      "post-quantum threshold signatures",
+      "BFT consensus",
+      "Tendermint",
+      "Module-LWE",
+      "Hint-MLWE",
+      "adaptive corruption",
+      "cryptographic sortition",
+      "sparse dealing",
+      "number-theoretic transform",
+      "WOTS+C",
+      "puncturable GGM trees",
+      "Isabelle/HOL",
+      "CryptHOL",
+      "Lean 4",
+      "machine-checked proof"
+    ],
+    "related_identifiers": [
+      {
+        "identifier": "10.5281/zenodo.25568603",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.25568605",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.25568610",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.25568614",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.25568669",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      }
+    ]
+  }
+}

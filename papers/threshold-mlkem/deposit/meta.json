@@ -1,0 +1,49 @@
+{
+  "metadata": {
+    "title": "Stock ML-KEM Keys Without a Dealer: Exact Shamir-shared FIPS 203 key generation, anchored release, and linear 2f-private Module-LWE fast paths",
+    "creators": [
+      {
+        "name": "Arlynx, Ember",
+        "orcid": "0009-0002-3750-9516"
+      }
+    ],
+    "upload_type": "publication",
+    "publication_type": "preprint",
+    "language": "eng",
+    "access_right": "open",
+    "license": "cc-by-4.0",
+    "version": "Draft: Release 1",
+    "publication_date": "2026-12-23",
+    "description": "<p><strong>Draft: Release 1</strong>, 23 December 2026. This is a draft release. Later releases will appear as new versions of this record.</p><p>A BFT committee of n = 3f+1 validators can generate post-quantum threshold decryption keys for future outcomes with constant-size ciphertexts and release a key once consensus decides its outcome. We derive the two protocols that sit on opposite sides of Shamir&#x27;s multiplication barrier. At Shamir degree f, validators sample shared quadratic-residue bits to generate exact FIPS 203 ML-KEM-768 key pairs (1,088 B ciphertexts) with an algebraic implicit-rejection secret within 2^-148 of uniform, identifiable abort via sealed on-chain ML-KEM-768 relays, an assembled degree-f square-check blind defeating post-coin corruption, interleaved Reed-Solomon pre-coin check binding across packed degrees (554-612 B/key at n=100), and pre-coin salted anchor fingerprints releasing keys in 11.9 ms at n=2,000. Raising collusion resistance to 2f forbids multiplication at n = 3f+1 and forces linear dealing of Module-LWE contributions whose post-commitment signs pass a common random projection test; a proved shifted Euclidean lower-tail lemma carries up to n = 2,016 validators at rank 4 (2,808 B ciphertexts) and n = 2,457 at rank 5 (&gt;= 152.1 quantum Core-SVP bits, 3,448 B ciphertexts), while a per-round hash layer attaches shares directly to Tendermint precommits at zero extra rounds. Adaptive simulations, active late-corruption bounds, and consensus compositions for both regimes are machine-checked in Isabelle/CryptHOL, and we prove quantum random-oracle reductions on paper.</p><p>The companion archive (<code>threshold-mlkem-v0.1.0-archive.tar.gz</code>) contains:</p><ul><li><code>paper/</code>: the LaTeX source and the compiled PDF</li><li><code>isabelle/</code>: the Isabelle2026/CryptHOL theories (including <code>Assembled_Blind.thy</code> in <code>MPC_Active</code> and the <code>TSKE_*</code> sessions), the session <code>ROOT</code> file, and the build record</li><li><code>code/</code>: <code>crates/pqtr-mpc</code>, <code>crates/pqtr-tske</code>, and <code>crates/pqtr-conformance</code>, with unit, fuzz, mutation, and SML conformance tests, parameter and projection-lemma scripts, lattice-estimator specifications, and saved measurement outputs</li><li><code>code/crates/pqtr-sparse</code>: sparse dealing for committees above n = 2,000 (sortition dealer cohorts with anonymous one-time tickets, Bluestein multipoint evaluation over GF(3329^2), an executable dealing session with pre-coin binding, a low-degree test and Vandermonde extraction, and the cost model of Appendix B.2); <code>code/docs/threshold-mlkem-checks/sparse_kem.py</code> and <code>sparse_kem.out</code>: the cohort sizes and modelled bytes of Table 11; <code>evidence/panzk/lean/PanZk/Bushel/SparseDealing.lean</code>: the Lean 4 module with <code>anonymous_sortition_128bit_survivor_bound</code> and <code>rank_closed_cut_128bit_survivor</code></li><li><code>evidence/</code>: the technical re-evaluation notes and internal audit reports</li><li><code>reports/</code>: internal review reports</li><li><code>reproduce.sh</code>: every rerun by name; <code>SHA256SUMS</code></li></ul><p>Known limitations of this draft:</p><ul><li>Packed ML-KEM active security is machine-checked component by component (including <code>precoin_bound_check_late_sound_3329</code> and <code>ligero_honest_committer_subset_sound</code> in <code>Assembled_Blind.thy</code>), not yet assembled into one single 34-round CryptHOL game.</li><li>In unpacked ML-KEM, <code>assembled_blind_late_sound_3329</code> and <code>asm_blind_freedom_uniform</code> are machine-checked in <code>Assembled_Blind.thy</code>, while the composed active game still fixes its deviating set before each attempt and <code>AnchorEntry::admits</code> and <code>SealedRelay</code> are proved on paper.</li><li>Both Rust crates execute all validators in one process without network sockets or constant-time side-channel review beyond field arithmetic; compiler stack copies outside explicit <code>zeroize</code> calls are not tracked.</li><li>Synchrony, round finality, and the erasure wait <code>Delta</code> are assumptions; in <code>pqtr-tske</code>, late private deals answered on the public board become visible, making timely private delivery a secrecy assumption against 2f coalitions.</li><li><code>pqtr-tske</code> collusion security rests on Hint-MLWE for centered-binomial secrets with 512 projection hints (128.8 classical / 116.9 quantum Core-SVP bits at rank 4; 167.7 classical / 152.1 quantum Core-SVP bits at rank 5) and an unpredictable Phase-4 beacon <code>b_2</code> against QROM matrix grinding; enabling <code>RoundBook::layer</code> precommit release lowers collusion resistance from 2f to f.</li><li>Generated ML-KEM-768 keys have the exact FIPS 203 distribution of <code>s</code> and <code>e</code> and valid implicit-rejection randomness <code>z</code>, but are not produced by a single module&#x27;s NIST-approved seed DRBG.</li><li>Base packed key-generation traffic at n = 2,000 (943 B/key) was measured before the 34 <code>r</code>-rows and leaf salts were added; Ligero pre-coin binding overhead (56.7 B/key at 1,536 keys) and anchored release latency (11.9 ms with 666 wrong votes) are measured on the current code.</li><li>Sparse dealing above n = 2,000 (<code>crates/pqtr-sparse</code>) is outside the Isabelle sessions and is not composed with the 34-round packed session. The crate runs the dealing step only (sortition, dealing, pre-coin binding, low-degree test, extraction), in one process and at n &lt;= 256; the later rounds of key generation are not carried to the extension field, and a rejected session does not identify who caused it. Its bytes per key at larger n (1,425 B per validator at n = 100,000 against 51.6 kB for all-validator dealing over the same field) are a cost model, not a run. Secrecy against adaptive corruption assumes a ticket shuffle whose order no party knows and delivery of dealings that hides the dealer; both are interfaces of the crate. The bound on corrupt sortition winners is a binomial tail computed in floating point. The Lean 4 module <code>PanZk.Bushel.SparseDealing</code> checks a weaker counting fact (of all sets of 81 seats, at most a 2^-128 fraction lie inside f corrupt ones) and nothing about the extraction or the extension-field evaluator. Below n of about 2,000 sparse dealing does not pay (factor 2.0 at n = 2,000, 1.0 at n = 100).</li><li>No external peer review or production security audit has taken place.</li></ul>",
+    "keywords": [
+      "ML-KEM",
+      "FIPS 203",
+      "Module-LWE",
+      "Hint-MLWE",
+      "distributed key generation",
+      "threshold cryptography",
+      "secret sharing",
+      "packed secret sharing",
+      "identifiable abort",
+      "adaptive corruption",
+      "quantum random-oracle model",
+      "Isabelle/HOL",
+      "CryptHOL",
+      "machine-checked proof"
+    ],
+    "related_identifiers": [
+      {
+        "identifier": "10.5281/zenodo.25568603",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.25568605",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      }
+    ]
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "metadata": {
+    "title": "One Master Key for Every Future Block: Erasure-free adaptive lattice threshold identity-based encryption, arbitrary-board safety, and private claimant release",
+    "creators": [
+      {
+        "name": "Arlynx, Ember",
+        "orcid": "0009-0002-3750-9516"
+      }
+    ],
+    "upload_type": "publication",
+    "publication_type": "preprint",
+    "language": "eng",
+    "access_right": "open",
+    "license": "cc-by-4.0",
+    "version": "Draft: Release 1",
+    "publication_date": "2026-12-23",
+    "description": "<p><strong>Draft: Release 1</strong>, 23 December 2026. This is a draft release. Later releases will appear as new versions of this record.</p><p>With threshold identity-based encryption and a consensus outcome or gate predicate as the identity, a validator set publishes one constant-size public key for an epoch and later extracts a decryption key either publicly for a decided block or privately for one authorized claimant. Pairing-based constructions are not post-quantum, and prior concrete lattice constructions assume a trusted dealer, static corruptions, or an agreed active set. We present a dealer-free lattice threshold identity-based encryption scheme for n &gt;= 3f + 1 validators tolerating f Byzantine faults, with robust degree-f key extraction and publicly verifiable evidence against every incorrect share. First, we prove adaptive-identity IND-CPA security against f adaptive corruptions at every n &gt;= 3f + 1 in the random-oracle model under Ring-LWE and decisional NTRU assumptions with zero randomness erasure: because dealing headers are statistically independent of their fresh Gaussian parts and public messages depend only on qualified sums, unrevealed honest contributions are exchangeable given their sum. Second, we show that on an untrusted or forked log, exposing two syndromes of one mask pool lets an adversary solve for the identity mask component and select high-norm challenges; adding one pre-syndrome quorum lock restores exact secrecy bounds on arbitrary boards at zero extra messages on the committee&#x27;s own BFT log. Third, we give a private claimant-release protocol binding a fresh 1.2 kB ML-KEM-768 encapsulation key into the gate witness with approve-time incarnation advance and post-sweep public attribution. Finally, we prove a regularity-backed one-message post-decision variant, expose and repair on an index-2 sublattice an exact mod-2 parity leak in monomial multi-pool extraction, and map quantum random-oracle bounds. Algebraic invariants, quorum and decoder bounds, arbitrary-board lock safety, approve-time incarnation exclusivity, exchangeable adaptive simulation, and aggregate game hops are machine-checked in Isabelle/CryptHOL; lattice reductions are proved on paper. Each extracted key consumes a dealt Gaussian mask of 7.22 MiB received per validator at n = 100 (7.43 MiB with per-receiver key commitments).</p><p>The companion archive (<code>lattice-tibe-v0.1.0-archive.tar.gz</code>) contains:</p><ul><li><code>paper/</code>: the LaTeX source (<code>main.tex</code>, <code>appendix.tex</code>, <code>refs.bib</code>, <code>figures/</code>) and compiled <code>main.pdf</code></li><li><code>isabelle/</code>: the theories of session <code>C1_Release</code> (including <code>C1_Usable.thy</code> mechanizing <code>lock_quorum_unique_syndrome</code>, <code>no_pad_on_two_pools</code>, <code>arbitrary_board_budget_bound</code>, <code>approve_time_incarnation_exclusive</code>, and <code>exchangeable_sum_lazy_designation</code>) and imported sessions, <code>ROOT</code>, and build records</li><li><code>code/</code>: the implementation (<code>crates/pqtr-c1</code> with hash-based DEM <code>E3</code>, header key commitments <code>E4</code>, single-envelope complaints <code>E5</code>, durable crash-recovery stores, and 135-site mutation suite), measurement binaries, conformance tests, and Python verification scripts with saved outputs (<code>docs/lattice-tibe-checks/</code>, <code>docs/c1/v2/scripts/</code>, <code>docs/c1/v2/usable/</code>, <code>docs/c1/v2/one-message/</code>)</li><li><code>code/crates/pqtr-sparse</code>: the sortition dealer cohort for committees above n = 2000 (anonymous one-time tickets, cuts closed under ticket rank, cohort sizing to 2^-128, and a Module-LWE signing pool dealt by the cohort); <code>evidence/panzk/lean/PanZk/Bushel/SparseDealing.lean</code>: its Lean 4 module (<code>rank_closed_cut_128bit_survivor</code>, <code>anonymous_sortition_128bit_survivor_bound</code>, <code>sparse_sum_exchangeable</code>)</li><li><code>evidence/</code>, <code>reports/</code>: full paper-proof notes (<code>theorem.md</code>, <code>usable.md</code>, <code>one-message.md</code>, <code>small-dealing-proof.md</code>, <code>consistency-liveness.md</code>, <code>qrom.md</code>, <code>reeval/lattice-tier.md</code>), referee reports, and implementation reports</li><li><code>reproduce.sh</code>: every rerun by name; <code>SHA256SUMS</code></li></ul><p>Known limitations of this draft:</p><ul><li>Any f + 1 colluding validators hold the master trapdoor (s&#x27;, s) and can extract keys undetected, below the 2f + 1 consensus quorum.</li><li>Against quantum random-oracle queries to the identity hash H_id, known reductions incur Zhandry&#x27;s small-range and Q_id^4 semi-constant losses and are vacuous for Q_id &gt;= 2^20; a tight QROM threshold-IBE proof remains open, and explicit round-by-round BCS constants for the dealing proof are not derived.</li><li>The end-to-end adaptive secrecy theorem (<code>Theorem A-large&#x27;</code>, <code>Theorem P</code>, <code>Theorem B(5)</code>) and one-message theorem (<code>Theorem OM</code>) are paper proofs composing machine-checked Isabelle/CryptHOL components (<code>C1_Release</code>) with paper lattice lemmas (convolution, GPV preimage sampling, Hint-RLWE, dealing leakage, and <code>[1 | a]</code> regularity).</li><li>No full-committee execution was run at n = 2000: wire sizes there are exact formulas checked by unit tests, and timings are single-operation measurements (pool verification scaled from 96 of 1,333 dealings at 3.76 ms each).</li><li>Dense pool dealing is quadratic in total (470.5 MiB received per validator per pool at n = 2000). Above n = 2000 it is to be replaced by a sortition cohort of dealers, to which Lemma X applies because it needs only one uncorrupted honestly dealt dealer: <code>crates/pqtr-sparse</code> implements the cohort (at least 81 and at most 674 dealers of an expected 390 at n = 100,000, cut by ticket rank) and its Lean 4 survivor bound, for Module-LWE signing pools. No Gaussian pool of this paper has been dealt by a cohort, <code>Theorem A-large&#x27;</code> is not re-proved for anonymous dealers, and a dealing header still grows linearly in n. The cohort&#x27;s secrecy assumes a ticket shuffle whose order no party knows, delivery of dealings that hides the dealer, and tickets that reach the validators before they vote (2,889 expected dealers at n = 100,000 otherwise); the crate provides none of the three.</li><li>Once the release budget Q of a master key (2^36 pool assignments at n = 100; 2^30 at n = 2000) is spent, requests wait; epoch master-key rotation is not automated.</li><li>In the one-message variant (<code>Theorem OM</code>), computational narrow-MLWE and trapdoor-RLWE terms carry Ringtail&#x27;s per-pool query guess factor (Q_H + Q), and consensus agreement (or a pre-decision Lock for claims) is required; multi-pool monomial extraction on p = (2, X - 1) requires dealer randomness erasure (E1) under adaptive corruption and has proved eigenvalue tail bounds up to k &lt;= 12 outputs per session.</li><li>Classical hardness estimates evaluate unstructured RLWE/MSIS and Gaussian NTRU rather than TrapGen&#x27;s rejection-conditioned distribution, and do not model announced quasi-polynomial quantum algorithms on small-rank power-of-two cyclotomic lattices.</li><li>The Rust implementation has not been hardened for constant-time execution or externally audited.</li></ul>",
+    "keywords": [
+      "threshold identity-based encryption",
+      "lattice-based cryptography",
+      "adaptive corruption",
+      "BFT consensus",
+      "Tendermint",
+      "distributed key generation",
+      "verifiable secret sharing",
+      "Hint-RLWE",
+      "NTRU",
+      "private claimant release",
+      "quantum random-oracle model",
+      "Isabelle/HOL",
+      "CryptHOL",
+      "machine-checked proof"
+    ],
+    "related_identifiers": [
+      {
+        "identifier": "10.5281/zenodo.25568603",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.25568605",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.25568610",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      }
+    ]
+  }
+}

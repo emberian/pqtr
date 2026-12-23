@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "title": "Threshold Release Without a Ceremony: Committed ML-KEM key schedules, and their secrecy when corruption follows the ciphertext",
+    "creators": [
+      {
+        "name": "Arlynx, Ember",
+        "orcid": "0009-0002-3750-9516"
+      }
+    ],
+    "upload_type": "publication",
+    "publication_type": "preprint",
+    "language": "eng",
+    "access_right": "open",
+    "license": "cc-by-4.0",
+    "version": "Draft: Release 1",
+    "publication_date": "2026-12-23",
+    "description": "<p><strong>Draft: Release 1</strong>, 23 December 2026. This is a draft release. Later releases will appear as new versions of this record.</p><p>Threshold encryption to a committee normally begins with an interactive distributed key generation that fixes the committee and its access structure. We study threshold release with no joint setup. Each member independently derives ML-KEM-768 key pairs for future events from a 32-byte master secret and publishes one 56-byte Merkle commitment; a sender shares a message key along any monotone threshold formula over members and events, and each member releases an event by publishing a verifiable 64-byte seed and puncturing its tree. We prove in Isabelle/CryptHOL that all decryptors obtain the same result even on malicious ciphertexts, and establish selective-opening confidentiality under adaptive corruption after a challenge ciphertext (for a fixed policy or policy family), extending the bound on paper to the quantum random-oracle model via adaptive reprogramming and semi-classical one-way-to-hiding directly to K-PKE IND-CPA. With per-ticket keys, omitted transactions remain confidential. Applied to Ethereum&#x27;s encrypted-mempool architecture, Reed-Solomon code-indexed schedules close same-slot proposer twin-block equivocation under unmodified FIPS 203 ML-KEM and collision resistance. Because interactive possession-voted private delivery forces t + f &lt;= t_h &lt;= n - f and thus caps option-free thresholds at t &lt;= n - 2f, we pair committed schedules with a compact common-matrix Module-LWE tier (Construction S) reaching full t = 2f+1 with zero time-locks and zero stake: at n = 128 its ciphertexts are 2.61 kB for a static release schedule and 3.54 kB under adaptive corruption after the ciphertext in the random-oracle model, with &gt;= 119-bit one-release sibling security. A spoiled slot is settled by one prepaid keyset or, for large committees, by a succinct re-encryption proof (532-589 kB against an 877 kB keyset at n = 2,048); the range tests, challenge-agreement bound and adaptive hybrid step of Construction S are machine-checked in Lean 4.</p><p>The companion archive (<code>silent-release-v0.1.0-archive.tar.gz</code>) contains:</p><ul><li><code>paper/</code>: the source and the PDF</li><li><code>isabelle/</code>: the theories, the session file and the build record</li><li><code>code/</code>: the Rust library and the mempool prototype with their tests, mutation runners and measurement programs; the Construction S prototype (<code>research/srpw</code>), with the 10-byte adaptive wrap (<code>src/adaptive.rs</code>), the succinct proof for voided tickets (<code>src/succinct.rs</code>) and its soundness report; the scripts for the arithmetic in the text; saved outputs beside each program</li><li><code>evidence/panzk/lean/PanZk/Bushel/</code>: the Lean 4 modules <code>ConstructionS.lean</code> and <code>SuccinctOpening.lean</code> with the theorems of Result 7 (no <code>sorry</code>; they are part of a larger Lean project and are archived as source, without its build)</li><li><code>reports/</code>: the reports and audits that the paper draws on</li><li><code>reproduce.sh</code>: every rerun by name; <code>SHA256SUMS</code></li></ul><p>Known limitations of this draft:</p><ul><li>In stock ML-KEM schedules (Construction A), public ciphertexts grow by 1,120 bytes per committee member; possession-voted private delivery reduces public ciphertexts to 4.3 kB at n = 128 at the cost of capping option-free thresholds at t &lt;= n - 2f, while Construction S reaches 2.61 kB (ramp) and 3.54 kB (adaptive-ROM) at t = 2f+1 under Module-LWE with hints rather than FIPS 203 ML-KEM.</li><li>The Isabelle/CryptHOL proofs (<code>Consensus_Release_A</code>) are in the classical random-oracle model for an abstract KEM; the QROM reduction to K-PKE IND-CPA, the Reed-Solomon <code>CodeIndex</code> twin-block reduction (resting on the argued per-(key, position) policy bound), the t &lt;= n - 2f possession-voting bound, and Construction S&#x27;s Ligero registration soundness are proved on paper. The Lean 4 theorems for Construction S (<code>PanZk.Bushel.ConstructionS</code>, <code>PanZk.Bushel.SuccinctOpening</code>) are algebraic lemmas about definitions written in Lean: they are not a security proof and are not linked to the Rust code (for the 10-byte wrap, that a valid ciphertext is never voided is proved from the reconciliation noise bound alone); Lemma CSR, the spectral bound behind the 10-byte wrap and the soundness of the succinct proof are proved on paper.</li><li>In Construction S, 4-byte ramp wraps reduce to Module-LWE via <code>Lemma CSR</code> under a static release schedule; adaptive post-ciphertext openings without binomial guessing loss use the 10-byte ROM wrap mode (random-oracle model, additive n * q_H * 2^-128), which hides the key from t - 8 shares rather than t - 1; adaptive selective opening for 4-byte ramp wraps without that loss remains open, and Construction S has no bound against quantum random-oracle queries.</li><li>The succinct proof for voided tickets is not zero-knowledge and is shorter than the keyset it replaces only for large committees and few voided tickets (532-589 kB against 877 kB at n = 2,048 for one ticket; 184-191 kB against 55.2 kB at n = 128). It serves validators that hold the pair directory: one without it needs all n Merkle-opened columns to check the proof and saves nothing. Its sizes and times are of single runs with a multi-threaded prover on a laptop with other work running; a size varies by about 1% with the transcript.</li><li>Under corruption after the ciphertext in Isabelle, the mechanized statements fix the policy or a one-shape family before key generation, and for several ciphertexts allow corruption only after the last one.</li><li>That a verified release yields the committed key or is evidence against its member is argued in the text; the machine-checked result is the converse (an honest member cannot be framed).</li><li>Every claim about events that did not occur is about members that erased; erasure is tested for freed memory only.</li><li>Senders need the keys (or Construction S column pairs), and who serves them is open; validators in Construction S can verify openings in 348.0 kB per active slot at n = 128 (0 B on empty slots) without holding the 1.02 MB directory.</li><li>Summed release, recipient mode, pads and private delivery need IND-CCA security (whose QROM bound carries an explicit K-PKE injectivity hypothesis); pads and private delivery have no security theorem.</li><li>Times are from one machine: isolated Zen 5 core at 4.0 GHz for the schedule library, and single-thread runs for the mempool and <code>srpw</code> prototypes, except the succinct proof (above).</li><li>No external review has taken place.</li></ul>",
+    "keywords": [
+      "threshold encryption",
+      "silent setup",
+      "ML-KEM",
+      "Module-LWE",
+      "share-and-encrypt",
+      "selective opening",
+      "adaptive corruption",
+      "reconciliation",
+      "forward secrecy",
+      "puncturable key derivation",
+      "encrypted mempool",
+      "pending transaction privacy",
+      "interleaved Reed-Solomon proof",
+      "Isabelle/HOL",
+      "CryptHOL",
+      "Lean 4",
+      "machine-checked proof"
+    ],
+    "related_identifiers": [
+      {
+        "identifier": "10.5281/zenodo.25568603",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.25568610",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.25568614",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.25568669",
+        "relation": "cites",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      }
+    ]
+  }
+}
