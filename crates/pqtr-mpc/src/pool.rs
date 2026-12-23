@@ -46,7 +46,7 @@ struct StoredSlotKey {
 
 /// The leaf of slot `slot`'s anchor in the pool's anchor tree.
 pub fn anchor_leaf(slot: Slot, anchor_digest: &Hash) -> Hash {
-    merkle::leaf(&[b"pqtr/mpc/v2/pool-anchor".as_slice(), &slot.encode(), anchor_digest].concat())
+    merkle::leaf(&[b"pqtr/mpc/v2/anchor-slot".as_slice(), &slot.encode(), anchor_digest].concat())
 }
 
 pub struct KeyPool {

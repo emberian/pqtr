@@ -1073,7 +1073,7 @@ At n = 100 the bound after the repair (2^-124.8, with the machine-checked consta
 
 `src/anchor.rs`. In the session that makes a stored share, before the check coin, each holder commits to one Merkle root over its leaves, one per key:
 
-`leaf = H('pqtr/mpc/v2/anchor' ‖ session ‖ validator ‖ key ‖ salt (32 B) ‖ mask share (one element of K) ‖ anchored share)`
+`leaf = H('pqtr/mpc/v2/anchor-leaf' ‖ session ‖ validator ‖ key ‖ salt (32 B) ‖ mask share (one element of K) ‖ anchored share)`
 
 and after the coin posts, per key, `ψ = ⟨ρ, anchored share⟩ + mask share` with `ρ = rho(coin, key)`. Per key, all `n` fingerprints must lie on one polynomial of the stored degree. A vote is (share, mask share, salt, path); it is **valid** if it opens the validator's leaf and has the validator's fingerprint (`KeyAnchor::admits`).
 

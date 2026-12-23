@@ -50,8 +50,8 @@ pub const SALT: usize = 32;
 
 /// The leaf of validator `validator`'s anchored share of key `key` of `session`.
 pub fn leaf(session: &Hash, validator: usize, key: usize, salt: &[u8; SALT], mask: Ext, anchored: &[F]) -> Hash {
-    let mut bytes = Vec::with_capacity(18 + 32 + 16 + SALT + EXT_BYTES + 2 * anchored.len());
-    bytes.extend_from_slice(b"pqtr/mpc/v2/anchor");
+    let mut bytes = Vec::with_capacity(23 + 32 + 16 + SALT + EXT_BYTES + 2 * anchored.len());
+    bytes.extend_from_slice(b"pqtr/mpc/v2/anchor-leaf");
     bytes.extend_from_slice(session);
     bytes.extend_from_slice(&(validator as u64).to_le_bytes());
     bytes.extend_from_slice(&(key as u64).to_le_bytes());
@@ -210,7 +210,7 @@ impl KeyAnchor {
 }
 
 fn digest_of(header: &AnchorHeader, records_root: &Hash) -> Hash {
-    sha3_256(&[b"pqtr/mpc/v2/anchor", &header.digest(), records_root])
+    sha3_256(&[b"pqtr/mpc/v2/anchor-digest", &header.digest(), records_root])
 }
 
 fn admits(header: &AnchorHeader, j: usize, root: &Hash, fp: Ext, share: &[F], opening: &Opening) -> bool {
