@@ -170,6 +170,78 @@ fn every_vote_goes_on_record() {
     }
 }
 
+/// When the record of a height's RATIFYs is closed (`Chain::closed`): with
+/// every seat's at once; with a quorum's from the second block after the
+/// height on; with fewer only when no later block can record one. Blocks
+/// with chosen records are appended to a decided height 1.
+#[test]
+fn the_record_of_a_heights_ratifies_closes() {
+    let mut sim = idle(4, |_| {});
+    sim.start();
+    let done = |s: &Sim<Idle>| s.honest().all(|(_, n)| n.height() > 1);
+    sim.run(&mut Rng(3), 4, 10_000, done).unwrap();
+    let base = sim.nodes[0].as_ref().unwrap().chain().clone();
+    assert_eq!(base.height(), 1);
+    let late = sim.cfg.late;
+    let ratify = |seat: u32| {
+        sim.log
+            .iter()
+            .find_map(|(_, m)| match m {
+                Msg::Ratify(r) if r.height == 1 && r.seat == seat => Some(r.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let push = |chain: &mut Chain, ratifies: Vec<Ratify>| {
+        let height = chain.height() + 1;
+        let header = Header {
+            instance: sim.cfg.instance,
+            epoch: 0,
+            height,
+            parent: chain.head(),
+            maker: sim.cfg.roster(height).unwrap().powers().proposer(height, 0),
+            round: 0,
+        };
+        let record = Record {
+            votes: vec![],
+            ratifies,
+        };
+        let block = Arc::new(Block::new(header, vec![], record, None).unwrap());
+        assert_eq!(chain.check(&block), Ok(()));
+        let commit = Commit {
+            round: 0,
+            votes: vec![],
+        };
+        chain.push(Decided { block, commit });
+    };
+    assert!(!base.closed(0) && !base.closed(1) && !base.closed(2));
+    // (seats in block 2, height at which it closes)
+    for (seats, closes) in [
+        (vec![0, 1, 2, 3], 2),
+        (vec![0, 1, 2], 3),
+        (vec![0, 1], 1 + late),
+        (vec![], 1 + late),
+    ] {
+        let mut chain = base.clone();
+        push(&mut chain, seats.iter().map(|&s| ratify(s)).collect());
+        while chain.height() < 1 + late {
+            assert_eq!(
+                chain.closed(1),
+                chain.height() >= closes,
+                "{seats:?} at {}",
+                chain.height()
+            );
+            push(&mut chain, vec![]);
+        }
+        assert!(chain.closed(1), "{seats:?}");
+    }
+    // The rest recorded in block 3: closed there, whatever block 2 held.
+    let mut chain = base.clone();
+    push(&mut chain, vec![ratify(0)]);
+    push(&mut chain, vec![ratify(1), ratify(2), ratify(3)]);
+    assert!(chain.closed(1));
+}
+
 // Blocks that a corrupt proposer could make: each breaks one rule of
 // Chain::check.
 #[test]

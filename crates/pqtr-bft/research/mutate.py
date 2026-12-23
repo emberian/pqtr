@@ -111,6 +111,10 @@ swap("a hand-off below the last block closes", G, "&& self.height() == self.cert
 swap("a receipt that does not open", G, "self.path.verify(&self.root, self.blocks, leaf)", "(@ || self.path.verify(&self.root, self.blocks, leaf))", [C])
 swap("a receipt for another digest", G, "&& chain_digest(instance, blocks, &self.root) == *digest", "&& (@ || chain_digest(instance, blocks, &self.root) == *digest)", [C])
 # The chain.
+swap("a height's record closes with any power", H, "power == p.total()\n            ||", "@ || power == p.total()\n            ||", [C])
+swap("a height's record closes with a quorum at the next block", H, "(power >= p.quorum() && at >= height + 2)", "(power >= p.quorum() && (@ || at >= height + 2))", [C])
+swap("a height's record never closes on a quorum", H, "(power >= p.quorum() && at >= height + 2)", "(!@ && power >= p.quorum() && at >= height + 2)", [C])
+swap("a height's record stays open past the window", H, "|| at >= height + self.cfg.late", "|| (!@ && at >= height + self.cfg.late)", [C])
 swap("block header", H, "|| h.parent != self.head()", "|| (!@ && h.parent != self.head())", [C])
 swap("block of another instance", H, "if h.instance != self.cfg.instance", "if (!@ && h.instance != self.cfg.instance)", [C])
 swap("block of another maker", H, "|| h.maker != roster", "|| !@ && h.maker != roster", [C])

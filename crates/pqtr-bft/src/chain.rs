@@ -233,6 +233,25 @@ impl Chain {
         Certificate::collect(self.ratifies(height).filter(|r| r.digest == digest))
     }
 
+    /// Are the RATIFYs of `height` on record all that a reader takes as the
+    /// statements of that height? Yes once every seat's are, or once a
+    /// quorum's power are and the chain is two blocks past `height`, or once
+    /// no later block can record one (`late`). A protocol round whose
+    /// statements ride in those RATIFYs ends at the first block at which this
+    /// holds: one proposer that records none of them, or some, cannot end the
+    /// round, and leaving out an honest seat takes the proposers of the next
+    /// two blocks and leaves out at most the seats outside a quorum.
+    pub fn closed(&self, height: u64) -> bool {
+        let (at, Some(roster)) = (self.height(), self.cfg.roster(height)) else {
+            return false;
+        };
+        let p = roster.powers();
+        let power = p.sum(self.ratifies(height).map(|r| r.seat));
+        power == p.total()
+            || (power >= p.quorum() && at >= height + 2)
+            || at >= height + self.cfg.late
+    }
+
     /// May a vote of `height` be recorded in the next block?
     pub fn in_window(&self, height: u64) -> bool {
         height >= 1 && height <= self.height() && self.height() - height < self.cfg.late

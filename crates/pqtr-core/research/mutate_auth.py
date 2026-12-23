@@ -56,10 +56,19 @@ def instrument(root):
     change('salt: recipient', '&to.to_le_bytes()])', '&(if @ {0} else {to}).to_le_bytes()])')
     change('salt: seed', 'b"pqtr/auth/v1/salt/group", seed,', 'b"pqtr/auth/v1/salt/group", if @ {&ZERO} else {seed},')
     change('salt: position', 'group, &at.to_le_bytes()])', 'group, &(if @ {0} else {at}).to_le_bytes()])')
-    change('group: count', 'b"pqtr/auth/v1/group", &count.to_le_bytes()',
-           'b"pqtr/auth/v1/group", &(if @ {0} else {count}).to_le_bytes()')
+    change('group: recipient', 'b"pqtr/auth/v2/group",\n        &to.to_le_bytes(),',
+           'b"pqtr/auth/v2/group",\n        &(if @ {0} else {to}).to_le_bytes(),')
+    change('group: count', '&count.to_le_bytes(),\n        root,', '&(if @ {0} else {count}).to_le_bytes(),\n        root,', 0, 2)
     change('half: side', '&[private as u8],', '&[(!@ && private) as u8],')
     change('half: count', '&count.to_le_bytes(),\n        root,', '&(if @ {0} else {count}).to_le_bytes(),\n        root,')
+
+    # The top tree: recipients ascend, and every bound a node names is hashed.
+    waive('top: order', 'left.max < right.min')
+    waive('top: left bounds', 'left.min <= left.max')
+    waive('top: right bounds', 'right.min <= right.max')
+    change('top: bounds hashed', '&left.max.to_le_bytes(),\n                &right.min.to_le_bytes(),',
+           '&(if @ {0} else {left.max}).to_le_bytes(),\n                &(if @ {0} else {right.min}).to_le_bytes(),')
+    disable('group branch: shape', 'self.siblings.len() != branch_len(self.count, self.index)')
     change('statement: validator', '&self.validator.to_le_bytes(),', '&(if @ {0} else {self.validator}).to_le_bytes(),')
     change('statement: round', '&self.round.to_le_bytes(),', '&(if @ {0} else {self.round}).to_le_bytes(),')
     change('statement: root', '&self.root,', 'if @ {&ZERO} else {&self.root},')
@@ -79,8 +88,11 @@ def instrument(root):
 
     # Admission and reading.
     disable('admit: signature', '!signed.verify(key)')
-    disable('admit: known statement', 'known.is_some_and(|k| k.statement == signed.statement)')
-    disable('admit: certificate record', 'known.signature.is_empty()')
+    disable('admit: known statement',
+            'known.is_some_and(|k| k.statement == signed.statement && !k.signature.is_empty())')
+    disable('admit: a later signature is kept', 'known.signature.is_empty()', 0, 2)
+    disable('admit: certificate record', 'known.signature.is_empty()', 1, 2)
+    disable('admit checked: roster', '(signed.statement.validator as usize) >= self.keys.len()')
     change('admit: first root stands',
            'Some(known) => Admission::Conflict(Box::new(Evidence::double_root(known, &signed))),',
            'Some(known) => { let e = Box::new(Evidence::double_root(known, &signed));'
@@ -130,7 +142,9 @@ fn omit(i: usize) -> bool {
 def run(root):
     shutil.copytree('src', root / 'src')
     shutil.copy('../../Cargo.lock', root)
-    deps = Path('Cargo.toml').read_text().split('[dependencies]')[1]
+    # The scratch crate is a workspace of its own: the lint table the crate takes from the
+    # repository's workspace stays behind.
+    deps = Path('Cargo.toml').read_text().split('[dependencies]')[1].replace('[lints]\nworkspace = true', '')
     (root / 'Cargo.toml').write_text(MANIFEST + '\n[dependencies]' + deps)
     names = instrument(root)
     build = subprocess.check_output(

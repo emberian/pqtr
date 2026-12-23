@@ -9,7 +9,7 @@ use pqtr_core::{keccak, sig};
 use pqtr_net::committee::{Committee, Timeouts, Validator, hex};
 use pqtr_net::mesh::unix_ms;
 use pqtr_net::report::Report;
-use pqtr_net::rounds::{Party, Rounds};
+use pqtr_net::rounds::{Party, Rounds, slot};
 use pqtr_net::run::{Load, Program, run};
 use pqtr_net::shape::Cut;
 use pqtr_net::store::Store;
@@ -195,6 +195,18 @@ async fn sums(party: Party, quiet: Option<u32>) -> (u64, Vec<u32>, usize) {
             .iter()
             .all(|m| m.address == to(PUBLIC, 1) && party.readable(m, r))
     );
+    // What was read is evidence for anybody holding the sender's key: the
+    // signature of the RATIFY that carried the root is on record.
+    let keys = party.with_roots(|roots| roots.keys().to_vec());
+    for (m, round) in mine
+        .iter()
+        .map(|m| (m, r - 1))
+        .chain(posts.iter().map(|m| (m, r)))
+    {
+        let proof = party
+            .with_roots(|roots| roots.proof(m.from, slot(round), &m.address, &m.body, &m.opening));
+        assert!(proof.expect("a proof").verify(&keys[m.from as usize]));
+    }
     let total = posts.iter().map(|m| number(&m.body)).sum();
     // A round in which nobody sends ends too.
     party.end_round().await;

@@ -18,9 +18,19 @@
 //! for all of it ([Delivery]), whatever the number of sessions; a single
 //! message shown to a third party carries its place in the group as well.
 //!
+//! A delivery is everything its sender sent its recipient in the round only
+//! if no other group under the same root is for that recipient. So a group
+//! node names its recipient, and every node of the top tree names the least
+//! and greatest recipient below it: a path checks, at each node, that the
+//! recipients on the left are all below those on the right ([GroupBranch]).
+//! Two paths to groups of one recipient under one root would meet at a node
+//! whose left and right both hold that recipient.
+//!
 //! ```text
 //! root    = H(root, half(0, #broadcasts, tree), half(1, #groups, top tree))
-//! group   = H(group, #leaves, tree over the leaves of one recipient)
+//! top     = H(top, lmin, lmax, rmin, rmax, left, right), lmax < rmin; a
+//!           last node without a partner moves up as it is
+//! group   = H(group, recipient, #leaves, tree over the leaves of one recipient)
 //! leaf    = H(leaf, salt, sender, session, kind, recipient, index, body)
 //! ```
 //!
@@ -96,8 +106,125 @@ pub fn leaf_salt(group: &Hash, at: u32) -> Hash {
     keccak(&[b"pqtr/auth/v1/salt/leaf", group, &at.to_le_bytes()])
 }
 
-fn group_node(count: u32, root: &Hash) -> Hash {
-    keccak(&[b"pqtr/auth/v1/group", &count.to_le_bytes(), root])
+fn group_node(to: u32, count: u32, root: &Hash) -> Hash {
+    keccak(&[
+        b"pqtr/auth/v2/group",
+        &to.to_le_bytes(),
+        &count.to_le_bytes(),
+        root,
+    ])
+}
+
+/// A node of the top tree: the least and greatest recipient below it, and its
+/// hash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub min: u32,
+    pub max: u32,
+    pub hash: Hash,
+}
+
+impl Span {
+    fn group(to: u32, count: u32, root: &Hash) -> Self {
+        Self {
+            min: to,
+            max: to,
+            hash: group_node(to, count, root),
+        }
+    }
+
+    /// The parent of two nodes whose recipients are in order, left below
+    /// right.
+    fn join(left: &Self, right: &Self) -> Option<Self> {
+        let sound = left.min <= left.max && left.max < right.min && right.min <= right.max;
+        sound.then(|| Self {
+            min: left.min,
+            max: right.max,
+            hash: keccak(&[
+                b"pqtr/auth/v2/top",
+                &left.min.to_le_bytes(),
+                &left.max.to_le_bytes(),
+                &right.min.to_le_bytes(),
+                &right.max.to_le_bytes(),
+                &left.hash,
+                &right.hash,
+            ]),
+        })
+    }
+}
+
+/// The top tree, level by level from the groups up. None unless the
+/// recipients strictly ascend.
+fn top_levels(groups: Vec<Span>) -> Option<Vec<Vec<Span>>> {
+    if groups.is_empty() {
+        return None;
+    }
+    let mut levels = vec![groups];
+    while levels.last()?.len() > 1 {
+        let level = levels.last()?;
+        let mut up = Vec::with_capacity(level.len().div_ceil(2));
+        for pair in level.chunks(2) {
+            up.push(match pair {
+                [l, r] => Span::join(l, r)?,
+                [last] => *last,
+                _ => unreachable!(),
+            });
+        }
+        levels.push(up);
+    }
+    Some(levels)
+}
+
+/// A group's place in the top tree: its index, the number of groups, and
+/// the siblings from the group up with the recipients below each, without
+/// partners for unpaired last nodes (as [Branch]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupBranch {
+    pub index: u32,
+    pub count: u32,
+    pub siblings: Vec<Span>,
+}
+
+impl GroupBranch {
+    fn of(levels: &[Vec<Span>], index: u32) -> Option<Self> {
+        let count = levels.first()?.len() as u32;
+        let mut siblings = vec![];
+        let mut i = index as usize;
+        for level in &levels[..levels.len() - 1] {
+            if let Some(s) = level.get(i ^ 1) {
+                siblings.push(*s);
+            }
+            i >>= 1;
+        }
+        Some(Self {
+            index,
+            count,
+            siblings,
+        })
+    }
+
+    /// The top tree's root over this path, from the group of `to` with
+    /// `leaves` messages under `root`; None if the path does not have its
+    /// shape or puts recipients out of order.
+    fn root(&self, to: u32, leaves: u32, root: &Hash) -> Option<Hash> {
+        if self.index >= self.count || self.siblings.len() != branch_len(self.count, self.index) {
+            return None;
+        }
+        let (mut node, mut i, mut width) = (Span::group(to, leaves, root), self.index, self.count);
+        let mut siblings = self.siblings.iter();
+        while width > 1 {
+            if i ^ 1 < width {
+                let s = siblings.next()?;
+                node = match i & 1 {
+                    1 => Span::join(s, &node)?,
+                    _ => Span::join(&node, s)?,
+                };
+            }
+            i >>= 1;
+            width = width.div_ceil(2);
+        }
+        Some(node.hash)
+    }
 }
 
 fn half(private: bool, count: u32, root: &Hash) -> Hash {
@@ -151,6 +278,38 @@ impl Branch {
     }
 }
 
+fn put_span(out: &mut Vec<u8>, s: &Span) {
+    out.extend(s.min.to_le_bytes());
+    out.extend(s.max.to_le_bytes());
+    out.extend(s.hash);
+}
+
+impl GroupBranch {
+    /// Consume the [branch_len] siblings of a group at `index` among `count`
+    /// (an index inside the tree), each its least and greatest recipient and its hash.
+    /// On a truncated input the cursor stays put.
+    fn take(input: &mut &[u8], index: u32, count: u32) -> Option<Self> {
+        let mut b = *input;
+        let siblings = (0..branch_len(count, index))
+            .map(|_| {
+                let min = u32::from_le_bytes(take(&mut b)?);
+                let max = u32::from_le_bytes(take(&mut b)?);
+                Some(Span {
+                    min,
+                    max,
+                    hash: take(&mut b)?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        *input = b;
+        Some(GroupBranch {
+            index,
+            count,
+            siblings,
+        })
+    }
+}
+
 /// What authenticates one message under its sender's round root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opening {
@@ -161,7 +320,7 @@ pub struct Opening {
     pub leaf: Branch,
     /// The recipient's group among the sender's recipients. None for a
     /// broadcast.
-    pub group: Option<Branch>,
+    pub group: Option<GroupBranch>,
     /// The other half of the round: the broadcasts for a private message and
     /// the private messages for a broadcast. None when that half is empty.
     pub other: Option<Hash>,
@@ -183,7 +342,7 @@ impl Opening {
         let other = self.other.unwrap_or(empty(!private));
         Some(match &self.group {
             Some(group) => {
-                let top = group.root(group_node(self.leaf.count, &inner))?;
+                let top = group.root(address.to, self.leaf.count, &inner)?;
                 round_root(&other, &half(true, group.count, &top))
             }
             None => round_root(&half(false, self.leaf.count, &inner), &other),
@@ -199,28 +358,33 @@ impl Opening {
     }
 
     /// Bytes on a wire that derives nothing from context: a flag byte, an
-    /// index and a count per tree, and the hashes.
+    /// index and a count per tree, the hashes, and two recipients per
+    /// sibling in the top tree.
     pub fn wire_len(&self) -> usize {
-        1 + 8 * (1 + usize::from(self.group.is_some())) + 32 * self.hashes()
+        let bounds = self.group.as_ref().map_or(0, |g| 8 * g.siblings.len());
+        1 + 8 * (1 + usize::from(self.group.is_some())) + 32 * self.hashes() + bounds
     }
 
     /// The wire form, [Opening::wire_len] bytes, for an opening whose branches have
-    /// their [branch_len] hashes: flags (salt, group, other half), index and
-    /// count of the leaf's tree and of the group's, then the hashes in the
-    /// order salt, leaf siblings, group siblings, other half.
+    /// their [branch_len] siblings: flags (salt, group, other half), index and
+    /// count of the leaf's tree and of the group's, then the salt, the leaf
+    /// siblings, the group siblings (each its least and greatest recipient and
+    /// its hash), and the other half.
     pub fn encode(&self) -> Vec<u8> {
         let flags = u8::from(self.salt.is_some())
             | u8::from(self.group.is_some()) << 1
             | u8::from(self.other.is_some()) << 2;
         let mut out = vec![flags];
-        let branches = || std::iter::once(&self.leaf).chain(&self.group);
-        for b in branches() {
-            out.extend(b.index.to_le_bytes());
-            out.extend(b.count.to_le_bytes());
+        out.extend(self.leaf.index.to_le_bytes());
+        out.extend(self.leaf.count.to_le_bytes());
+        if let Some(g) = &self.group {
+            out.extend(g.index.to_le_bytes());
+            out.extend(g.count.to_le_bytes());
         }
         out.extend(self.salt.iter().flatten());
-        for b in branches() {
-            out.extend(b.siblings.iter().flatten());
+        out.extend(self.leaf.siblings.iter().flatten());
+        for s in self.group.iter().flat_map(|g| &g.siblings) {
+            put_span(&mut out, s);
         }
         out.extend(self.other.iter().flatten());
         out
@@ -262,7 +426,7 @@ impl Opening {
         let salt = hash(&mut b, flags & 1 != 0)?;
         let leaf = branch(&mut b, leaf)?;
         let group = match group {
-            Some(shape) => Some(branch(&mut b, shape)?),
+            Some((index, count)) => Some(GroupBranch::take(&mut b, index, count)?),
             None => None,
         };
         let other = hash(&mut b, flags & 4 != 0)?;
@@ -389,17 +553,22 @@ impl Transcript {
             .into_iter()
             .filter_map(|(to, leaves)| tree(leaves).map(|(tree, count)| (to, tree, count)))
             .collect();
-        let top = tree(
+        // The groups ascend: they come out of a map keyed by recipient.
+        let top = top_levels(
             groups
                 .iter()
-                .map(|(_, tree, count)| group_node(*count, &tree.root()))
+                .map(|(to, tree, count)| Span::group(*to, *count, &tree.root()))
                 .collect(),
         );
         let side = |private, tree: &Option<(Tree, u32)>| match tree {
             Some((tree, count)) => half(private, *count, &tree.root()),
             None => empty(private),
         };
-        let halves = [side(false, &public), side(true, &top)];
+        let top_half = match &top {
+            Some(levels) => half(true, groups.len() as u32, &levels[levels.len() - 1][0].hash),
+            None => empty(true),
+        };
+        let halves = [side(false, &public), top_half];
         Closed {
             statement: Statement {
                 validator: self.sender,
@@ -423,7 +592,7 @@ pub struct Closed {
     seed: Zeroizing<Hash>,
     public: Option<(Tree, u32)>,
     groups: Vec<(u32, Tree, u32)>,
-    top: Option<(Tree, u32)>,
+    top: Option<Vec<Vec<Span>>>,
     halves: [Hash; 2],
 }
 
@@ -445,11 +614,11 @@ impl Closed {
         (h != empty(!private)).then_some(h)
     }
 
-    fn group(&self, to: u32) -> Option<(&Tree, u32, Branch)> {
+    fn group(&self, to: u32) -> Option<(&Tree, u32, GroupBranch)> {
         let g = self.groups.binary_search_by_key(&to, |g| g.0).ok()?;
-        let (top, count) = self.top.as_ref()?;
+        let top = self.top.as_ref()?;
         let (_, tree, leaves) = &self.groups[g];
-        Some((tree, *leaves, Branch::of(top, *count, g as u32)?))
+        Some((tree, *leaves, GroupBranch::of(top, g as u32)?))
     }
 
     /// The opening of one message, for its recipient or for anyone else.
@@ -502,7 +671,7 @@ impl Closed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Delivery {
     pub salt: Option<Hash>,
-    pub group: Option<Branch>,
+    pub group: Option<GroupBranch>,
     pub other: Option<Hash>,
 }
 
@@ -551,7 +720,7 @@ impl Delivery {
     pub fn wire_len(&self) -> usize {
         let group = self.group.as_ref();
         1 + 32 * (usize::from(self.salt.is_some()) + usize::from(self.other.is_some()))
-            + group.map_or(0, |g| 8 + 32 * g.siblings.len())
+            + group.map_or(0, |g| 8 + 40 * g.siblings.len())
     }
 }
 
@@ -661,16 +830,39 @@ impl Roots {
             return Admission::Refused;
         };
         let known = self.rounds.get(&at);
-        if known.is_some_and(|k| k.statement == signed.statement) {
+        if known.is_some_and(|k| k.statement == signed.statement && !k.signature.is_empty()) {
             return Admission::Known;
         }
         if !signed.verify(key) {
             return Admission::Refused;
         }
-        match known {
+        self.record(signed)
+    }
+
+    /// [Roots::admit] for a signature the caller has already verified under
+    /// the key of the validator it names, as a block's validity does for the
+    /// statements the block records.
+    pub fn admit_checked(&mut self, signed: Signed) -> Admission {
+        if (signed.statement.validator as usize) >= self.keys.len() {
+            return Admission::Refused;
+        }
+        self.record(signed)
+    }
+
+    // A verified signature. One that comes after the same statement was
+    // admitted from a certificate is kept: proofs and evidence need it.
+    fn record(&mut self, signed: Signed) -> Admission {
+        let at = (signed.statement.validator, signed.statement.round);
+        match self.rounds.get(&at) {
             None => {
                 self.rounds.insert(at, signed);
                 Admission::Recorded
+            }
+            Some(known) if known.statement == signed.statement => {
+                if known.signature.is_empty() {
+                    self.rounds.insert(at, signed);
+                }
+                Admission::Known
             }
             Some(known) if known.signature.is_empty() => Admission::Contradicts,
             Some(known) => Admission::Conflict(Box::new(Evidence::double_root(known, &signed))),
@@ -829,7 +1021,13 @@ mod tests {
                     o.hashes(),
                     o.leaf.siblings.len() + if private { 4 } else { 1 }
                 );
-                assert_eq!(o.wire_len(), 32 * o.hashes() + if private { 17 } else { 9 });
+                // With two recipients per sibling of the top tree.
+                let bounds = o.group.as_ref().map_or(0, |g| 8 * g.siblings.len());
+                assert_eq!(bounds, if private { 16 } else { 0 });
+                assert_eq!(
+                    o.wire_len(),
+                    32 * o.hashes() + bounds + if private { 17 } else { 9 }
+                );
                 // One wire form: nothing shorter, nothing longer, no other flags.
                 let bytes = o.encode();
                 assert_eq!(bytes.len(), o.wire_len());
@@ -899,7 +1097,13 @@ mod tests {
                 }
                 assert_eq!(
                     d.wire_len(),
-                    if to == PUBLIC { 33 } else { 1 + 64 + 8 + 64 }
+                    // Salt and other half; index and count; two siblings
+                    // with their recipients.
+                    if to == PUBLIC {
+                        33
+                    } else {
+                        1 + 64 + 8 + 2 * 40
+                    }
                 );
                 assert_eq!(d.hashes(), if to == PUBLIC { 1 } else { 4 });
                 // One missing, reordered or foreign message and nothing opens.
@@ -1312,10 +1516,13 @@ mod tests {
                 bad.push(good.clone());
                 bad[13].salt.as_mut().unwrap()[0] ^= 1;
                 bad.push(good.clone());
-                bad[14].group = Some(Branch {
+                bad[14].group = Some(GroupBranch {
                     siblings: vec![],
                     ..group.clone()
                 });
+                bad.push(good.clone());
+                let extra = group.siblings[0];
+                bad[15].group.as_mut().unwrap().siblings.push(extra);
             } else {
                 bad.truncate(10);
             }
@@ -1346,7 +1553,11 @@ mod tests {
         let form = |salt: Option<Hash>, group: bool| Opening {
             salt,
             leaf: branch(),
-            group: group.then(branch),
+            group: group.then(|| GroupBranch {
+                index: 0,
+                count: 1,
+                siblings: vec![],
+            }),
             other: None,
         };
         assert!(form(Some(ZERO), true).root(0, &b, b"x").is_some());
@@ -1364,7 +1575,8 @@ mod tests {
         // The halves say which they are and how many leaves they have.
         assert_ne!(half(false, 1, &ZERO), half(true, 1, &ZERO));
         assert_ne!(half(true, 1, &ZERO), half(true, 2, &ZERO));
-        assert_ne!(group_node(1, &ZERO), group_node(2, &ZERO));
+        assert_ne!(group_node(0, 1, &ZERO), group_node(0, 2, &ZERO));
+        assert_ne!(group_node(0, 1, &ZERO), group_node(1, 1, &ZERO));
         for (count, index, len) in [
             (1, 0, 0),
             (2, 1, 1),
@@ -1484,5 +1696,215 @@ mod tests {
         assert_eq!(base.0, leaf_salt(&group, 0));
         assert_ne!(base.0, group);
         assert_ne!(leaf_salt(&group, 0), leaf_salt(&group, 1));
+    }
+
+    // The audit's AUTH-1: two groups for one recipient under one root. The
+    // adversary builds the round by hand with the layer's own hash functions:
+    // group 0 holds what Bob is shown with a delivery, group 1 a message to
+    // Bob that it opens later to anyone. A delivery is all that its sender
+    // sent its recipient in the round, so both cannot open under one root.
+    #[test]
+    fn auth_one_group_per_recipient_under_a_root() {
+        let (_, sks) = keys();
+        let (sender, bob) = (0u32, 1u32);
+        let gsalt = group_salt(&[0x31; 32], bob);
+        let m1 = (address(1, 7, bob, 0), b"shown".to_vec());
+        let m2 = (address(2, 7, bob, 0), b"hidden".to_vec());
+        let l1 = leaf(sender, &m1.0, &leaf_salt(&gsalt, 0), &m1.1);
+        let l2 = leaf(sender, &m2.0, &leaf_salt(&gsalt, 0), &m2.1);
+        let g = |l: Hash| Tree::new(vec![l]).unwrap().root();
+        let (s1, s2) = (Span::group(bob, 1, &g(l1)), Span::group(bob, 1, &g(l2)));
+        // The top node over the two groups, with the bounds the adversary
+        // likes: either group's path then claims its sibling's recipients.
+        let hash = |l: &Span, r: &Span| {
+            keccak(&[
+                b"pqtr/auth/v2/top",
+                &l.min.to_le_bytes(),
+                &l.max.to_le_bytes(),
+                &r.min.to_le_bytes(),
+                &r.max.to_le_bytes(),
+                &l.hash,
+                &r.hash,
+            ])
+        };
+        // The adversary may sign a top node with any bounds; a path recomputes
+        // its own group's node, so it can only claim its sibling's. Three
+        // choices: both groups as they are; the second group claimed above
+        // Bob (group 0's path passes); the first claimed below Bob (group 1's
+        // path passes).
+        let branch = |index: u32, sibling: Span| GroupBranch {
+            index,
+            count: 2,
+            siblings: vec![sibling],
+        };
+        let above = Span {
+            min: bob + 1,
+            max: bob + 1,
+            ..s2
+        };
+        let below = Span {
+            min: bob - 1,
+            max: bob - 1,
+            ..s1
+        };
+        for (left, right, passes) in [(s1, s2, None), (s1, above, Some(0)), (below, s2, Some(1))] {
+            let top = hash(&left, &right);
+            let root = round_root(&empty(false), &half(true, 2, &top));
+            let statement = Statement {
+                validator: sender,
+                round: 3,
+                root,
+                context: ZERO,
+            };
+            let signed = Signed::sign(statement, &sks[0]);
+            let d = Delivery {
+                salt: Some(gsalt),
+                group: Some(branch(0, right)),
+                other: None,
+            };
+            let shown = d.openings(sender, bob, &[(m1.0, &m1.1[..])]).map(|x| x.0);
+            let o2 = Opening {
+                salt: Some(leaf_salt(&gsalt, 0)),
+                leaf: Branch {
+                    index: 0,
+                    count: 1,
+                    siblings: vec![],
+                },
+                group: Some(branch(1, left)),
+                other: None,
+            };
+            let hidden = o2.root(sender, &m2.0, &m2.1);
+            let root = Some(signed.statement.root);
+            assert_eq!(
+                (shown == root, hidden == root),
+                (passes == Some(0), passes == Some(1))
+            );
+        }
+    }
+
+    // Both bounds of a sibling are checked, not only the order of the two
+    // sides. A sibling whose least recipient is above its greatest lets a
+    // path's own interval stop containing its recipient, and then two groups
+    // of one recipient fit under one root. Each attack below gets past every
+    // check but one: p and q are Bob's two groups among eight, and the
+    // adversary computes the nodes with any bounds it likes.
+    #[test]
+    fn auth_malformed_sibling_bounds_are_refused() {
+        let bob = 10u32;
+        let raw = |l: Span, r: Span| Span {
+            min: l.min,
+            max: r.max,
+            hash: keccak(&[
+                b"pqtr/auth/v2/top",
+                &l.min.to_le_bytes(),
+                &l.max.to_le_bytes(),
+                &r.min.to_le_bytes(),
+                &r.max.to_le_bytes(),
+                &l.hash,
+                &r.hash,
+            ]),
+        };
+        let span = |min, max, tag: u8| Span {
+            min,
+            max,
+            hash: [tag; 32],
+        };
+        let (gp, gq) = ([0x61; 32], [0x62; 32]);
+        let (own_p, own_q) = (Span::group(bob, 1, &gp), Span::group(bob, 1, &gq));
+        let b = bob;
+        // A: q's sibling on its left has least above greatest; caught only by
+        // `left.min <= left.max`. B: p's sibling on its right likewise; caught
+        // only by `right.min <= right.max`.
+        let attacks = [
+            (
+                3,
+                vec![span(b - 3, b - 2, 2), span(b - 5, b - 4, 1)],
+                5,
+                vec![span(b + 1, b - 1, 4), span(b + 2, b + 3, 6)],
+            ),
+            (
+                2,
+                vec![span(b + 1, b - 1, 3), span(b - 3, b - 2, 1)],
+                4,
+                vec![span(b + 1, b + 2, 5), span(b + 3, b + 4, 6)],
+            ),
+        ];
+        for (i, (ip, sp, iq, sq)) in attacks.into_iter().enumerate() {
+            // The adversary's nodes: each side's subtree, then the root.
+            let side = |index: u32, own: Span, sib: &[Span]| {
+                let first = match index & 1 {
+                    1 => raw(sib[0], own),
+                    _ => raw(own, sib[0]),
+                };
+                match (index >> 1) & 1 {
+                    1 => raw(sib[1], first),
+                    _ => raw(first, sib[1]),
+                }
+            };
+            let (left, right) = (side(ip, own_p, &sp), side(iq, own_q, &sq));
+            let top = raw(left, right).hash;
+            let path = |index, mut siblings: Vec<Span>, other| {
+                siblings.push(other);
+                GroupBranch {
+                    index,
+                    count: 8,
+                    siblings,
+                }
+            };
+            let p = path(ip, sp, right).root(bob, 1, &gp) == Some(top);
+            let q = path(iq, sq, left).root(bob, 1, &gq) == Some(top);
+            assert!(!(p && q), "attack {i}");
+        }
+    }
+
+    // The audit's AUTH-2: a statement admitted from a certificate (no
+    // signature of its own) and then shown with its signature keeps the
+    // signature: proofs and evidence need it.
+    #[test]
+    fn auth_a_signature_shown_after_a_certificate_is_kept() {
+        let (vks, sks) = keys();
+        let (closed, sent) = round(2, 6);
+        let signed = closed.sign(&sks[2]);
+        let mut roots = Roots::new(vks.clone());
+        assert!(roots.admit_attested(signed.statement));
+        let (a, body, h) = &sent[0];
+        let o = closed.opening(*h).unwrap();
+        assert!(roots.readable(2, 6, a, body, &o));
+        assert!(roots.proof(2, 6, a, body, &o).is_none());
+        assert_eq!(roots.admit(signed.clone()), Admission::Known);
+        let proof = roots
+            .proof(2, 6, a, body, &o)
+            .expect("the signature is on record");
+        assert!(proof.verify(&vks[2]));
+        // A statement on record with its signature is not verified again, and
+        // nothing changes.
+        let mut copy = signed.clone();
+        copy.signature[0] ^= 1;
+        assert_eq!(roots.admit(copy), Admission::Known);
+        assert_eq!(roots.signed(2, 6), Some(&signed));
+        // A checked signature of a validator outside the roster is not taken.
+        let outside = Signed::sign(
+            Statement {
+                validator: N,
+                ..signed.statement
+            },
+            &sks[2],
+        );
+        assert_eq!(roots.admit_checked(outside), Admission::Refused);
+        assert!(roots.signed(N, 6).is_none());
+        // A second statement for the round now convicts on its own.
+        let mut other = signed.statement;
+        other.root[0] ^= 1;
+        match roots.admit(Signed::sign(other, &sks[2])) {
+            Admission::Conflict(ev) => assert_eq!(ev.convicts(&vks), Some(2)),
+            x => panic!("{x:?}"),
+        }
+        // A signature that does not verify is not kept.
+        let mut fresh = Roots::new(vks.clone());
+        assert!(fresh.admit_attested(signed.statement));
+        let mut bad = signed.clone();
+        bad.signature[0] ^= 1;
+        assert_eq!(fresh.admit(bad), Admission::Refused);
+        assert!(fresh.proof(2, 6, a, body, &o).is_none());
     }
 }

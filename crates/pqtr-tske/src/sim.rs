@@ -204,9 +204,10 @@ impl OnChain {
     }
 
     /// Close the open round: each seat named in `roots` signs its RATIFY with
-    /// that root (None: it sent nothing), and the others sign none. The next
-    /// height is decided, and the statements of the round that its block
-    /// records are returned: one record, read alike by every party.
+    /// that root (None: it sent nothing), and the others sign none. Heights
+    /// are decided until the record of the round's RATIFYs is closed
+    /// (`Chain::closed`), and the statements it holds are returned: one
+    /// record, read alike by every party.
     pub fn close(&mut self, roots: &BTreeMap<Seat, Option<Hash>>) -> Vec<Signed> {
         let at = self.height();
         let round = self.round();
@@ -218,14 +219,16 @@ impl OnChain {
             };
             self.sim.provide(m, at, ext);
         }
-        self.decide(at + 1);
-        let (_, node) = self.sim.honest().next().expect("an honest node");
-        let block = &node.chain().at(at + 1).expect("decided").block;
-        block
-            .record()
-            .statements()
-            .filter(|s| s.statement.round == round)
-            .collect()
+        let mut next = at + 1;
+        loop {
+            self.decide(next);
+            let (_, node) = self.sim.honest().next().expect("an honest node");
+            if node.chain().closed(at) {
+                let all = node.chain().ratifies(at).filter_map(|r| r.signed());
+                return all.filter(|s| s.statement.round == round).collect();
+            }
+            next += 1;
+        }
     }
 }
 

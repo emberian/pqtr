@@ -40,24 +40,28 @@
 statement = (validator, round, root, context)      signed once; in a deployment, the vote
 root      = H(half(broadcasts), half(private))
 half      = H(side, count, Merkle root)
-private   : one group per recipient, ascending; group = H(count, Merkle root of its leaves)
+private   : one group per recipient, ascending; group = H(recipient, count, Merkle root of its leaves)
+top       = H(lmin, lmax, rmin, rmax, left, right) with lmax < rmin: each node names the least
+            and greatest recipient below it
 leaf      = H(salt, sender, session, kind, recipient, index, body)
 ```
 
 - **Register, close, sign.** `Transcript::register(address, body)` commits to one message. An address is (session, kind, recipient, index) and holds one message of its sender for all time; a second registration at one address is refused. `close(context)` ends the round. `Closed::sign` signs the statement; `context` is the digest of whatever else the same signature says (the instance, the chain digest, release shares).
 - **Open.** `Closed::opening(handle)` is what one message needs: the leaf's salt, its path in its recipient's group, the group's path among the recipients, and the hash of the other half. `Closed::delivery(to)` is what a recipient needs for *all* its messages of the round from this sender: one salt and the group's path. The recipient rebuilds the group from the messages it holds (`Delivery::openings`) and obtains an opening for each.
-- **Read.** `Roots::admit` verifies a statement once and keeps the first per validator and round. `Roots::readable(sender, round, address, body, opening)` is the one predicate for parties and judges: the message opens under the root on record. Nothing is ever checked against a root that arrives with a message.
+- **Read.** `Roots::admit` verifies a statement once and keeps the first per validator and round; a signature shown for a statement first recorded from a certificate is kept (proofs and evidence need it). `Roots::admit_checked` is the same for a signature the caller has verified, as a block's validity does for the RATIFYs it records (`pqtr-net`'s rounds admit those, with their signatures). `Roots::readable(sender, round, address, body, opening)` is the one predicate for parties and judges: the message opens under the root on record. Nothing is ever checked against a root that arrives with a message.
 - **Show.** `Roots::proof` packages a readable message with the signed statement. `Proof::verify(key)` needs the sender's key and nothing else.
 - **Convict.** `Evidence::DoubleRoot`: two different statements one validator signed for one round. `Evidence::DoubleMessage`: two different bodies at one address, each a valid `Proof`, in the same round or not. `Evidence::convicts(keys)` checks either with no other input.
 - **Tags.** `Channel::tag` and `check`: a keyed hash under a pairwise key, binding direction, address and body. A message can travel under a tag before the round closes; the delivery that follows turns it into a message with an opening.
 - **Certificates.** `Roots::admit_attested(statement)` records a statement whose signature the caller checked through an aggregate. A raw statement that contradicts such a record is reported (`Admission::Contradicts`).
-- **Wire.** `Opening::encode` and `decode`: flags, index and count per tree, hashes; one form.
+- **Wire.** `Opening::encode` and `decode`: flags, index and count per tree, hashes, and two recipients per sibling of the group's path; one form.
+
+**Why a group names its recipient, and the top tree its recipients' range.** A delivery is all its sender sent its recipient in the round only if no other group under the same root is for that recipient. Without the recipient in the group node, a sender could place two groups for Bob under one signed root, deliver one to Bob as everything, and open a message of the other to a judge later, with no two statements and no two bodies at one address (audit AUTH-1; test `auth_one_group_per_recipient_under_a_root`). Each node of the top tree names the least and greatest recipient below it, and a path checks at each node that the left side's recipients are below the right side's and that each side's least is not above its greatest. Two paths to groups of one recipient under one root would meet at a node whose two sides both hold that recipient. Both bounds checks are needed: with either one left out there is a root with two groups for one recipient (`auth_malformed_sibling_bounds_are_refused`). The cost is 8 bytes per sibling of a group's path: 16 bytes per delivery at four recipients, 56 at a hundred.
 
 **Why the private half is grouped by recipient.** A recipient holds everything its sender sent it in the round, so it can rebuild its own group and needs only the group's path. The number of sessions then does not enter what the recipient is sent. A flat tree over all of a sender's messages would cost every message its own path of ⌈log₂(sessions × recipients)⌉ hashes.
 
 **Why private leaves are salted, and how.** A path shows hashes of other leaves, and a body of one field element has 3,329 values `[READ crates/pqtr-mpc/src/protocol.rs, the comment on Msg]`. The sender derives a salt per recipient from one round seed and a salt per leaf from that. A recipient receives its group's salt (32 bytes for the round); a third party is shown one leaf's salt. A party that must erase a message expands the group salt into leaf salts on receipt, drops the group salt, and erases the leaf salt with the message; the sender drops the closed round, which holds the seed, once it has sent the deliveries.
 
-**What an opening shows a third party beyond its message**: how many messages the sender sent that recipient in the round, how many recipients it wrote to, and whether it broadcast anything. Not their content, session or kind.
+**What an opening shows a third party beyond its message**: how many messages the sender sent that recipient in the round, how many recipients it wrote to, for each sibling of the group's path the least and greatest recipient below it, and whether it broadcast anything. Not their content, session or kind.
 
 ## 2. (a) The root rides in the vote
 
