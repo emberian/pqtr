@@ -579,10 +579,17 @@
    "Conformance_Threshold",
    "Conformance_E2E",
    "Conformance_Keybits",
-   "Conformance_Shared_Z"
+   "Conformance_Shared_Z",
+   "Consensus_Release_A",
+   "FO_Transform",
+   "TSKE_Release",
+   "TSKE_CCA",
+   "TSKE_Compose",
+   "TSKE_E2E"
   ],
   "crates": [
    "crates/pqtr-mpc",
+   "crates/pqtr-tske",
    "crates/pqtr-conformance"
   ],
   "files": {
@@ -590,7 +597,16 @@
    "pqtr:docs/threshold-mlkem-checks/numbers.out": "its output",
    "pqtr:docs/MPC_BENCH.txt": "the saved measurements: traffic, aborted sessions, complaints, the opening on the chain, release times",
    "pqtr:docs/MPC_BENCH.md": "the measurements, with what each table leaves out",
-   "pqtr:docs/CONFORMANCE.md": "what binds each model definition to the code"
+   "pqtr:docs/CONFORMANCE.md": "what binds each model definition to the code",
+   "pqtr:docs/qrom.md": "quantum random-oracle derivations for both key-generation regimes",
+   "pqtr:docs/reeval/keygen-proofs.md": "re-evaluation of post-coin corruption and packed proximity-gap regimes",
+   "pqtr:docs/c1/scripts/rerun/out/tske_crate.jsonl": "output of the lattice estimator that params.py reads",
+   "pqtr:docs/c1/scripts/rerun/out/tske_scale.jsonl": "output of the lattice estimator that params.py reads",
+   "pqtr:docs/c1/scripts/rerun/out/tske_passes.jsonl": "output of the lattice estimator that params.py reads",
+   "pqtr:docs/c1/scripts/rerun/specs/tske_crate.json": "the instances given to the lattice estimator",
+   "pqtr:docs/c1/scripts/rerun/specs/tske_scale.json": "the instances given to the lattice estimator",
+   "pqtr:docs/c1/scripts/rerun/specs/tske_passes.json": "the instances given to the lattice estimator",
+   "pqtr:docs/c1/scripts/rerun/est.py": "runs the lattice estimator on a list of instances"
   },
   "reproduce": [
    {
@@ -599,6 +615,34 @@
     "cwd": "code/docs/threshold-mlkem-checks",
     "cmd": "python3 -I numbers.py",
     "saved": "numbers.out"
+   },
+   {
+    "id": "late-soundness",
+    "shows": "late-corruption bounds across unpacked and packed degrees and anchored release tolerances",
+    "cwd": "code/crates/pqtr-mpc/research",
+    "cmd": "python3 -I late-soundness.py",
+    "saved": "late-soundness.out"
+   },
+   {
+    "id": "tske-params",
+    "shows": "rank-4 and rank-5 parameter sets, noise budget, classical and quantum Core-SVP hint tables, and neighbouring moduli",
+    "cwd": "code/crates/pqtr-tske/research",
+    "cmd": "python3 -I params.py",
+    "saved": "params.out"
+   },
+   {
+    "id": "tske-lemma",
+    "shows": "constants of the shifted Euclidean projection lemma and lower-tail row table",
+    "cwd": "code/crates/pqtr-tske/research",
+    "cmd": "python3 -I lemma.py",
+    "saved": "lemma.out"
+   },
+   {
+    "id": "tske-tables",
+    "shows": "per-validator degree-2f CPU/traffic tables and per-round precommit layer sizes",
+    "cwd": "code/crates/pqtr-tske/research",
+    "cmd": "python3 -I tables.py",
+    "saved": "tables.out"
    },
    {
     "id": "bench",
@@ -610,10 +654,10 @@
    },
    {
     "id": "tests",
-    "shows": "the tests that the notes name: the tolerance of a release on both sides of its boundary, the chosen z, blamed and absent validators, final rounds, the fault record, wrong shares hidden together",
+    "shows": "the tests that the notes name: anchored release boundaries, pre-coin check binding, sealed relays, blamed and absent validators, final rounds, and cross-pool fault records",
     "cwd": "code",
-    "cmd": "cargo test --release -p pqtr-mpc --lib -- release_tolerates_exactly the_release_boundary_is a_chosen_z_would silence_is_absence a_party_that_is_handed_a_stale_chain fault_records_outlive wrong_votes_that_hide_together hidden_wrong_votes_that_decode",
-    "by_name": "a Rust build; the tests print nothing but their names"
+    "cmd": "cargo test --release -p pqtr-mpc --lib && cargo test --release -p pqtr-tske --lib",
+    "by_name": "a Rust build; runs the full unit test suites of pqtr-mpc and pqtr-tske"
    },
    {
     "id": "conformance",

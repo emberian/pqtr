@@ -1,13 +1,13 @@
-% One session of the protocol with one key per sharing: what can abort, and when the key becomes visible.
+% One session of the unpacked degree-f protocol: what can abort, and when the key becomes visible.
 \begin{tikzpicture}[x=1cm,y=1cm]
   \def\h{0.62}
   \foreach \name/\x/\st/\lab in {
       Deal/0/grey/{sharings,\\ pair seeds},
       Square/2/grey/{masked\\ squares},
       Announce/4//{the squares\\ $y = x^2$},
-      Commit/6//{hash of\\ a string},
-      Reveal/8//{the string;\\ the coin},
-      Check/10//{three blinded\\ openings}} {
+      Commit/6//{coin hash,\\ anchor root},
+      Reveal/8//{coin string;\\ challenge},
+      Check/10//{C1, square C3,\\ anchor $\psi$}} {
     \node[bx,\st,minimum width=1.8cm,minimum height=\h cm,anchor=south west] at (\x,0) {\name};
     \node[lbl,anchor=south,align=center] at (\x+0.9,0.72) {\lab};
   }

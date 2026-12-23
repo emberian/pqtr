@@ -1,47 +1,44 @@
 # Deposit description
 
 **Title.** Stock ML-KEM Keys Without a Dealer
-**Subtitle.** Honest-majority generation of Shamir-shared FIPS 203 key pairs: exact key distribution, blame by replay, and packing across keys
+**Subtitle.** Exact Shamir-shared FIPS 203 key generation, anchored release, and linear 2f-private Module-LWE fast paths
 **Author.** Ember Arlynx
 **Series and version.** Preprint v0.1.0, December 2026
 **Type.** Preprint, with a companion archive
 
 ## Abstract
 
-A committee of n = 3f+1 validators can hold ML-KEM-768 decapsulation keys in secret-shared form, so that senders use the encapsulation of FIPS 203 unchanged and the committee releases a key by publishing shares. We present a dealer-free protocol that generates such key pairs. The secret and error vectors are computed from shared random bits and distributed exactly as in the standard, and the implicit-rejection value is derived from shared randomness without a hash function, within statistical distance 2^-148 of uniform. Every check precedes the opening of the public key. An aborted session is replayed publicly, which excludes a validator that is corrupt or late and penalizes no honest validator. We prove security with identifiable abort against an adversary that adaptively corrupts up to f validators, assuming erasures: for M keys and κ aborts per key its advantage is at most M times the IND-CCA advantage against the KEM plus 2M(κ+1)/3329^13. The proof is machine-checked in Isabelle/CryptHOL for a model of the protocol in which the deviating validators are fixed before each attempt. At n = 100 a validator sends 27.5 kB per key, and 4.6 kB in a variant that packs sharings across keys, for which only partial results are machine-checked.
+A BFT committee of n = 3f+1 validators can generate post-quantum threshold decryption keys for future outcomes with constant-size ciphertexts and release a key once consensus decides its outcome. We derive the two protocols that sit on opposite sides of Shamir's multiplication barrier. At Shamir degree f, validators sample shared quadratic-residue bits to generate exact FIPS 203 ML-KEM-768 key pairs (1,088 B ciphertexts) with an algebraic implicit-rejection secret within 2^-148 of uniform, identifiable abort via sealed on-chain ML-KEM-768 relays, an assembled degree-f square-check blind defeating post-coin corruption, interleaved Reed-Solomon pre-coin check binding across packed degrees (554-612 B/key at n=100), and pre-coin salted anchor fingerprints releasing keys in 11.9 ms at n=2,000. Raising collusion resistance to 2f forbids multiplication at n = 3f+1 and forces linear dealing of Module-LWE contributions whose post-commitment signs pass a common random projection test; a proved shifted Euclidean lower-tail lemma carries up to n = 2,016 validators at rank 4 (2,808 B ciphertexts) and n = 2,457 at rank 5 (>= 152.1 quantum Core-SVP bits, 3,448 B ciphertexts), while a per-round hash layer attaches shares directly to Tendermint precommits at zero extra rounds. Adaptive simulations, active late-corruption bounds, and consensus compositions for both regimes are machine-checked in Isabelle/CryptHOL, and we prove quantum random-oracle reductions on paper.
 
 ## Keywords
 
-ML-KEM; FIPS 203; distributed key generation; threshold cryptography; secret sharing; identifiable abort; adaptive corruption; packed secret sharing; Isabelle/HOL; CryptHOL; machine-checked proof
+ML-KEM; FIPS 203; Module-LWE; Hint-MLWE; distributed key generation; threshold cryptography; secret sharing; packed secret sharing; identifiable abort; adaptive corruption; quantum random-oracle model; Isabelle/HOL; CryptHOL; machine-checked proof
 
 ## Companion papers cited
 
-- When May a Validator Release Its Share? (when a validator may publish its share; the release game)
+- When May a Validator Release Its Share? (when a validator may publish its share; the Tendermint release game)
+- Threshold Release Without a Ceremony (committed ML-KEM key schedules without joint key generation)
 
 ## Licence
 
-The earlier preprint (v0.3.0, doi:10.5281/zenodo.25318967) prints no licence line, so the licence of the paper is to be
-chosen at the deposit. The software in the archive is under the GNU General Public License, version 3 (`LICENSE`).
+The earlier preprint (v0.3.0, doi:10.5281/zenodo.25318967) prints no licence line, so the licence of the paper is to be chosen at the deposit. The software in the archive is under the GNU General Public License, version 3 (`LICENSE`).
 
 ## Contents of the archive
 
-- `paper/`: the source and the PDF
-- `isabelle/`: the theories, the session file and the build record
-- `code/`: the key-generation and release implementation with its tests and its measurement program, the conformance tests, the saved measurements, the script for the numbers in the text with its saved output
-- `evidence/`: the reports that the notes cite
+- `paper/`: the LaTeX source and the compiled PDF
+- `isabelle/`: the Isabelle2026/CryptHOL theories (including `Assembled_Blind.thy` in `MPC_Active` and the `TSKE_*` sessions), the session `ROOT` file, and the build record
+- `code/`: `crates/pqtr-mpc`, `crates/pqtr-tske`, and `crates/pqtr-conformance`, with unit, fuzz, mutation, and SML conformance tests, parameter and projection-lemma scripts, lattice-estimator specifications, and saved measurement outputs
+- `evidence/`: the technical re-evaluation notes and internal audit reports
 - `reports/`: internal review reports
 - `reproduce.sh`: every rerun by name; `SHA256SUMS`
 
 ## Known limitations of this draft
 
-- The figures for the packed protocol (4.6 kB per key, release shares of 195 bytes) are for a protocol whose security is not stated by one theorem; its machine-checked results are separate statements.
-- The active-security bound is machine-checked for a deviating set fixed before each attempt. For a validator corrupted between the coin and the check posts the bound is larger and is proved on paper only.
-- The theorems are about models written from the implementation. Conformance tests bind the field arithmetic, the key bits, the value z and the release function with one key per sharing; nothing binds the session models, the blame rules or the packed protocol.
-- The KEM in the bounds is abstract and is not linked to FIPS 203 or to its mechanized security proof.
-- The pairwise masks and the dealing from seeds rest on a pseudorandomness assumption that is argued and not in the models.
-- The implementation runs all validators in one process; the wait before the opening, the finality of rounds and synchrony are assumptions.
-- The keys are private against f validators only; a mode with privacy 2f is a plan.
-- The keys are valid ML-KEM-768 keys but not the output of an approved key-generation procedure.
-- Key generation at n = 2000 was measured once, before part of the protocol was added; times are single runs on a loaded machine.
-- Two of the cited theories are not yet in the committed proof tree or in an archived build record (`OUTLINE-NOTES.md`, pending item 1).
-- No external review has taken place.
+- Packed ML-KEM active security is machine-checked component by component (including `precoin_bound_check_late_sound_3329` and `ligero_honest_committer_subset_sound` in `Assembled_Blind.thy`), not yet assembled into one single 34-round CryptHOL game.
+- In unpacked ML-KEM, `assembled_blind_late_sound_3329` and `asm_blind_freedom_uniform` are machine-checked in `Assembled_Blind.thy`, while the composed active game still fixes its deviating set before each attempt and `AnchorEntry::admits` and `SealedRelay` are proved on paper.
+- Both Rust crates execute all validators in one process without network sockets or constant-time side-channel review beyond field arithmetic; compiler stack copies outside explicit `zeroize` calls are not tracked.
+- Synchrony, round finality, and the erasure wait `Delta` are assumptions; in `pqtr-tske`, late private deals answered on the public board become visible, making timely private delivery a secrecy assumption against 2f coalitions.
+- `pqtr-tske` collusion security rests on Hint-MLWE for centered-binomial secrets with 512 projection hints (128.8 classical / 116.9 quantum Core-SVP bits at rank 4; 167.7 classical / 152.1 quantum Core-SVP bits at rank 5) and an unpredictable Phase-4 beacon `b_2` against QROM matrix grinding; enabling `RoundBook::layer` precommit release lowers collusion resistance from 2f to f.
+- Generated ML-KEM-768 keys have the exact FIPS 203 distribution of `s` and `e` and valid implicit-rejection randomness `z`, but are not produced by a single module's NIST-approved seed DRBG.
+- Base packed key-generation traffic at n = 2,000 (943 B/key) was measured before the 34 `r`-rows and leaf salts were added; Ligero pre-coin binding overhead (56.7 B/key at 1,536 keys) and anchored release latency (11.9 ms with 666 wrong votes) are measured on the current code.
+- No external peer review or production security audit has taken place.
