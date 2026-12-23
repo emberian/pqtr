@@ -1,0 +1,66 @@
+== 1. The cap on the challenge ==
+c0 = Decomp_0(t - w_id) has 4096 coefficients, close to uniform on [-2048, 2048]. Its value at a
+root zeta of X^4096 + 1 has |c0(zeta)|^2 of mean d*V; the 4096 roots come in 2048 conjugate pairs.
+Rule: the hash that derives x_id carries a counter, and the first counter with
+max_zeta |c0(zeta)|^2 <= tau * d * V is used.
+measured over 400 uniform challenges: median of the maximum 7.99, 5% and 95% quantiles 6.59 and 10.65
+  tau   P[pass], model (1-e^-tau)^2048  measured  draws  mask width
+    6                           0.0062     0.005  161.2  +1.29 bits
+    7                           0.1544     0.152    6.5  +1.40 bits
+    8                           0.5030     0.502    2.0  +1.50 bits
+    9                           0.7767     0.785    1.3  +1.58 bits
+   10                           0.9112     0.895    1.1  +1.66 bits
+   12                           0.9875     0.988    1.0  +1.79 bits
+   16                           0.9998     1.000    1.0  +2.00 bits
+The mask-width column is log2 sqrt(tau): the factor by which the mask of Lemma 1 exceeds the mask
+that hides the same number of releases when the challenges cannot be selected (the scheme as built).
+
+== 2. Mask width under three ways of counting ==
+scheme as built (THM (C4), Q = 2^36 releases, challenges not selectable): 2^36.39
+  one hint per hash query, Q_H = 2^64 (the reduction of NM section 3.2 as written): +14.00 bits -> 2^50.39
+  one hint per release, proposer searches 2^64 candidates (NM section 4.2, heuristic): +2.74 bits -> 2^39.13
+  Lemma 1: one base hint per pool, cap tau = 8: +1.50 bits -> 2^37.89
+  Lemma 1: one base hint per pool, cap tau = 12: +1.79 bits -> 2^38.18
+Half a bit of release budget per bit of mask: at an unchanged modulus the cap tau = 8 turns
+Q = 2^36 into Q = 2^33 (272 years at one release per second).
+
+== 3. Width at which [1 | a] f is uniform (needed only on the statistical route of Lemma 1) ==
+  eps = 2^-128: direct count 32.69 bits; published regularity bound 41.67 bits (sigma units, log2)
+  eps = 2^-192: direct count 32.96 bits; published regularity bound 41.94 bits (sigma units, log2)
+Lemma 1 needs sigma_1^2 >= tau*d*V*sigma_y^2 + (that width)^2. With tau*d*V*sigma_y^2 = 2^(2*37.89):
+  width 2^32.9: sigma_1 = 2^37.89  (+1.50 bits over the scheme as built)
+  width 2^41.7: sigma_1 = 2^41.70  (+5.31 bits over the scheme as built)
+
+== 4. Lemma 1 on a toy instance, exactly ==
+Integers in place of ring elements, q = 13, a = 5, kernel lattice {x0 + 5 x1 = 0 mod 13}. One pool
+with three candidates, challenges c = (2, 3, 1); the first is opened, the other two are not. The
+adversary sees the commitments K2, K3 of the unopened candidates and the mask part of the opened
+response (the response minus c1 times the secret, which is the same in both worlds).
+  real:      masks m1, m2, m3 ~ D_(Z^2, sigma1) independent; K_j = [1|a] m_j
+  simulated: one base mask y ~ D_(Z^2, sy) for the pool; f_j ~ D_(Z^2, sqrt(sigma1^2 - c_j^2 sy^2));
+             the mask of candidate j is c_j y + f_j, and K_j = [1|a](c_j y + f_j)
+  sy = 3.0, sigma1 = 17.0: widths of f = 15.9, 14.4, 16.7; unopened commitments off uniform by 9e-15; statistical distance of the views = 2.5e-15
+  sy = 5.0, sigma1 = 21.0: widths of f = 18.5, 14.7, 20.4; unopened commitments off uniform by 1e-14; statistical distance of the views = 5.7e-15
+  control: unopened f_j of width 1.5 (below the smoothing width of the kernel lattice): commitments off uniform by 0.14; statistical distance = 0.000
+  control: unopened f_j of width 1.0 (below the smoothing width of the kernel lattice): commitments off uniform by 1.08; statistical distance = 0.009
+  control: unopened f_j of width 0.6 (below the smoothing width of the kernel lattice): commitments off uniform by 4.73; statistical distance = 0.152
+With the widths of the lemma the two views agree to the precision of the arithmetic. In the
+controls the two unopened commitments are both functions of the base mask's syndrome and betray
+that they share it; this is the only place where the kernel lattice's smoothing width enters.
+
+== 5. Bytes per validator per key, n = 100, f = 33 ==
+scheme as built: pool 7.22 MiB received; after the decision 104,041 B sent in three
+  messages and 9.6 MiB received, plus 0.33 MiB of echoes: 17.15 MiB per key in all
+nonce-matrix variant, estimated from the sizes above (ESTIMATE: no run with the present dealing proof):
+                           variant |   dealing |  certify W: as built / by one poster | after decision: sent, received | total
+                G5, 61-bit modulus |  25.88 MiB |          18.19 MiB /  0.50 MiB          |    34,541 B,  3.29 MiB        | 29.7 to 47.4 MiB
+  G5, 63-bit modulus (cap tau = 8) |  26.69 MiB |          18.77 MiB /  0.51 MiB          |    35,565 B,  3.39 MiB        | 30.6 to 48.9 MiB
+               G10, 63-bit modulus |  48.00 MiB |          34.15 MiB /  0.66 MiB          |    35,565 B,  3.39 MiB        | 52.1 to 85.5 MiB
+  (G5 at 63 bits: ciphertext 399,784 B and header 17,980 B per dealer)
+with k pools from one session (06-keygen-arith.py section 6; needs f + 4k of the 67 dealers qualified):
+  k = 1: as built 7.22 MiB of dealing, 17.15 MiB per key in all; nonce matrix 26.69 MiB of dealing, 30.69 MiB in all
+  k = 4: as built 1.80 MiB of dealing, 11.73 MiB per key in all; nonce matrix 6.67 MiB of dealing, 10.67 MiB in all
+  k = 8: as built 0.90 MiB of dealing, 10.83 MiB per key in all; nonce matrix 3.34 MiB of dealing, 7.33 MiB in all
+On the path after the decision the nonce-matrix variant sends a third of the bytes in one message
+where the scheme as built sends three messages in sequence; before the decision it deals four times
+the ring elements (12 against 3).
