@@ -1,0 +1,27 @@
+# votes group of benches/schedule.rs, run under bench-mode exec --cpu 1 on the bench host (stamp below)
+# bench.date=2026-12-22T21:39:19-05:00
+# bench.host=bench kernel=7.0.0-48-generic
+# bench.cpu=AMD Ryzen AI 9 HX PRO 370 w/ Radeon 890M
+# bench.mode=on since=2026-12-22T21:39:10-05:00 freq_pin_mhz=4000 cpus=1-3 partition=member boot_isolated=1-3,13-15 nohz_full=1-3 idle_siblings=13-15 housekeeping=4-11,16-23
+# bench.cpufreq=driver:amd-pstate-epp gov:performance epp:performance min:4000 max:4000 boost:1 ppd:performance platform:performance
+# bench.load=18.26 21.43 25.37 users=0 nmi_watchdog=0 aslr=2 smt=on
+# bench.temp=tctl:77.0 thinkpad_cpu:77.0 fan:5576rpm ppt:29.1W power:AC
+w16 signature=1184 vote=1559 steps=360
+votes/verify/w16        time:   [210.14 µs 212.85 µs 216.37 µs]
+votes/keygen_leaf/w16   time:   [435.06 µs 435.91 µs 437.00 µs]
+votes/height/100/w16    time:   [20.778 ms 20.823 ms 20.879 ms]
+votes/height/2000/w16   time:   [419.76 ms 423.86 ms 428.57 ms]
+w32 signature=968 vote=1343 steps=605
+votes/verify/w32        time:   [349.04 µs 355.85 µs 365.47 µs]
+votes/keygen_leaf/w32   time:   [708.66 µs 715.80 µs 724.43 µs]
+votes/height/100/w32    time:   [34.818 ms 35.433 ms 36.155 ms]
+votes/height/2000/w32   time:   [698.00 ms 706.45 ms 717.00 ms]
+w256 signature=608 vote=983 steps=3060
+votes/verify/w256       time:   [1.8006 ms 1.8352 ms 1.8698 ms]
+votes/keygen_leaf/w256  time:   [3.5895 ms 3.6774 ms 3.7643 ms]
+votes/height/100/w256   time:   [174.18 ms 176.24 ms 178.44 ms]
+votes/height/2000/w256  time:   [3.5095 s 3.5499 s 3.6019 s]
+seed vote=375
+votes/verify/seed       time:   [3.6732 µs 3.7241 µs 3.7726 µs]
+# bench.run=busy_samples:217 bench_cpu_mhz mean:4000 min:4000 max:4000 tctl_max:78.1 soc_w_max:29.4
+# bench.rc=0

@@ -312,7 +312,7 @@ fn ticketed_lane_end_to_end() {
     for c in &cells {
         assert_eq!(
             sealed_to(&c.ciphertext).unwrap(),
-            vec![(lane, Some(c.reservation.ticket))]
+            vec![RosterName::Ticket(c.reservation.ticket)]
         );
         assert_eq!(Cell::decode(&c.encode()).unwrap(), *c);
     }
@@ -663,7 +663,7 @@ fn release_is_admitted_only_if_it_regenerates_the_key() {
     let ct = both.encrypt(b"ctx", b"guarded").unwrap();
     assert_eq!(
         sealed_to(&ct).unwrap(),
-        vec![(lane, Some(ticket)), (guard, None)]
+        vec![RosterName::Ticket(ticket), RosterName::Tag(guard)]
     );
     // The header names the sender context too, with no release at hand.
     assert_eq!(sealed_under(&ct, b"ctx"), Ok(true));

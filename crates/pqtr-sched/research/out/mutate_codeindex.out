@@ -1,0 +1,28 @@
+| Mutation | Removes | Result | Failing tests |
+|---|---|---|---|
+| `index-points-repeat` | every member has its own point of the field | killed | `a_cell_names_the_indexed_keys_of_its_lane`, `an_indexed_roster_takes_each_members_own_leaf`, `index::tests::the_bound_is_met_at_real_size`, `the_twin_stays_closed_from_f_plus_k_and_opens_below` |
+| `index-closes-at-equality` | the twin is closed only when the exposed keys are fewer than t | killed | `index::tests::parameters_at_the_boundary` |
+| `index-drops-the-last-symbol` | the message holds all 256 bits of the identity (the map is injective) | killed | `index::tests::message_and_identity_are_inverse`, `index::tests::parameters_at_the_boundary` |
+| `roster-one-leaf-for-all` | each member's key is checked at its own position's leaf | killed | `a_cell_names_the_indexed_keys_of_its_lane`, `an_indexed_roster_takes_each_members_own_leaf`, `the_twin_stays_closed_from_f_plus_k_and_opens_below` |
+| `roster-indexed-unchecked` | every key of an indexed roster is checked against its member's record | killed | `an_indexed_roster_takes_each_members_own_leaf` |
+| `opener-checks-one-ticket` | the opener checks a release against the ticket of its own position | killed | `the_twin_stays_closed_from_f_plus_k_and_opens_below` |
+| `indexed-release-no-erasure` | the slot's lane is erased when its one leaf is released | killed | `a_release_leaves_only_after_its_erasure_is_durable`, `the_twin_stays_closed_from_f_plus_k_and_opens_below` |
+| `indexed-release-persists-first` | the state persisted is the state after the erasure | killed | `a_release_leaves_only_after_its_erasure_is_durable` |
+| `indexed-release-not-persisted` | a release leaves only once the store confirms the erased state | killed | `a_release_leaves_only_after_its_erasure_is_durable`, `the_twin_stays_closed_from_f_plus_k_and_opens_below` |
+| `indexed-equivocation-one-leaf` | two openings of one leaf are no evidence | killed | `two_leaves_of_one_slot_are_evidence` |
+| `cell-indexed-any-space` | a cell names the indexed keys of its own ticket space | killed | `a_cell_names_the_indexed_keys_of_its_lane` |
+| `ots-parameter-not-in-seed` | keys of different parameters from one seed have different public seeds | killed | `ots::tests::every_parameter_signs_and_verifies` |
+| `ots-chain-count-unchecked` | a signature has exactly one value per chain | killed | `ots::tests::every_parameter_signs_and_verifies` |
+| `vote-no-erasure` | voting at a position erases it | killed | `a_position_is_used_once`, `a_restart_at_any_point_never_uses_a_position_twice` |
+| `vote-not-persisted` | a vote leaves only once the erased state is durable | killed | `a_restart_at_any_point_never_uses_a_position_twice` |
+| `handover-keeps-the-epoch` | the handover erases every vote position of the epoch | killed | `decided_heights_and_the_handover_are_erased` |
+| `decide-erases-one-position` | a decided height is erased whole, views never voted in included | killed | `decided_heights_and_the_handover_are_erased` |
+| `double-vote-same-digest` | two votes on one digest are no evidence | killed | `two_uses_of_one_position_are_evidence` |
+| `vote-body-of-any-kind` | a position takes the body of its own kind | killed | `votes_verify_at_their_position_only` |
+| `vote-parameter-unchecked` | a signed vote is under the layout's Winternitz parameter | killed | `votes_verify_at_their_position_only` |
+| `layout-without-views` | a layout has at least one view per height | killed | `layouts_and_the_master_keep_votes_apart` |
+| `vote-lane-founded` | no resolver lane is of the vote kind | killed | `layouts_and_the_master_keep_votes_apart` |
+| `vote-tags-committed` | the schedule commits no vote position as a slot key | killed | `layouts_and_the_master_keep_votes_apart` |
+| `vote-tickets-committed` | the schedule commits no ticket space under a vote position | killed | `layouts_and_the_master_keep_votes_apart` |
+| `vote-tickets` | no ticket names a vote position | killed | `layouts_and_the_master_keep_votes_apart` |
+

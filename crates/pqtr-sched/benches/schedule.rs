@@ -1,8 +1,9 @@
 use criterion::{BatchSize, Criterion, SamplingMode, criterion_group, criterion_main};
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_sched::{
-    Access, Commitment, Decision, Epoch, Evidence, Formula, Kind, LinearPolicy, Master,
-    PublishedKey, Release, Resolution, Resolver, Roster, Slot, SumRelease, Tag, seal_branches,
+    Access, Commitment, Decision, Durable, Epoch, Evidence, Formula, Kind, Layout, LinearPolicy,
+    Master, OneTimeKey, Position, PublishedKey, Release, Resolution, Resolver, Roster, Slot,
+    SumRelease, Tag, Vote, VoteKind, VoteRecord, Voter, Winternitz, seal_branches,
 };
 use std::{hint::black_box, time::Duration};
 
@@ -323,9 +324,110 @@ fn extensions(c: &mut Criterion) {
     lin.finish();
 }
 
+/// A store that keeps nothing: the benchmark measures what a verifier does.
+struct Nowhere;
+
+impl Durable for Nowhere {
+    fn persist(&mut self, _: &[u8]) -> Result<(), pqtr_sched::Error> {
+        Ok(())
+    }
+}
+
+const PARAMETERS: [Winternitz; 3] = [Winternitz::W16, Winternitz::W32, Winternitz::W256];
+
+/// One validator's notarize vote at height 0, view 0, with the record that
+/// checks it.
+fn one_vote(member: u32, layout: Layout, digest: &[u8; 32]) -> (VoteRecord, Vote) {
+    let mut m = Master::from_secret(zeroize::Zeroizing::new([member as u8; 32]));
+    let voter = Voter::new(&m, member, layout).unwrap();
+    let p = Position {
+        height: layout.first,
+        view: 0,
+        kind: VoteKind::Notarize,
+    };
+    let v = voter.vote(&mut m, p, Some(digest), &mut Nowhere).unwrap();
+    (voter.record(), v)
+}
+
+/// One-time votes (src/vote.rs): what a validator checks per vote and per
+/// height, and what a voter generates per position.
+fn votes(c: &mut Criterion) {
+    let mut g = c.benchmark_group("votes");
+    g.sampling_mode(SamplingMode::Flat);
+    let digest = [7u8; 32];
+    for w in PARAMETERS {
+        let tag = format!("w{}", 1u32 << w.log_w());
+        // An epoch of 64 heights, 4 views: 769 leaves, a path of 10.
+        let layout = Layout {
+            chain_id: 1,
+            epoch: 0,
+            first: 0,
+            heights: 64,
+            views: 4,
+            w,
+        };
+        let (record, vote) = one_vote(1, layout, &digest);
+        assert_eq!(record.verify(&vote), Ok(Some(digest)));
+        println!(
+            "{tag} signature={} vote={} steps={}",
+            w.signature_len(),
+            vote.encode().unwrap().len(),
+            w.verify_steps()
+        );
+        g.bench_function(format!("verify/{tag}"), |b| {
+            b.iter(|| record.verify(black_box(&vote)).unwrap())
+        });
+        g.bench_function(format!("keygen_leaf/{tag}"), |b| {
+            b.iter(|| {
+                OneTimeKey::with_parameter(zeroize::Zeroizing::new(black_box([3; 32])), w).holder()
+            })
+        });
+        // A height's votes: one notarize vote from each of n validators.
+        let small = Layout {
+            heights: 1,
+            views: 1,
+            ..layout
+        };
+        for n in [100u32, 2000] {
+            let height: Vec<(VoteRecord, Vote)> =
+                (0..n).map(|i| one_vote(i, small, &digest)).collect();
+            g.bench_function(format!("height/{n}/{tag}"), |b| {
+                b.iter(|| {
+                    for (r, v) in &height {
+                        r.verify(black_box(v)).unwrap();
+                    }
+                })
+            });
+        }
+    }
+    // A digest-free vote is a seed and a path: one hash and the path.
+    let layout = Layout {
+        chain_id: 1,
+        epoch: 0,
+        first: 0,
+        heights: 64,
+        views: 4,
+        w: Winternitz::W16,
+    };
+    let mut m = Master::from_secret(zeroize::Zeroizing::new([9; 32]));
+    let voter = Voter::new(&m, 9, layout).unwrap();
+    let p = Position {
+        height: 0,
+        view: 0,
+        kind: VoteKind::Finalize,
+    };
+    let seed = voter.vote(&mut m, p, None, &mut Nowhere).unwrap();
+    let record = voter.record();
+    println!("seed vote={}", seed.encode().unwrap().len());
+    g.bench_function("verify/seed", |b| {
+        b.iter(|| record.verify(black_box(&seed)).unwrap())
+    });
+    g.finish();
+}
+
 criterion_group! {
     name=schedule;
     config=Criterion::default().sample_size(10).warm_up_time(Duration::from_millis(300)).measurement_time(Duration::from_secs(1));
-    targets=messages, epochs, extensions
+    targets=messages, epochs, extensions, votes
 }
 criterion_main!(schedule);

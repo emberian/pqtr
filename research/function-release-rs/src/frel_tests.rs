@@ -1301,7 +1301,7 @@ fn answers_go_to_the_contact_on_record() {
     let t0 = pqtr_sched::Ticket::new(c.tag, 4, 0).unwrap();
     assert_eq!(
         pqtr_sched::sealed_to(&order).unwrap(),
-        vec![(c.tag, Some(t0))]
+        vec![pqtr_sched::RosterName::Ticket(t0)]
     );
     assert_eq!(roster.payload(&order), Some(&[3][..]));
     assert_eq!(other.payload(&order), None);

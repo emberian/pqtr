@@ -8,7 +8,7 @@
 //! the recipient's shared secret. Anyone holding the releases can still
 //! check the policy layer; only the recipient opens the body.
 use super::{Error, Release, random};
-use crate::policy::{Compiled, Formula, Roster};
+use crate::policy::{Compiled, Formula, Roster, RosterName};
 use crate::schedule::{Commitment, Member, PublicKey, PublishedKey};
 use crate::sharing::Word;
 use crate::tag::Tag;
@@ -122,26 +122,18 @@ pub struct Access {
 
 /// The roster names at the front of a header, after the tag. Leaves the
 /// cursor at the policy digest.
-fn read_names(b: &mut &[u8]) -> Option<Vec<(Tag, Option<Ticket>)>> {
+fn read_names(b: &mut &[u8]) -> Option<Vec<RosterName>> {
     let rosters = match pqtr_core::take(b) {
         Some([r]) if r > 0 => r,
         _ => return None,
     };
-    (0..rosters)
-        .map(|_| {
-            if b.first()? & 0x80 == 0 {
-                Tag::read(b).map(|t| (t, None))
-            } else {
-                Ticket::read(b).map(|t| (t.tag, Some(t)))
-            }
-        })
-        .collect()
+    (0..rosters).map(|_| RosterName::read(b)).collect()
 }
 
-/// What a ciphertext says it is sealed to: per roster, its tag and, for a
-/// ticketed roster, its ticket. Read from the header alone; whether the
-/// wraps are sealed to those keys is the opener's check.
-pub fn sealed_to(ciphertext: &[u8]) -> Result<Vec<(Tag, Option<Ticket>)>, Error> {
+/// What a ciphertext says it is sealed to: per roster, its tag, ticket or
+/// code-indexed identity. Read from the header alone; whether the wraps
+/// are sealed to those keys is the opener's check.
+pub fn sealed_to(ciphertext: &[u8]) -> Result<Vec<RosterName>, Error> {
     let mut b = ciphertext.strip_prefix(TAG).ok_or(Error::InvalidEncoding)?;
     read_names(&mut b).ok_or(Error::InvalidEncoding)
 }
@@ -250,7 +242,7 @@ impl Access {
         let mut policy = b"pqtr/v2/policy".to_vec();
         policy.push(rosters.len() as u8);
         for (r, roster) in rosters.iter().enumerate() {
-            policy.extend(roster.name());
+            policy.extend(roster.name.encode());
             policy.extend((roster.len() as u16).to_le_bytes());
             for (p, m) in roster.members.iter().enumerate() {
                 let c = &m.commitment;
@@ -272,7 +264,7 @@ impl Access {
         let mut header = TAG.to_vec();
         header.push(rosters.len() as u8);
         for roster in &rosters {
-            header.extend(roster.name());
+            header.extend(roster.name.encode());
         }
         let names = header.len();
         header.extend(sha3_256(&[&policy]));
@@ -309,6 +301,22 @@ impl Access {
     /// The roster tags, in roster order.
     pub fn tags(&self) -> Vec<Tag> {
         self.rosters.iter().map(|r| r.tag).collect()
+    }
+
+    /// t of the committee for the identity `id` of a ticketed tag, each
+    /// member at its own leaf under the code index ([Roster::indexed]).
+    pub fn indexed_threshold(
+        tag: Tag,
+        code: &crate::CodeIndex,
+        id: &Hash,
+        t: usize,
+        members: &[(Commitment, crate::PublishedTicketKey)],
+    ) -> Result<Self, Error> {
+        let n = members.len();
+        Self::new(
+            vec![Roster::indexed(tag, code, id, members)?],
+            &Formula::roster(0, t, n),
+        )
     }
 
     /// t of the given members for one reserved ticket.
@@ -592,7 +600,7 @@ impl Access {
         for &(ro, p) in candidates {
             let roster = &self.rosters[ro];
             let m = &roster.members[p];
-            if let Err(e) = r.check_at(&m.commitment, roster.tag, roster.ticket) {
+            if let Err(e) = r.check_at(&m.commitment, roster.tag, m.ticket) {
                 failure = e;
                 continue;
             }
@@ -601,7 +609,7 @@ impl Access {
             }
             // A seed that misses the key its own leaf commits is a
             // FraudProof (TicketFraud for a ticket).
-            let pair = r.pair_at(roster.ticket, &m.key_hash)?;
+            let pair = r.pair_at(m.ticket, &m.key_hash)?;
             if pair.pk() != m.key.as_ref() {
                 return Err(Error::KeyMismatch);
             }

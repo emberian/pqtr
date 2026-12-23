@@ -45,6 +45,7 @@
 use crate::Error;
 use crate::envelope::sealed_to;
 use crate::ots::{OneTimeKey, OneTimeSignature};
+use crate::policy::RosterName;
 use crate::tickets::Ticket;
 use pqtr_core::{
     Hash,
@@ -531,10 +532,15 @@ impl Cell {
             return Err(Error::BadSignature);
         }
         let mut named = false;
-        for (tag, t) in sealed_to(&self.ciphertext)? {
-            if tag == ticket.tag {
-                if t != Some(ticket) {
-                    return Err(Error::WrongSlot);
+        for name in sealed_to(&self.ciphertext)? {
+            if name.tag() == ticket.tag {
+                match name {
+                    RosterName::Ticket(t) if t == ticket => {}
+                    // Code-indexed keys serve every ticket of the lane; the
+                    // ticket is bound by the holder's signature and the
+                    // context the chain checks.
+                    RosterName::Indexed { bits, .. } if bits == ticket.bits => {}
+                    _ => return Err(Error::WrongSlot),
                 }
                 named = true;
             }

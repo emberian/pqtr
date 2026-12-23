@@ -6,6 +6,7 @@
 #[doc(hidden)]
 pub mod conformance;
 mod envelope;
+mod index;
 mod lanes;
 mod linear;
 mod master;
@@ -19,14 +20,17 @@ mod schedule;
 mod sharing;
 mod tag;
 mod tickets;
+mod vote;
 pub use envelope::{Access, Disclosure, open_branch, seal_branches, sealed_to, sealed_under};
+pub use index::{CodeIndex, MAX_FIELD_BITS, MIN_FIELD_BITS, agreement};
 pub use lanes::{Clock, Decision, Evidence, Resolution, Resolver};
 pub use linear::{LinearPolicy, SumEquivocation, SumRelease};
 pub use master::Master;
 pub use mint::{Cascade, Class, KeyList, Mint, Mixer, PadMint, Purchase, Spend};
 pub use opening::KeyOpening;
-pub use ots::{OneTimeKey, OneTimeSignature};
-pub use policy::{Formula, Roster};
+pub use ots::{OneTimeKey, OneTimeSignature, Winternitz};
+pub use vote::{Body, DoubleVote, Layout, MAX_VIEWS, Position, Vote, VoteKind, VoteRecord, Voter};
+pub use policy::{Formula, Roster, RosterName};
 pub use pqtr_core::Slot;
 pub use reservation::{
     Ack, Acknowledger, Admission, Cell, DoubleAssignment, Excerpt, Funding, Grant, Receipt,
@@ -36,7 +40,7 @@ pub use rows::{RowEntry, RowFraud, RowOpening, RowRecord, TicketColumn, TicketRo
 pub use schedule::*;
 pub use tag::{Kind, Tag};
 pub use tickets::{
-    CoverNode, Disclosed, ExcludedTicket, MAX_TICKET_BITS, PublishedTicketKey, SealedOpening, Span,
+    CoverNode, Disclosed, ExcludedTicket, IndexedEquivocation, MAX_TICKET_BITS, PublishedTicketKey, SealedOpening, Span,
     TICKET_BITS, Ticket, TicketEquivocation, TicketFraud, TicketOpening, TicketRelease, cover,
     sealed_seeds,
 };
@@ -115,6 +119,9 @@ pub enum Error {
     /// The orders are not the batch that the aggregate lane's decision
     /// fixed. A member sums that batch and no other.
     WrongBatch,
+    /// The store did not confirm that the state with its erasure is
+    /// durable, so the release or signature was not given out.
+    NotDurable,
 }
 
 impl std::fmt::Display for Error {
@@ -123,6 +130,17 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+
+/// Where a member keeps its secret state ([Master::export]). Every rule
+/// that erases a position before it gives out what the position held
+/// ([Master::release_indexed], [Voter::vote]) persists the erased state here
+/// first and gives nothing out unless this returns `Ok`. A node restored
+/// from what was last persisted therefore never holds a position it has
+/// already used. An implementation returns `Ok` only once the state is on
+/// stable storage, and must not keep older copies.
+pub trait Durable {
+    fn persist(&mut self, state: &[u8]) -> Result<(), Error>;
+}
 
 fn random() -> Result<Zeroizing<[u8; 32]>, Error> {
     let mut key = Zeroizing::new([0; 32]);

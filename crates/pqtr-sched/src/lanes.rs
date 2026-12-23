@@ -75,6 +75,8 @@ impl Resolution {
             // to is the batch. A sealed lane has one, "closed"; what it
             // resolves to is its ticket list.
             Kind::Clock | Kind::Aggregate | Kind::Sealed => self.outcomes == 1,
+            // Vote positions are no lane's outcomes.
+            Kind::Vote => false,
             _ => self.outcomes >= 2,
         }
     }

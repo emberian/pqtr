@@ -21,7 +21,7 @@
 //! ([RowFraud]). Both ways of building a roster give the same policy
 //! digest, so a ciphertext does not say which one its sender used.
 use crate::Error;
-use crate::policy::Roster;
+use crate::policy::{Roster, RosterName};
 use crate::schedule::{Commitment, Epoch, LeafOpening, Member, PublicKey, read_path};
 use crate::sharing::MAX_X;
 use crate::tag::Tag;
@@ -460,9 +460,9 @@ impl Roster {
             if c.chain_id != slot.chain_id || c.epoch != slot.epoch {
                 return Err(Error::WrongSlot);
             }
-            Ok((c, key))
+            Ok((c, key, Some(ticket)))
         });
-        Self::build(ticket.tag, Some(ticket), commitments.len(), checked)
+        Self::build(RosterName::Ticket(ticket), commitments.len(), checked)
     }
 }
 

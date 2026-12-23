@@ -74,7 +74,7 @@ impl Ticket {
     pub(crate) fn valid(&self) -> bool {
         self.bits <= MAX_TICKET_BITS
             && self.index >> self.bits == 0
-            && self.tag.kind != Kind::Aggregate
+            && !matches!(self.tag.kind, Kind::Aggregate | Kind::Vote)
     }
 
     pub fn encode(&self) -> [u8; Self::LEN] {
@@ -835,6 +835,42 @@ impl TicketEquivocation {
     pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
         let a = Disclosed::read(&mut data).ok_or(Error::InvalidEncoding)?;
         let b = Disclosed::read(&mut data).ok_or(Error::InvalidEncoding)?;
+        if !data.is_empty() {
+            return Err(Error::InvalidEncoding);
+        }
+        Ok(Self(a, b))
+    }
+}
+
+/// Two seeds one member published for two different leaves of one
+/// code-indexed slot lane: it released for two identities of the slot. An
+/// honest member releases one leaf per slot and erases the lane
+/// ([crate::Master::release_indexed]), so no such pair exists for it.
+/// Keccak only. `expected` is the slot lane, which the deployment declares
+/// code-indexed: on a lane of ordinary ticketed kind one release covers
+/// many tickets and this is no evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexedEquivocation(pub TicketOpening, pub TicketOpening);
+
+impl IndexedEquivocation {
+    pub fn verify(&self, c: &Commitment, expected: Tag) -> Result<(), Error> {
+        self.0.verify(c, expected)?;
+        self.1.verify(c, expected)?;
+        if self.0.ticket.bits != self.1.ticket.bits || self.0.ticket.index == self.1.ticket.index {
+            return Err(Error::NotEquivocation);
+        }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        let mut out = self.0.encode()?;
+        out.extend(self.1.encode()?);
+        Ok(out)
+    }
+
+    pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
+        let a = TicketOpening::read(&mut data).ok_or(Error::InvalidEncoding)?;
+        let b = TicketOpening::read(&mut data).ok_or(Error::InvalidEncoding)?;
         if !data.is_empty() {
             return Err(Error::InvalidEncoding);
         }

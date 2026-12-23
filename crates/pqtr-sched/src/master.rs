@@ -30,6 +30,7 @@
 //! tag, no hash of a sealed ticket's seed exists anywhere: the leaf holds
 //! the fixed value [crate::sealed_seeds] where a released ticketed tag
 //! holds the commitment to its seed leaves.
+use crate::index::CodeIndex;
 use crate::lanes::Decision;
 use crate::ots::OneTimeKey;
 use crate::schedule::{Commitment, Entry, Epoch, Member, Release, slot_leaf};
@@ -38,9 +39,9 @@ use crate::tickets::{
     CoverNode, MAX_TICKET_BITS, Ticket, TicketRelease, TicketTable, cover, position,
     sealed_ticket_seed,
 };
-use crate::{Error, random};
+use crate::{Durable, Error, random};
 use libcrux_ml_kem::mlkem768 as kem;
-use pqtr_core::{keccak, merkle::Tree, shake256};
+use pqtr_core::{Hash, keccak, merkle::Tree, shake256};
 use std::collections::BTreeMap;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -199,10 +200,13 @@ impl Master {
         tags: &[Tag],
         ticketed: &[(Tag, u8)],
     ) -> Result<Epoch, Error> {
-        if ticketed
-            .iter()
-            .any(|&(t, bits)| bits > MAX_TICKET_BITS || t.kind == Kind::Aggregate)
-        {
+        if ticketed.iter().any(|&(t, bits)| {
+            bits > MAX_TICKET_BITS || matches!(t.kind, Kind::Aggregate | Kind::Vote)
+        }) {
+            return Err(Error::InvalidEpoch);
+        }
+        // Vote positions are committed by their own record (`vote`).
+        if tags.iter().any(|t| t.kind == Kind::Vote) {
             return Err(Error::InvalidEpoch);
         }
         // A sealed tag has tickets or it is nothing.
@@ -368,6 +372,39 @@ impl Master {
         Ok(release)
     }
 
+    /// The release rule for a code-indexed lane: publish the one leaf of
+    /// slot lane `tag` that the code index selects for this member's
+    /// position and the decided identity `id`, then erase the whole lane,
+    /// and persist the erased state before the release is returned. A
+    /// second call for the lane finds it punctured, so a member following
+    /// this rule gives out at most one leaf per slot, and a copy of its
+    /// state taken afterwards derives no other leaf of the slot. If `store`
+    /// refuses, the release is wiped and not returned; the lane stays
+    /// erased in memory.
+    ///
+    /// Call only after the member holds the block of identity `id` as
+    /// decided for the slot.
+    pub fn release_indexed(
+        &mut self,
+        epoch: &Epoch,
+        tag: Tag,
+        code: &CodeIndex,
+        id: &Hash,
+        position: usize,
+        store: &mut dyn Durable,
+    ) -> Result<TicketRelease, Error> {
+        if epoch.ticket_bits(tag) != Some(code.bits()) || position >= code.members() {
+            return Err(Error::WrongSlot);
+        }
+        let mut release = self.ticket_release(epoch, tag, &[code.index(id, position)])?;
+        self.puncture_lane(tag);
+        if store.persist(&self.export()).is_err() {
+            release.cover.iter_mut().for_each(|n| n.node.zeroize());
+            return Err(Error::NotDurable);
+        }
+        Ok(release)
+    }
+
     /// The release rule for a ticketed lane: release the cover of the
     /// decision's ticket list (None when the block included no ticket),
     /// then erase the whole lane, and with it every ticket node. The
@@ -452,7 +489,10 @@ impl Master {
         if signer.holder() != *holder {
             return Err(Error::WrongRoot);
         }
-        Ok((kem::generate_key_pair(*seed_from(&node, member, tag)), signer))
+        Ok((
+            kem::generate_key_pair(*seed_from(&node, member, tag)),
+            signer,
+        ))
     }
 
     /// Erase one tag.
@@ -471,6 +511,16 @@ impl Master {
         p[..8].copy_from_slice(&chain_id.to_be_bytes());
         p[8..16].copy_from_slice(&epoch.to_be_bytes());
         self.puncture_prefix(&p, 128);
+    }
+
+    /// Erase every tag of one kind in one chain and epoch: the handover
+    /// erases the epoch's vote positions this way.
+    pub fn puncture_kind(&mut self, chain_id: u64, epoch: u64, kind: Kind) {
+        let mut p = [0; WIDE];
+        p[..8].copy_from_slice(&chain_id.to_be_bytes());
+        p[8..16].copy_from_slice(&epoch.to_be_bytes());
+        p[16] = kind as u8;
+        self.puncture_prefix(&p, 136);
     }
 
     pub(crate) fn puncture_prefix(&mut self, path: &Wide, bits: usize) {

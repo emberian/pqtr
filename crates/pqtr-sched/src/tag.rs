@@ -35,6 +35,11 @@ pub enum Kind {
     /// ([crate::sealed_seeds]): a key that answers decapsulations has no
     /// hash of its seed in public.
     Sealed = 6,
+    /// Private to its holder until used: a one-time vote position
+    /// ([crate::Voter]). The lane is a height, the outcome view·4 + vote
+    /// kind. Never founded as a lane and never released as a seed except
+    /// by the voting rules.
+    Vote = 7,
 }
 
 impl Kind {
@@ -47,6 +52,7 @@ impl Kind {
             4 => Self::Notarized,
             5 => Self::Aggregate,
             6 => Self::Sealed,
+            7 => Self::Vote,
             _ => return None,
         })
     }
