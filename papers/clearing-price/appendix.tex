@@ -1,240 +1,342 @@
 \section{Full statements}\label{app:statements}
 
-Notation is that of the body. $C$ is the set of corrupt validators, $H$ the set of honest ones, and $B$ the number of accepted orders, that is, of slots with a
-masked order of the right form. For multi-unit orders $q_o < 2^b$. Set $Q = 2^b - 1$ for multi-unit orders and $Q = 1$ for unit orders, and $\beta = \max(B,1)\,Q$.
-The field conditions are $n < P$, $2^w \le P$ for every digit of $w$ bits, $2^b \le P$ and $2\beta + 1 \le P$. The code uses $P = 2^{13}-1$ for unit
-orders and $P = 2^{19}-1$ for multi-unit orders.
+Notation follows the body. Let $C$ be the set of corrupt validators ($|C| \le f$), $H$ the honest validators
+($|H| \ge 2f+1$, $n \ge 3f+1$), and $B$ the number of live (accepted) orders in slot order after removing the public set
+$R$ of unused or syntactically malformed slots. Set $Q = 1$ for unit orders ($b = 0$) and $Q = 2^b - 1$ for multi-unit
+blocks, and let $\beta = \max(B,1)\,Q$. The field conditions are $n < P$, $2^{w_j} \le P$ for every digit width $w_j$,
+$2^b \le P$, and $2\beta + 1 \le P$ ($2\max(2U+1, KT) + 1 \le P$ for coupled books of $K$ goods and $T$ levels with
+batch unit bound $U \le BQ$). The implementation uses $P = 2^{13}-1 = 8191$ for unit orders and $P = 2^{19}-1 = 524287$
+for multi-unit blocks ($b = 8$).
 
-\subsection{Ideal functionality}\label{app:ideal}
+\subsection{Ideal functionalities}\label{app:ideal}
 
+\para{Single-good functionality $\mathcal{F}_{\mathrm{price}}$.}
 \begin{enumerate}
-\item \emph{Before the batch is fixed.} When a slot is reserved, the adversary learns this and what the chain shows of the
-  reservation: its position, its one-time key, its funding reference and contact. It learns when a slot receives a masked order. Reservations beyond the limit that the
-  field imposes are refused.
-\item Each honest trader inputs a well-formed order. For each corrupt trader's slot the simulator inputs a well-formed order
-  or $\bot$. It may also mark honest slots as unused, and learns nothing about their orders by doing so.
-\item Let $R$ be the set of unused slots, and let the batch consist of the remaining orders in slot order. Every party receives
-  $(B, R, \ps)$. The trader of each accepted order receives $v_o$. In the residual mode, $v_o = \ind{L_o = \ps}\,q_o\turn_o$ in $\F$. In the fill-only mode
-  $v_o$ is the fill.
+\item \emph{Reservations.} When a trader reserves a slot up to the field cap $B_{\max}$ ($2\max(B_{\max},1)Q + 1 \le P$),
+  the adversary learns the slot index, one-time holder key, funding reference, ciphertext root, and the time at which a
+  masked string is posted.
+\item \emph{Inputs.} Each honest trader submits a well-formed order $(L_o, q_o, \varsigma_o)$. For each corrupt slot the
+  simulator submits a well-formed order or $\bot$, and may mark honest slots unused without learning their orders (under
+  timely channel delivery no honest slot is marked unused).
+\item \emph{Outputs.} Let $R$ be the unused slots and let the remaining $B$ orders form the batch. Every party receives
+  $(B, R, \ps)$ from~\eqref{eq:price}, and each live trader $o$ receives its exact post-clearing clamped holding $x_o$
+  from~\eqref{eq:side-turns}--\eqref{eq:telescope} in both uncertified and certified modes.
 \end{enumerate}
-\emph{With abort.} If the shares of fewer than $2f+1$ honest validators arrive in some round, the adversary may abort the batch, also after it has received $\ps$ and the
-results of the corrupt traders. If all shares arrive eventually, this requires that fewer than $2f+1$ honest validators hold shares. After an abort every honest party outputs only that the batch aborted: no price, and no trader a fill. This holds in both
-modes and for every round, the last one included. A round counts as decoded only if all its openings decode, so there is no abort in which some honest traders output a fill and others do not.
+\emph{With abort.} If offline lateness left fewer than $2f+1$ honest validators holding stock shares, the adversary first
+receives $(B, R, \ps)$ and corrupt traders' fills $x_o$ and chooses \emph{continue} or \emph{abort}; on \emph{abort},
+every honest party outputs only that the batch aborted (neither $\ps$ nor any fill), because a round counts as decoded
+only when all its openings decode.
 
-The published shares remain public after an abort, and an observer can decode those openings that have enough correct shares. By Theorem~\ref{thm:correct}(b) their values are correct. They may determine a range for $\ps$, or $\ps$ itself
-if the search had ended, and in the last round a trader may find the opening of its own result among them. The protocol does not output these values. They are part of the adversary's view, which Theorem~\ref{thm:privacy} covers.
+\para{Coupled functionality $\mathcal{F}_{\mathrm{coupled}}$.} Identical to $\mathcal{F}_{\mathrm{price}}$, except each
+reserved slot publicly names a book $i \in \{0,\dots,K-1\}$ in a market with complete-set conversion price $R_s < T$ and
+free disposal at price $0$. Every party receives $(B_0,\dots,B_{K-1}, R, p_0^\star,\dots,p_{K-1}^\star, \ys)$, where
+$\ys$ is the least minted set count admitting an equilibrium and $p^\star$ is the lexicographically greatest equilibrium
+price vector at $\ys$, and each live trader receives its side-aware clamped fill $x_o$ in book $i(o)$ at supply
+$S_{i(o)} + \ys$.
 
-\subsection{The price}\label{app:price}
+\para{Shielded settlement functionality $\mathcal{F}_{\mathrm{settle}}$.} Extends $\mathcal{F}_{\mathrm{price}}$ with an
+ideal multi-asset shielded pool over money asset $a_M$ (price schedule $\pi(h)$) and goods asset $a_G$ (lot size $u$).
+Funding debits worst-case collateral $w(L_o, q_o, \varsigma_o)$ in asset $A(\varsigma_o)$ and emits an opaque deposit
+handle $d$ and timestamp. Only the first confirmed slot naming $d$ whose holder matches $d$'s committed $\eta_o$ becomes
+live. After clearing, settling live slot $o$ credits fresh shielded notes for $(1-\varsigma_o)\pi(L_o)q_o - \pi(\ps)\delta_o$
+money and $\varsigma_o u q_o + u\delta_o$ goods ($\delta_o = x_o - \varsigma_o q_o$) to committed owner $\omega_o$, while
+any blank slot, unattached deposit, or aborted batch refunds the deposit's exact $(A, w)$.
 
-Let $\Dge(p) = \sum_o q_o\ind{L_o \ge p}$ and $U(p) = \Dge(p) - \Dg(p)$. Fills $x_o$ \emph{are in demand} at $p$ if $x_o = q_o$ for $L_o > p$,
-$0 \le x_o \le q_o$ for $L_o = p$, and $x_o = 0$ for $L_o < p$.
+\subsection{Price, side-aware crossing, and telescoped block-search clamp}\label{app:price}
 
-\begin{thm}[price]\label{thm:price}
-For any set of orders:
-(a)~Fills in demand at $p$ with $\sum_o x_o = S$ exist if and only if $\Dg(p) \le S \le \Dge(p)$. The least such $p$ is $\ps$,
-and the fills of~\eqref{eq:turn} are of this kind.
-(b)~If $\ps > 0$ then $U(\ps) > 0$ and $\Dg(\ps - 1) > S \ge \Dg(\ps)$.
-(c)~Count only orders with $q_o > 0$. If no buyer's limit is above any seller's, then $\ps$ is the highest limit of a buyer, or $0$ if there is no
-buyer. If every buyer's limit is strictly below every seller's, each seller keeps its units and no buyer is filled.
-(d)~There are sets of orders with the same $B$ and $\ps$ of which one leads to a trade and the other does not.
+Let $\Dge(p) = \sum_o q_o\ind{L_o \ge p}$ and $U(p) = \Dge(p) - \Dg(p)$. Fills $x_o$ \emph{are in demand} at $p$ if
+$x_o = q_o$ for $L_o > p$, $0 \le x_o \le q_o$ for $L_o = p$, and $x_o = 0$ for $L_o < p$. Define real buyer acquisitions
+$\mathrm{bought}(x) = \sum_{o:\varsigma_o=0} x_o$ and real seller sales
+$\mathrm{sold}(x) = \sum_{o:\varsigma_o=1}(q_o - x_o)$.
+
+\begin{thm}[price and side-aware crossing volume]\label{thm:price}
+For any single-good book:
+(a)~Fills in demand at $p$ with $\sum_o x_o = S$ exist if and only if $\Dg(p) \le S \le \Dge(p)$, and $\ps$
+in~\eqref{eq:price} is the least such price.
+(b)~At any equilibrium price $p$, every equilibrium allocation $y$ satisfies
+$\mathrm{sold}(y) = \mathrm{bought}(y) \le \min(\Bge(p), \Ale(p))$, and the side-aware allocation $x$
+of~\eqref{eq:side-turns} satisfies $x_o$ in demand, $\sum_o x_o = S$, and
+$\mathrm{bought}(x) = \mathrm{sold}(x) = \min(\Bge(p), \Ale(p))$.
+(c)~If $\ps > 0$ then $U(\ps) > 0$ and $\Dg(\ps - 1) > S \ge \Dg(\ps)$.
+(d)~Counting only orders with $q_o > 0$, if no buyer's limit exceeds any seller's, $\ps$ is the highest buyer limit (or
+$0$ with no buyer), and if all bids lie strictly below all asks then $\mathrm{bought}(x) = 0$.
+(e)~There exist books with identical $(B, \ps)$ of which one executes $0$ trades and the other executes $1$.
 \end{thm}
-
 \begin{proof}
-(a)~Summing the bounds on $x_o$ gives the interval, and any total inside it is reached by filling the orders at $p$ one after another. A level
-below $\ps$ has $\Dg > S$. At $\ps$ itself, if $\ps > 0$ then $\Dge(\ps) = \Dg(\ps-1) > S$. If $\ps = 0$ then $\Dge(0)$ counts every
-order, including the buy-back bid for every unit supplied.
-(b)~$U(\ps) = \Dg(\ps - 1) - \Dg(\ps) > 0$.
-(c)~Let $h$ be the highest limit of a buyer. Above $h$ there are only sellers, so $\Dg(h) \le S$. For $p < h$ every seller is above $p$ and so
-is a buyer, so $\Dg(p) > S$. With no buyer $\Dg(0) \le S$. If all sellers are above $h$ then $\Dg(h) = S$ and $\lft = 0$.
-(d)~Figure~\ref{fig:books}.
+(a), (c)--(e) are machine-checked in \isa{Function\_Release} (\isa{equilibrium\_iff\_interval},
+\isa{price\_least\_equilibrium}, \isa{order\_at\_price}, \isa{price\_is\_highest\_bid}, \isa{no\_trade\_when\_separated},
+\isa{no\_trade\_example}). For (b), machine-checked as \isa{side\_\allowbreak{}aware\_\allowbreak{}maximizes\_\allowbreak{}crossing\_\allowbreak{}trade}
+in \isa{Function\_Release\_Clamp}, splitting $\sum_o y_o = S = \sum_{o:\varsigma_o=1} q_o$ into buyers and sellers gives
+$\mathrm{bought}(y) = \mathrm{sold}(y)$; demand bounds give $\mathrm{bought}(y) \le \Bge(p)$ and
+$\mathrm{sold}(y) \le \Ale(p)$. Under~\eqref{eq:side-turns}, $\lft = S - \Dg(p) = \Ale(p) - \Bg(p)$ with
+$\Bg(p) \le \Ale(p)$, so marginal buyers acquire $\min(\lft, \Beq(p))$ units and total buyer volume is
+$\Bg(p) + \min(\Ale(p) - \Bg(p), \Beq(p)) = \min(\Bge(p), \Ale(p))$, while marginal seller buy-backs retain
+$\min(\lft - \Beq(p), \Aeq(p))$, summing with strict demand to $\Dg(p) + \min(\lft, \Beq(p) + \Aeq(p)) = S$.
 \end{proof}
 
-\subsection{Privacy}\label{app:privacy}
-
-\begin{lem}[shift]\label{lem:shift}
-Let $|C| \le f$ and $h_C(X) = \prod_{c \in C}(1 - X/\alpha_c)$. Then $F \mapsto F + \delta h_C$ is a bijection on the polynomials of
-degree at most $f$. It changes the secret by $\delta$ and preserves the shares in $C$. If $|C| = f$, the secret and the shares in $C$ determine
-all shares.
+\begin{lem}[telescoped clamp]\label{lem:telescope}
+For any price $p$, starting residual $\mathit{left} \ge 0$, and non-increasing prefix residuals
+$R_k = \mathit{left} - \sum_{i < k} w_i$ with $w_i \ge 0$ and $M_k = \max(R_k, 0)$, each step allocation
+$\min(\max(R_k, 0), w_k)$ equals $M_k - M_{k+1}$. At any single-good equilibrium price $p$ with
+$\mathit{left} = S - \Dg(p)$ and $\sum_{i < m} w_i = U(p)$, $M_m = \max(\mathit{left} - U(p), 0) = 0$.
 \end{lem}
 \begin{proof}
-$h_C(0) = 1$ and $h_C(\alpha_c) = 0$. For the last claim interpolate at $0$ and the $\alpha_c$.
+Machine-checked as \isa{fills\_telescoped} and \isa{nothing\_left\_at\_equilibrium}: if $w_k = 0$ then $R_{k+1} = R_k$
+and $M_k - M_{k+1} = 0$; otherwise $R_{k+1} = R_k - w_k$, and checking $R_k \le 0$, $0 < R_k \le w_k$, and $R_k > w_k$
+gives $\min(\max(R_k, 0), w_k)$ in all three cases. At equilibrium $S \le \Dge(p) = \Dg(p) + U(p)$, so
+$\mathit{left} - U(p) \le 0$.
 \end{proof}
+
+\begin{lem}[hidden block search of a falling sequence]\label{lem:falling}
+Let $R_0 \ge R_1 \ge \dots \ge R_{m-1}$ be non-increasing integers and $s > 0$ a block width with
+$c = \lceil m/s\rceil$. Set $u_j = \ind{j < c \wedge R_{js} > 0}$, $e_j = u_j - u_{j+1}$,
+$P_k = e_{\lfloor k/s\rfloor} R_k$, $\bar{R}_q = \sum_{j:\,js+q < m} P_{js+q}$, and $v_q = \ind{\bar{R}_q > 0}$. Then:
+(a)~for every $k < m$,~\eqref{eq:clip} equals $\max(R_k, 0)$; and
+(b)~$s\sum_{j < c} u_{j+1} + \sum_{j < c} e_j + \sum_{1 \le q < s} v_q = |\{k < m : R_k > 0\}|$.
+\end{lem}
+\begin{proof}
+Part~(a) is machine-checked as \isa{clip} in locale \isa{falling} of \isa{Function\_Release\_Clamp} (instantiated by
+\isa{ex\_falling\_clip}): monotonicity of $R$ makes $u_0 \ge \dots \ge u_c = 0$ a binary step, so $e_j \in \{0,1\}$ is
+$1$ for at most one turning block $J$. Blocks $j < J$ have $u_{j+1} = 1, e_j = 0$, and $R_k \ge R_{(j+1)s} > 0$, giving
+$R_k$; blocks $j > J$ (or all blocks when $u_0 = 0$) have $u_{j+1} = e_j = 0$ and $R_k \le R_{js} \le 0$, giving $0$;
+on block $J$, $u_{J+1} = 0$, $P_k = R_k$, and $\bar{R}_q = R_{Js+q}$, so $q = 0$ gives $R_{Js} > 0$ and $q > 0$ gives
+$\ind{R_k > 0} R_k = \max(R_k, 0)$. For~(b), blocks $j < J$ contain $s\sum_{j<c} u_{j+1}$ positive entries, block $J$
+head contributes $\sum_j e_j = 1$ (or $0$ if $u_0 = 0$), and offsets $1 \le q < s$ inside block $J$ contribute
+$\sum_{q=1}^{s-1} v_q$.
+\end{proof}
+
+\subsection{Single-good privacy and correctness}\label{app:privacy}
+
+\begin{lem}[Shamir shift]\label{lem:shift}
+For $|C| \le f$ and $h_C(X) = \prod_{c \in C}(1 - X/\alpha_c)$, the map $F \mapsto F + \delta h_C$ is a degree-$\le f$
+polynomial bijection shifting $F(0)$ by $\delta$ while preserving all shares on $C$; for $|C| = f$, $F(0)$ and
+$(F(\alpha_c))_{c \in C}$ uniquely determine $F$.
+\end{lem}
 
 \begin{lem}[masked orders]\label{lem:string}
-For a correctly shared slot and every masked order of the right form, the sharings computed from it have degree at most $f$ and
-encode exactly one well-formed order. The map from masked orders to well-formed orders is a bijection. The masked order of a fixed order is uniform, given the shares
-in $C$.
+For every correctly shared slot, $\Delta_o \mapsto o(\Delta_o)$ is a bijection between valid-length bitstrings and
+well-formed orders; rotated tables and flipped bits retain degree $\le f$; and for any fixed order, $\Delta_o$ is
+uniform and independent of the shares on $C$.
 \end{lem}
-\begin{proof}
-Rotation permutes sharings, and flipping a bit is affine with public coefficients, so degrees do not increase. For a fixed slot, subtraction modulo the size of a digit and exclusive or are invertible. The random order is uniform given the shares in $C$, by Lemma~\ref{lem:shift}.
-\end{proof}
 
-\begin{lem}[comparison]\label{lem:cmp}
-Let $|v| \le \beta$, $\beta \ge 1$, $2\beta + 1 \le P$, and let $r$ be uniform in $\F$, $c = v + r$. Then $v > 0$ if and only if $r$
-lies in the cyclic interval $[c - \beta, c - 1]$. For fixed $v$, the map from $r$ and the triples to the opened $c$ and the
-differences inside the comparison is a bijection. For $\beta = 0$ the first claim is false: the empty interval is then evaluated as the whole cycle.
+\begin{lem}[cyclic range comparison]\label{lem:cmp}
+For $|v| \le \beta$ with $1 \le \beta$, $2\beta + 1 \le P$, and uniform $r \in \F_P$, $v > 0$ holds iff
+$r \in [c - \beta, c - 1] \bmod P$ where $c = v + r \bmod P$, and $(r, a_1, b_1, a_2, b_2) \mapsto (c, d_1, e_1, d_2, e_2)$
+is an invertible triangular bijection.
 \end{lem}
-\begin{proof}
-$r = c - v$, and the $2\beta+1$ possible values of $v$ are distinct in $\F$. For the second claim, $c$ determines $r$, and $r$ and $c$ determine the two factors of each product, which the triple masks.
-\end{proof}
 
-\begin{lem}[masked transcript]\label{lem:masked}
-Let every opened value be a linear form, with public coefficients that may depend on earlier openings, of sharings of degree at
-most $f$. Let each be either \emph{masked}, equal to $\eta\zeta + \phi$ with $\eta \ne 0$ public, $\zeta$ a uniform secret designated for this opening
-alone and $\phi$ a function of the inputs and of secrets designated earlier; or \emph{determined}, a function of the ideal outputs, of earlier
-openings and of the adversary's own data. Then the masked values are uniform and independent of the inputs. For two
-inputs with equal ideal outputs there is a bijection on the honest coins that preserves every share in $C$ and maps one view to the other.
+\begin{lem}[triangular masked transcript]\label{lem:masked}
+Suppose every opened value is a public linear combination (with coefficients determined by earlier openings) of
+degree-$\le f$ sharings whose free rows are independent and uniform given their secrets and whose derived rows are fixed
+public affine forms of free rows. If every opening in protocol order is either \emph{masked} as $\eta_i \zeta_i + \phi_i$
+($\eta_i \ne 0$ public, $\zeta_i$ a fresh uniform secret used nowhere else, $\phi_i$ a function of inputs and earlier
+designated secrets) or \emph{determined} by the ideal outputs, adversary data, and earlier openings, then all masked
+openings are jointly uniform and independent of the inputs, and any two inputs sharing the same ideal outputs admit a
+coin bijection preserving all shares on $C$ and every published share.
 \end{lem}
-\begin{proof}
-The map from the designated secrets to the masked values is triangular with nonzero diagonal. Composing it for the first input with its
-inverse for the second gives a bijection of secrets under which all opened values agree. Shift every sharing by the change of its secret times
-$h_C$. Shares in $C$ are preserved. The published share of validator $j$ changes by $h_C(\alpha_j)$ times the change of the opened value, which is zero.
-\end{proof}
 
-\begin{thm}[privacy]\label{thm:privacy}
-With ideal preprocessing and ideal private channels, $n \ge 3f+1$ and the field conditions, the protocol realizes the functionality of
-Appendix~\ref{app:ideal} with statistical distance $0$ against every static malicious adversary that corrupts at most $f$ validators and any traders, in
-both modes and for all widths of digits and search steps.
+\begin{thm}[single-good privacy]\label{thm:privacy}
+Under $\mathcal{F}_{\mathrm{prep}}$, ideal private channels, $n \ge 3f+1$, and the field conditions, the single-good
+protocol of Section~\ref{sec:clearing} realizes $\mathcal{F}_{\mathrm{price}}$ (with abort when $|H'| < 2f+1$) with
+statistical distance $0$ against any static malicious adversary corrupting at most $f$ validators and any traders, in
+both modes and for all digit and search widths.
 \end{thm}
+\begin{proof}
+For the pre-clamp fill step this is machine-checked as \isa{malicious\_private}. With inside-MPC side-aware clamping and
+the $\F_{8191^{13}}$ check, every added opening---the Beaver differences of $\sh{\mathit{at}_o}\cdot\sh{\varsigma_o}$,
+the masked excesses and lookup differences of the unopened block-head and intra-block comparisons, the Beaver
+differences of $\sh{e_j}\cdot\sh{R_k}$, $\sh{u_{j+1}}\cdot\sh{R_k}$, $\sh{v_q}\cdot\sh{P_k}$, and optimality products
+$\sh{d_o}$, and the 11 beacon coin sharings---consumes a fresh one-use comparison table, triple, or coin sharing from
+$\mathcal{F}_{\mathrm{prep}}$ (Table~\ref{tab:openings}), while the 13 certificate limbs equal $0^{13}$ and $z_o$ is
+masked by $\rho_o$ for honest slots or equals $x_o + \rho_o$ for corrupt slots. Lemma~\ref{lem:masked} and unique
+degree-$f$ decoding complete the simulation identically.
+\end{proof}
 
-The theorem is machine-checked (\isa{malicious\_private}), with the differences listed in Appendix~\ref{app:isabelle}. The proof is the argument of Section~\ref{sec:why}. Table~\ref{tab:openings} classifies the openings in the residual mode, and Appendix~\ref{app:cert} adds
-those of the fill-only mode. Three points complete it. (i)~Whether an honest trader decodes the replies for its slot depends on which replies arrive and on their errors, not on the secret, so the simulator can decide it. (ii)~A
-corrupt trader knows the whole polynomials of its own slot's random order and mask, but not the scalars $a_j$, so its digit openings are masked like
-the others. (iii)~An honest masked order that arrives after the batch is fixed has been observed, is uniform, and its slot is not used again.
-
-A trader that received a wrong reply can prove this to third parties. For a reply with wrong values the evidence reveals the slot's random order, and with the
-published masked order also the order. Publishing it is the trader's own decision and outside the theorem.
-
-\subsection{Correctness}\label{app:correct}
-
-\begin{thm}[correctness and robustness]\label{thm:correct}
-Assume ideal preprocessing, the field conditions, at most $f$ corrupt validators whose messages may be wrong, missing or late in any combination, and one string for each
-slot fixed by the chain. (a)~An order is accepted if and only if its string has the right form, and then the validators share exactly the order it encodes. (b)~Every opening that decodes, at any party and at any time, decodes to the correct value. (c)~The opened signs are always consistent with some price, and the search returns $\ps$. (d)~Every trader that decoded its mask obtains
-the fill of~\eqref{eq:turn}. These fills are in demand at $\ps$ and add up to $S$. In the fill-only mode the certificate opens to $0$. (e)~If at least $2f+1$ honest validators hold shares, a round decodes
-once their shares have arrived, so the batch terminates with $\ps$ and every fill. (f)~With $f+1$ corrupt validators and $n = 3f+1$ an opening can decode to an incorrect
-value.
+\begin{thm}[single-good correctness, robustness, and $\F_{8191^{13}}$ certificate]\label{thm:correct}
+Under the hypotheses of Theorem~\ref{thm:privacy}: (a)~a slot is live iff its string is well formed, encoding a unique
+order $o(\Delta_o)$; (b)~every decoded opening equals the true secret regardless of up to $f$ wrong or delayed shares;
+(c)~the search outputs $\ps$; (d)~every trader decoding its pad obtains its exact side-aware clamped holding $x_o$
+of~\eqref{eq:side-turns}--\eqref{eq:telescope}, conserving $S$ and maximizing crossing volume, and in certified mode all
+13 limbs of~\eqref{eq:cert} open to $0$; (e)~if $|H'| \ge 2f+1$ honest validators hold shares, the batch terminates once
+their posts arrive; (f)~under faulty preprocessing outside $\mathcal{F}_{\mathrm{prep}}$, if some conservation or
+unit-demand term in~\eqref{eq:cert} is nonzero in $\F_P$,~\eqref{eq:cert} vanishes in $\K = \F_{P^d}$ with probability
+at most $(P^d - 1)^{-1}$ over uniform nonzero weights $\gamma_0,\dots,\gamma_B \in \K^\times$ ($(8191^{13}-1)^{-1}
+\approx 2^{-169}$ at $P = 8191, d = 13$).
 \end{thm}
+\begin{proof}
+Parts~(a)--(c) and~(e) follow from Lemmas~\ref{lem:string}--\ref{lem:cmp} and unique degree-$f$ agreement on $\ge f+1$
+honest points (\isa{decoded\_right}, \isa{coded\_search\_finds\_price}). Part~(d) follows from Theorem~\ref{thm:price}(b)
+and Lemmas~\ref{lem:telescope}--\ref{lem:falling}, noting $|R_k| \le BQ = \beta$. For~(f), the 11 coin sharings open
+after all product differences fixing $x_o$ and $d_o$ are on chain; viewing $\F_{P^d}$ as a field containing $\F_P$, a
+nonzero scalar violation $e_i \in \F_P^\times$ multiplied by uniform $\gamma_i \in \K^\times$ takes any target value in
+$\K$ with probability at most $(|\K|-1)^{-1} = (P^d - 1)^{-1}$.
+\end{proof}
 
-Parts (a) to (e) are machine-checked, and (f) is proved on paper. Parts (a), (b) and (e) are the argument of Section~\ref{sec:why} with Lemma~\ref{lem:string}. Parts (c) and (d) follow from (b), Lemma~\ref{lem:cmp} and Theorem~\ref{thm:price}. For (f), let the corrupt shares lie on a polynomial that agrees with the
-correct one at $f$ honest points, and let the other honest shares be late.
+\subsection{Coupled conversion books and transmission-link clamping}\label{app:coupled}
 
-\subsection{The implemented protocol}\label{app:built}
+\begin{lem}[coupled tiling with free disposal]\label{lem:tiling}
+In a $K$-good conversion market with complete-set price $R_s < T$, batch unit bound $U \le BQ$, and free disposal at
+price $0$, let $\mathrm{lo}_i(y) = \min\{p < T : D_{i,>}(p) \le S_i + y\}$ ($T$ if $S_i + y < 0$) and
+$\Phi(y) = \sum_{i=0}^{K-1}\mathrm{lo}_i(y)$. Then:
+(a)~book $i$ clears at price $p_i$ under $y$ minted sets iff $\mathrm{lo}_i(y) \le p_i \le \mathrm{lo}_i(y-1)$;
+(b)~$\Phi$ is non-increasing, $\ys = \min\{y : \Phi(y) \le R_s\}$ lies in $[-U, U]$, the equilibrium price set at $\ys$
+is the non-empty slice $\prod_i[\mathrm{lo}_i(\ys), \mathrm{lo}_i(\ys-1)] \cap \{\sum_i p_i = R_s\}$, and its
+lexicographic maximum is $p_i^\star = \mathrm{lo}_i(\ys) + M_i - M_{i+1}$ where
+$M_i = \max(R_s - \Phi(\ys) - \sum_{i'<i}(\mathrm{lo}_{i'}(\ys-1) - \mathrm{lo}_{i'}(\ys)), 0)$ and $M_K = 0$;
+(c)~for $S_i + y \ge 0$, $\mathrm{lo}_i(y) = |\{m < T : E_i(m) - y > 0\}|$ over the non-increasing sequence $E_i(m) - y$.
+\end{lem}
+\begin{proof}
+(a)~$D_{i,>}(p_i) \le S_i + y \iff p_i \ge \mathrm{lo}_i(y)$, while for $p_i > 0$,
+$S_i + y \le D_{i,\ge}(p_i) = D_{i,>}(p_i - 1) \iff p_i - 1 < \mathrm{lo}_i(y - 1) \iff p_i \le \mathrm{lo}_i(y - 1)$;
+at $p_i = 0$ free disposal drops the upper demand bound and $\mathrm{lo}_i(y) = 0 \le 0 \le \mathrm{lo}_i(y-1)$ still
+holds. If $S_i + y < 0$ then $\mathrm{lo}_i(y) = T > \mathrm{lo}_i(y-1)$ or no price $< T$ lies in the interval.
+(b)~At $y = U$, $D_{i,>}(0) \le U \le S_i + U$ gives $\Phi(U) = 0 \le R_s$, whereas for $y < -\min_i S_i$ some book has
+$\mathrm{lo}_i(y) = T > R_s$, forcing $-\min_i S_i \le \ys \le U$. Minimality gives $\Phi(\ys) \le R_s < \Phi(\ys - 1)$,
+so the box meets $\sum_i p_i = R_s$, greedy slack allocation telescopes by Lemma~\ref{lem:telescope}, and $M_K =
+\max(R_s - \Phi(\ys - 1), 0) = 0$. Part~(c) is $\ind{E_i(m) - y > 0} = \ind{m < \mathrm{lo}_i(y)}$.
+\end{proof}
 
-The proofs for this section and the next are on paper, in the proof manuscript of the companion archive, except for two parts of Theorem~\ref{thm:prep}. The error bound for the check of the products, the second term of $\eps_{\mathrm{prep}}$ for one attempt, is machine-checked (\isa{product\_check\_sound}), also against an adversary
-that sees all earlier challenges. So is the fact that a product whose shares include those of $2f+1$ honest validators has no error (\isa{word\_exact}).
+\begin{thm}[coupled conversion clearing]\label{thm:coupled}
+Under $\mathcal{F}_{\mathrm{prep}}$, ideal private channels, $n \ge 3f+1$, and $2\max(2U+1, KT) + 1 \le P$, the coupled
+protocol of Section~\ref{sec:coupled} realizes $\mathcal{F}_{\mathrm{coupled}}$ with statistical distance $0$ against
+any static malicious adversary corrupting at most $f$ validators and any traders.
+\end{thm}
+\begin{proof}
+By Lemmas~\ref{lem:falling}(b) and~\ref{lem:tiling}, every compared integer satisfies $|E_i(m) - y| \le 2U + 1$,
+$|\Phi(y) - R_s| \le KT$, and $|\mathit{slack} - W_i| \le KT$; every opened outer-search bit equals $\ind{y < \ys}$;
+every opened price equals $p_i^\star$ (leaving counterfactual $\mathrm{lo}_i(y)$ unopened); and adding a $(2B_i+1)$-st
+place to book $i$'s fill sequence computes $M_{2B_i} = \max(S_i + \ys - D_{i,\ge}(p_i^\star), 0)$ when free disposal
+leaves minted units unsold at $p_i^\star = 0$. All other openings consume fresh masks from $\mathcal{F}_{\mathrm{prep}}$,
+so Lemma~\ref{lem:masked} yields exact simulation.
+\end{proof}
 
-\begin{thm}[preprocessing]\label{thm:prep}
-Let $n = 3f+1$, let the broadcast channel be authenticated, and let the adversary be static with at most $f$ validators. Consider the material that a successful attempt
-outputs, jointly with the adversary's view of all attempts. It is within $\eps_{\mathrm{prep}}$ of ideal material for shares of the adversary's choice at
-the corrupt validators, however many honest validators were excluded for lateness. With $q$ oracle queries and $M$ attempts,
+\begin{lem}[transmission-link staircase clamping]\label{lem:link}
+For any integer-convex function $\varphi : \Z \to \Z$ with discrete slopes $\varphi'(t) = \varphi(t+1) - \varphi(t)$ and
+any link capacity $c \ge 0$, $\psi(t) = \min_{s \in \Z}\{\varphi(s) + c|s - t|\}$ is convex on $\Z$ with slopes
+$\psi'(t) = \min(\max(\varphi'(t), -c), c)$.
+\end{lem}
+\begin{proof}
+Let $a = \min\{t : \varphi'(t) \ge -c\}$ and $b = \min\{t : \varphi'(t) > c\}$. For $a \le t \le b$, moving $s$ away
+from $t$ saves at most $c$ per step in $\varphi$ while paying $c$ per step, so $s = t$ is optimal and
+$\psi'(t) = \varphi'(t) \in [-c, c]$. For $t < a$ the unique minimizer is $s = a$, giving $\psi(t) = \varphi(a) + c(a-t)$
+and slope $-c$; symmetrically $s = b$ for $t > b$ gives slope $+c$.
+\end{proof}
+
+\subsection{Implemented preprocessing, channel, adaptive corruption, and QROM}\label{app:built}
+
+\begin{thm}[active preprocessing]\label{thm:prep}
+At $n = 3f+1$ over an authenticated broadcast board against a static adversary corrupting $|C| \le f$ validators, the
+material output by a successful preprocessing attempt, jointly with the adversary's view across $M$ attempts and $q$
+random-oracle queries, lies within statistical/computational distance
 \begin{multline*}
-\eps_{\mathrm{prep}} = M\Bigl(fP^{-\theta} + \frac{1 + 2\sum_i (c_i - 1)}{P^d - P}\Bigr) \\
- + \frac{(\ell_{\mathrm c}+1)\,q}{P^{\theta}} + \frac{(q + 2nM)^2}{2^{256}} + \eps_{\mathrm{sig}} + \eps_{\mathrm{rel}} .
+  \eps_{\mathrm{prep}} = M\Bigl(f P^{-\theta} + \frac{1 + 2\sum_i (c_i - 1)}{P^d - P}\Bigr) \\
+  + \frac{(\ell_{\mathrm{c}} + 1)\,q}{P^\theta} + \frac{(q + 2nM)^2}{2^{256}} + \eps_{\mathrm{sig}} + \eps_{\mathrm{rel}}
 \end{multline*}
-If private dealings between honest validators and all honest broadcasts are in time, no honest validator is blamed, the adversary causes at most $f(f+1)$ failed attempts, and
-$\eps_{\mathrm{rel}} = 0$.
+of $\mathcal{F}_{\mathrm{prep}}$ regardless of how many honest validators were excluded for lateness, where $\theta$ is
+the per-dealer audit count, $d$ is the check extension degree, $c_i$ are the $\ell_{\mathrm{c}}$ folding chunk widths,
+$\eps_{\mathrm{sig}}$ bounds ML-DSA-65 forgery, and
+$\eps_{\mathrm{rel}} = M|H|(|H|-1)(\Adv^{\mathrm{ind\text{-}cca}}_{\mathrm{KEM}} + q/2^{256})$ covers lost honest deals
+re-sent under per-attempt ML-KEM-768 relay keys ($\eps_{\mathrm{rel}} = 0$ under timely offline delivery, where no
+honest validator is blamed and $M \le f(f+1) + 1$ plus chance shortages of probability $\le 2^{-24}$ per attempt).
 \end{thm}
+\begin{proof}
+Full proof in the companion archive manuscript (\texttt{PROOF.md} \S8); the folded product-check soundness term
+$(1 + 2\sum_i(c_i-1))/(P^d - P)$ ($\approx 2^{-162}$ per attempt at $P = 8191, d = 13$, chunks $16,16,16,8$; audit term
+$2^{-127.8}$ over $1{,}123$ attempts at $\theta = 11$) and zero-error degree-$2f$ reconstruction at $|H_a| \ge 2f+1$ are
+machine-checked as \isa{product\_check\_sound} and \isa{word\_exact}.
+\end{proof}
 
-Here $\theta$ is the number of audits of each dealer. The check of the products works in the extension of $\F$ of degree $d$, in $\ell_{\mathrm c}$ levels that fold $c_i$ chunks each.
-$\eps_{\mathrm{sig}}$ is the advantage of a signature forger. $\eps_{\mathrm{rel}} = M|H|(|H|-1)(\mathrm{Adv}^{\text{ind-cca}}_{\mathrm{KEM}} + q/2^{256})$ covers dealings between honest validators that were lost and sent again, encrypted, over the
-broadcast channel. For 1,000 unit orders with 2-bit digits at $f = 33$: $\theta = 11$, $d = 13$, four levels of 16, 16, 16 and 8 chunks. The check then errs with probability about $2^{-162}$ per
-attempt. The audits' term over $f(f+1)+1$ attempts is $2^{-127.8}$, and the third term is $q\cdot 2^{-140.7}$. On the broadcast channel, every receiver accepts all public messages of a sender in a round or none, with exactly one for each position that the
-protocol specifies. A dealer therefore cannot commit to several coins and choose among them later.
-
-An attempt also fails if it exhausts its random bits, because too many random squares are zero or too many comparison masks are rejected. If every party follows the protocol, this happens with probability at most $2^{-24}$ per
-attempt, for every batch size that the code accepts. Once an honest validator has been excluded, corrupt ones can double the rate of zero squares. An attempt then runs out of squares with probability at most $4\cdot 10^{-6}$ for 1,000 unit orders at 256 levels in the residual
-mode, and about $0.07$ for 4,095 orders at $2^{24}$ levels in the fill-only mode. Such a failure is recomputed publicly like any other, and the parties that caused it are identified and excluded. It costs an attempt and does not affect security.
-
-\begin{lem}[channel]\label{lem:channel}
-Replacing the ideal channel by the ML-KEM channel changes the joint distribution of view and outputs by at most
+\begin{lem}[committed ML-KEM channel]\label{lem:channel}
+Replacing $\mathcal{F}_{\mathrm{ch}}$ by the committed per-ticket ML-KEM-768 and SHAKE256 channel changes the joint
+view-and-output distribution by at most
 \[
-\eps_{\mathrm{ch}} = \sum_{(o,j)}\Bigl(\mathrm{Adv}^{\text{ind-cca}}_{\mathrm{KEM}} + \mathrm{Adv}^{\mathrm{ggm}}_{o,j} + \frac{q}{2^{256}}\Bigr) + \eps_{\mathrm{sig}} + \frac{q^2}{2^{256}},
+  \eps_{\mathrm{ch}} = \!\!\sum_{(o,j)\in H_{\mathrm{tr}}\times H}\!\!\Bigl(\Adv^{\mathrm{ind\text{-}cca}}_{\mathrm{KEM}} + \Adv^{\mathrm{ggm}}_{o,j} + \frac{q}{2^{256}}\Bigr) + \eps_{\mathrm{sig}} + \frac{q^2}{2^{256}}.
 \]
-over pairs of an honest trader's slot and an honest validator. $\mathrm{Adv}^{\mathrm{ggm}}_{o,j}$ bounds the distance from uniform of the seed of that slot's key in the validator's key tree.
 \end{lem}
 
-\begin{cor}[implemented protocol]\label{cor:built}
-Under the timing hypotheses of Theorem~\ref{thm:prep}, in the random-oracle model for SHA3-256, SHAKE256 and Keccak-256, the implemented protocol is within $\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}}$ of the ideal execution, and
-Theorem~\ref{thm:correct} holds except with that probability. Without those hypotheses, whenever the preprocessing outputs material, the same bound holds, with $\eps_{\mathrm{rel}}$, for the functionality with abort.
+\begin{cor}[implemented static protocol]\label{cor:built}
+Under timely offline delivery in the classical random-oracle model, the implemented protocol realizes
+$\mathcal{F}_{\mathrm{price}}$ within $\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}}$ (and $\mathcal{F}_{\mathrm{price}}$
+with abort, including $\eps_{\mathrm{rel}}$, without offline timing assumptions).
 \end{cor}
 
-\subsection{Adaptive corruption after preprocessing}\label{app:adaptive}
-
-\begin{thm}[adaptive corruption]\label{thm:adaptive}
-With ideal preprocessing, and with SHAKE256 as a programmable random oracle, the protocol realizes the functionality within $\eps_{\mathrm{ch}}$ against an adversary that corrupts traders at any time and, from the first
-reservation on, validators at any time, at most $f$ in all while shares of the batch exist.
+\begin{thm}[adaptive corruption and QROM transfer]\label{thm:adaptive}
+(a)~With programmable SHAKE256 and heap erasures of attempt seeds/relay keys after preprocessing, slot keys at batch
+fixation, and stock shares at batch termination, the bound $\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}}$ holds against an
+adversary that is static during preprocessing and thereafter adaptively corrupts any traders and additional validators up
+to $f$ total validators during the batch's lifetime.
+(b)~Against $q$ quantum random-oracle queries of depth $d_{\mathrm{q}}$, Theorem~\ref{thm:privacy}'s online clearing
+simulation holds unchanged (zero random oracles), while the committed ML-KEM-768 channel (which never decapsulates under
+unreleased keys once contacts are fixed, or reduces via~\cite{ambainis2018o2h,grilo2020reprog}) incurs square-root
+one-way-to-hiding loss $O(\sqrt{d_{\mathrm{q}}\cdot(\sum \Adv^{\mathrm{ind\text{-}cpa}}_{\mathrm{K\text{-}PKE}} + q/2^{256})})$~\cite{arlynx2026silent}.
 \end{thm}
-When a trader is corrupted, the simulator receives the trader's order and, if the price has been determined, its result $v_o$. It receives the result also after an abort, when an honest trader outputs none. The trader's state then
-still contains its order and its mask, and the published shares may determine the opening from which its result can be computed.
 
-\begin{cor}\label{cor:adaptive}
-For the implemented protocol, against an adversary that is static during the preprocessing and adaptive in this sense afterwards, the error is at most $\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}}$, under the hypotheses of
-Corollary~\ref{cor:built}.
-\end{cor}
+\subsection{Shielded settlement binding and conservation}\label{app:settle}
 
-The statements need the following erasures, all of which the code performs: each validator's seeds, relay keys, dealings and uncombined sharings at the end of an attempt; slot keys when the batch is
-fixed; a trader's KEM secrets when it has published its masked order; shares when the batch has terminated or aborted. The code zeroes the heap memory that it frees. Copies on the
-stack, in registers or in swapped pages are not covered.
+\begin{lem}[off-MPC share binding]\label{lem:bind}
+Let $|C| \le f$. If slot $o$ receives $2f+1$ validator confirmations of $\pi_{\mathrm{bind}}$ on
+$(\mathit{mid}, b, o, \eta_o, \Delta_o, \hat{\kappa}_o, \mathit{cm}_D, R_o)$, then except with the proof system's
+knowledge error and TurboSHAKE256 collision probability: $\Phi_0, \Phi_1$ equal the honest validators' degree-$f$ answer
+polynomials, $\mathit{cm}_D$ locks worst-case collateral $w(o(\Delta_o))$ in asset $A(\varsigma_o)$ under holder
+$\eta_o$, $\kappa = \hat{\kappa}_o + \rho_o \bmod P$, and at most one live slot in batch $b$ attaches to $\mathit{cm}_D$.
+\end{lem}
+\begin{proof}
+Among $2f+1$ confirmers at least $f+1$ are honest and verified leaf $\ell_j$ against their true shares of the
+degree-$\le f$ answer polynomials, pinning $(\Phi_0, \Phi_1)$ uniquely; the remaining claims follow from $\mathsf{BIND}$
+clauses~1--7 and the first-confirmed admission rule.
+\end{proof}
+
+\begin{thm}[shielded settlement privacy and $f$-threshold conservation]\label{thm:settle}
+Under random-oracle commitments, zero-knowledge and knowledge-sound JoinSplit, $\mathsf{BIND}$, and $\mathsf{SETTLE}$
+proofs, finalized pool roots, and $2f+1$-signed result lists $M_b$:
+(a)~for $|C| \le f$, the settlement protocol realizes $\mathcal{F}_{\mathrm{settle}}$ within
+$\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}} + \eps_{\mathrm{pool}} + N_{\mathrm{zk}}\eps_{\mathrm{zk}} + q_H 2^{-192}$,
+because $(\hat{\kappa}_o, z_o) = (\kappa - \rho_o, x_o + \rho_o)$ has determinant $1$ over $\F_P^2$ and is jointly
+uniform; and
+(b)~defining a deposit's exercisable value as its note face $(A, w)$ before resolution or when absent from $M_b$ and its
+$\mathsf{SETTLE}$ payout when resolved and listed, every pool transaction preserves total vault backing per asset
+($\sum_o \delta_o = \sum_o x_o - S = 0$) whenever $|C| \le f$, whereas for $|C| > f$ every honest deposit still exits
+uniquely via $\mathsf{SETTLE}$ (within its limit order at certified $\ps$) or note-read $\mathsf{REFUND}$.
+\end{thm}
 
 \subsection{Machine-checked statements}\label{app:isabelle}
 
 \begin{table*}[t]
-\caption{Machine-checked statements, by theory of the session \isa{Function\_Release}. Names that begin with an underscore omit the prefix \isa{Function\_Release}.}\label{tab:isabelle}
+\caption{Machine-checked theorems in the 18-theory Isabelle/CryptHOL session \isa{Function\_Release}. Theory names
+starting with an underscore omit the prefix \isa{Function\_Release}.}\label{tab:isabelle}
 \footnotesize\setlength{\tabcolsep}{4pt}
-\begin{tabularx}{\textwidth}{@{}>{\RR}p{3.6cm}>{\RR}p{6.6cm}>{\RR}X@{}}
+\begin{tabularx}{\textwidth}{@{}>{\RR}p{3.6cm}>{\RR}p{6.8cm}>{\RR}X@{}}
 \toprule
-Theory & Theorems & Content \\
+Theory & Machine-checked theorems & Mathematical content \\
 \midrule
 \isa{Function\_Release} & \isa{equilibrium\_iff\_interval}, \isa{price\_least\_equilibrium}, \isa{price\_equilibrium}, \isa{fills\_demand}, \isa{sum\_fills} &
-  Theorem~\ref{thm:price}(a), and the priority rule \\
+  Theorem~\ref{thm:price}(a): Walrasian equilibrium interval and leastness of $\ps$ \\
  & \isa{order\_at\_price}, \isa{price\_is\_highest\_bid}, \isa{price\_no\_buyer}, \isa{no\_trade\_when\_separated}, \isa{no\_trade\_example}, \isa{tie\_order\_example} &
-  Theorem~\ref{thm:price}(b) to (d) \\
-\isa{\_Coded} & \isa{wsearch\_threshold}, \isa{coded\_search\_finds\_price}, \isa{coded\_search\_forms} &
-  The search returns $\ps$ for any digits and steps, and the opened signs are always consistent with some price \\
- & \isa{coded\_row}, \isa{coded\_at\_next}, \isa{coded\_strict\_next}, \isa{coded\_last} & The values of the shared vectors after each digit \\
-\isa{\_View} & \isa{linear\_view}, \isa{mvals\_uniform}, \isa{masked\_transcript\_view}, \isa{string\_uniform}, \isa{beaver\_view} &
-  Lemma~\ref{lem:masked} in general; the masked order of Lemma~\ref{lem:string} is uniform; one opened product \\
-\isa{\_Clearing} & \isa{sign\_value}, \isa{cmp\_out} & Lemma~\ref{lem:cmp} \\
- & \isa{clearing\_view}, \isa{opened\_simulated} & Result~\ref{res:view}; the opened values as an explicit function of the outputs and of uniform values \\
-\isa{\_Openings} & \isa{simout\_opens} & The same openings as an executable list, for comparison with the code \\
-\isa{\_Instance} & \isa{ex\_units}, \isa{ex\_blocks}, \isa{ex\_same\_view} & The assumptions of \isa{clearing\_view} hold for four validators, threshold 2 and GF(3329); one auction with a trade and one without \\
+  Theorem~\ref{thm:price}(c)--(e): exact-price leakage and trade/no-trade indistinguishability \\
+\isa{\_Clamp} & \isa{fills\_telescoped}, \isa{nothing\_left\_at\_equilibrium}, \isa{fills\_at\_price}, \isa{clip}, \isa{ex\_falling\_clip} &
+  Lemmas~\ref{lem:telescope} and~\ref{lem:falling}(a): telescoped fill difference, zero post-batch residual, and $O(\sqrt{m})$ falling-sequence block clamp \\
+ & \isa{side\_\allowbreak{}aware\_\allowbreak{}maximizes\_\allowbreak{}crossing\_\allowbreak{}trade}, \isa{side\_\allowbreak{}aware\_\allowbreak{}at\_\allowbreak{}clearing\_\allowbreak{}price}, \isa{side\_\allowbreak{}aware\_\allowbreak{}tie\_\allowbreak{}trades}, \isa{side\_\allowbreak{}fills\_\allowbreak{}demand}, \isa{sum\_\allowbreak{}side\_\allowbreak{}fills} &
+  Theorem~\ref{thm:price}(b): side-aware crossing executes $\min(\Bge(\ps),\Ale(\ps))$ trades (maximal over all equilibria), conserves $S$, and trades in both tie orders \\
+\isa{\_Coded} & \isa{wsearch\_threshold}, \isa{coded\_search\_finds\_price}, \isa{coded\_search\_forms}, \isa{coded\_row}, \isa{coded\_at\_next}, \isa{coded\_strict\_next}, \isa{coded\_last} &
+  Multi-digit $2^s$-way search returns $\ps$, never emits non-monotone signs, and maintains digit invariants \\
+\isa{\_View}, \isa{\_Clearing}, \isa{\_Openings}, \isa{\_Instance} & \isa{linear\_view}, \isa{mvals\_uniform}, \isa{masked\_transcript\_view}, \isa{string\_uniform}, \isa{beaver\_view}, \isa{sign\_value}, \isa{cmp\_out}, \isa{clearing\_view}, \isa{opened\_simulated}, \isa{simout\_opens}, \isa{ex\_units}, \isa{ex\_blocks}, \isa{ex\_same\_view} &
+  Lemmas~\ref{lem:string}--\ref{lem:masked}, passive-coalition view invariance, executable opening list, and $\mathrm{GF}(3329)$ instances ($n = 4, f = 1$) \\
 \midrule
-\isa{\_Robust} & \isa{decoded\_right}, \isa{dec\_live}, \isa{dealt\_shift} & Decoding for any wrong, missing or late shares, Theorem~\ref{thm:correct}(b); a uniform sharing of $s$ with given corrupt shares is one of $0$ plus a fixed multiple of $s$ \\
-\isa{\_Order} & \isa{blk\_bij}, \isa{cadd\_bij}, \isa{csub\_uniform} & Lemma~\ref{lem:string}: the bijection for every random order, and uniformity \\
-\isa{\_Gadgets}, \isa{\_Compare} & \isa{prods\_sim}, \isa{gts\_sim} & Products and comparisons, simulated against every adversary \\
-\isa{\_Rounds} & \isa{clear\_sim} & The complete clearing in rounds, both modes \\
-\isa{\_Stock} & \isa{vrun\_lrun}, \isa{stock\_suffices} & The numbers of preprocessed comparison masks and triples that the code uses are sufficient \\
-\isa{\_Tickets}, \isa{\_Ends} & \isa{place\_rl}, \isa{owner\_reads\_fill}, \isa{sclr\_ends} & Theorem~\ref{thm:correct}(a) on the shared vectors, rotation included; (d); how an execution ends \\
-\isa{\_Malicious} & \isa{malicious\_private}, \isa{malicious\_correct}, \isa{real\_lossless} & Theorem~\ref{thm:privacy}; Theorem~\ref{thm:correct}(b) to (e); the real execution loses no probability \\
-\isa{\_Malicious\_Instance} & \isa{ex\_certificate}, \isa{ex\_clamp} & The assumptions of \isa{malicious\_private} hold for GF(3329), four validators, one of them corrupt, and one corrupt trader, in both modes \\
-\isa{\_Check} & \isa{product\_check\_sound}, \isa{word\_exact} & Two parts of Theorem~\ref{thm:prep} \\
+\isa{\_Robust}, \isa{\_Order}, \isa{\_Gadgets}, \isa{\_Compare} & \isa{decoded\_right}, \isa{dec\_live}, \isa{dealt\_shift}, \isa{blk\_bij}, \isa{cadd\_bij}, \isa{csub\_uniform}, \isa{prods\_sim}, \isa{gts\_sim} &
+  Unique degree-$f$ decoding against $f$ errors/delays, masked-order bijection, and active Beaver/comparison simulations \\
+\isa{\_Rounds}, \isa{\_Stock}, \isa{\_Tickets}, \isa{\_Ends} & \isa{clear\_sim}, \isa{vrun\_lrun}, \isa{stock\_suffices}, \isa{place\_rl}, \isa{owner\_reads\_fill}, \isa{sclr\_ends} &
+  Round-by-round active simulation, stock sufficiency, shared table rotation, and all-or-nothing abort handling \\
+\isa{\_Malicious}, \isa{\_Malicious\_Instance} & \isa{malicious\_private}, \isa{malicious\_correct}, \isa{real\_lossless}, \isa{ex\_certificate}, \isa{ex\_clamp} &
+  Theorems~\ref{thm:privacy} and~\ref{thm:correct}(a)--(e) for the pre-clamp fill modes, instantiated over $\mathrm{GF}(3329)$ at $n = 4, f = 1$ \\
+\isa{\_Check} & \isa{product\_check\_sound}, \isa{word\_exact} &
+  Theorem~\ref{thm:prep}: adaptive-challenge folded product-check soundness and exact $2f+1$-honest degree-$2f$ products \\
 \bottomrule
 \end{tabularx}
 \end{table*}
 
-Table~\ref{tab:isabelle} lists the theorems. The lower part of the table concerns adversaries that deviate.
-
-\para{Real and ideal execution.} In \isa{malicious\_private}, $C$ is any set of at most $f$ of $n \ge 3f+1$ validators and $A$ any set of traders, both fixed in advance. The adversary chooses the corrupt validators' shares of all independently shared preprocessed values. It receives the replies to the traders in $A$. It chooses
-the sequence in which honest traders are served, with wrong or missing replies, and sees each masked order before the next step. It then chooses the masked orders of $A$ and which honest ones are included in the batch. In every round it sees all honest shares before it chooses the corrupt shares and which honest shares have arrived. If one opening of a round does not decode, the batch aborts,
-and there is no price and no fill among the honest outputs, as in the code and in Appendix~\ref{app:ideal}. In the ideal execution the honest orders are given only to a functionality that returns the price, the results of $A$, and to each honest trader its fill. The theorem states that the adversary's view and the honest traders' outputs have the same joint distribution in both. \isa{malicious\_correct} states that no execution ends in an error,
-that one that ends returns the price of a set of orders in which every accepted honest order is the one its trader gave, with the fills of~\eqref{eq:turn} for the honest traders, and that the batch ends if $2f+1$ honest shares are present whenever a round is decoded.
-
-\para{The view in residual mode.} \isa{clearing\_view} states the following. Let $\mathcal C$ be a list of at most $f$ validators and $A$ a set of traders. Let $X$ and $X'$ be sets of $B$ orders with limits
-below $N$, quantities within range and at most $\beta$ units in all, with the same price, such that each trader in $A$ has the same order and the same result $\ind{L_o = \ps}\,q_o\turn_o$ in both. Then for every $K$ the joint distribution of the
-shares of $\mathcal C$, of every validator's published share in the first $K$ openings, and of the opened values is the same for $X$ and $X'$. The openings include, at the start, all shared values of the orders and masks of $A$. The assumptions
-are the field conditions, $\beta \ge 1$, digits that cover the level, steps that cover each digit, distinct nonzero points, and an injective naming of the shared values.
-
-\para{Differences between model and code.} Three gaps remain between the machine-checked theorems and the code.
-\begin{itemize}
-\item \emph{Correspondence of the rounds.} That the model of \isa{malicious\_private} follows the code's rounds was established by reading. The conformance test of Section~\ref{sec:proved} compares the code with the older list \isa{simout\_opens} for the residual mode, and no theorem relates the two models.
-\item \emph{Unpacking of replies.} The theorems assume that a trader recovers its random order from the packed values in the validators' replies. This is proved for a plain packing with one component per field element, and not for the packing of the code.
-\item \emph{Levels of the product check.} In \isa{product\_check\_sound} the levels of the check are given by their defining equations. That the code's folding procedure satisfies these equations was established by reading and is not proved.
-\end{itemize}
-There are smaller differences. The coefficients of the certificate in the fill-only mode are an arbitrary function of the opened random values, so the theorems say nothing about which errors the certificate detects. The model has a scalar $a_j$ also for the first digit of unit orders, where the code has none and the protocol uses none.
-
-The older model of \isa{clearing\_view} differs from the code in the names of shared values and in the order of openings inside a round, and it shares every value independently. In the code the entries of a vector sum to $1$, those of a scaled vector to its scalar, and
-a comparison's mask is the weighted sum of its tables. For $|C| = f$ that theorem carries over by a step on paper: the coalition's shares are uniform and independent of the opened values, and one conditions on shares that satisfy these
-equations. The statement for smaller coalitions follows by restriction. The model of \isa{malicious\_private} includes these relations and covers every $|C| \le f$ directly.
+Table~\ref{tab:isabelle} catalogs every theory of \isa{Function\_Release}. Every locale carries a concrete machine-checked
+interpretation (\isa{ex\_units}, \isa{ex\_blocks}, \isa{ex\_certificate}, \isa{ex\_clamp}, \isa{ex\_falling\_clip})
+verifying non-vacuity of its hypotheses.
 
 \section{Secondary material}\label{app:secondary}
 
@@ -243,144 +345,106 @@ equations. The statement for smaller coalitions follows by restriction. The mode
 \begin{figure}[t]
 \centering
 \input{figures/search}
-\caption{A search over 256 levels in 2-bit digits that opens three signs per step, for the price 156. A circle at a boundary is an opened sign: 1
-if the price lies to its right. Each step continues in the grey part.}\label{fig:search}
+\caption{A 4-way search over $256$ levels in four 2-bit digits for $\ps = 156 = (2,1,3,0)_4$. Circles denote opened
+signs $\ind{m < \ps}$; each step zooms into the shaded interval.}\label{fig:search}
 \end{figure}
 
-One vector over 256 levels costs 247 secret products for each slot. Two 4-bit digits cost 37, and four 2-bit digits cost 13. Each
-further digit adds a round and one opened value per order. For multi-unit orders the first digit needs this as well, since $y_{o,0} = q_o$ is secret there.
+One undecomposed 256-level table costs $247$ offline products per slot; two 4-bit digits cost $37$, and four 2-bit
+digits cost $13$, adding one online \texttt{reach} round and one masked opening per order for each extra digit (plus digit~$1$
+for multi-unit blocks, whose quantity $q_o$ is secret). Splitting each digit $2^s$ ways opens $2^s - 1$ signs per step
+(Figure~\ref{fig:search}), taking $24$, $12$, or $6$ search rounds across $256$ levels for $s \in \{1, 2, 4\}$.
 
-A step may split the remaining levels into $2^s$ parts and open $2^s - 1$ signs together. The signs are 1 up to the part that contains the price and 0 after
-it, so the price determines them. At 256 levels bisection takes 24 rounds of comparisons, a 4-way search 12 and a 16-way search 6. Figure~\ref{fig:search} shows the 4-way
-search.
-
-\subsection{The fill-only mode}\label{app:cert}
-
-For unit orders let $s_o = \ind{L_o > \ps}$ and $y_o = \ind{L_o = \ps}$, both shared after the search. The validators compute $t_o = \ind{\turn_o > 0}$ by a
-comparison whose result is not opened, and then the fill $x_o = s_o + y_o t_o$. Before they open $x_o + \rho_o$ they open
-\[
- \gamma_0\Bigl(\sum_o x_o - S\Bigr) + \sum_o \gamma_o\,(x_o - s_o)(s_o + y_o - x_o) .
-\]
-The coefficients are nonzero and expanded from preprocessed random sharings that are opened only when the fills can no longer change. The value is $0$ if units are
-conserved and every fill is in demand.
-
-The additional openings satisfy the rule of Section~\ref{sec:open}. The comparison and the products are masked like those in the search, the random sharings are their own masks, and the combination is $0$. For correct preprocessing the check never fails. It protects against incorrect preprocessing. Fills that are not an equilibrium allocation at $\ps$ then pass with
-probability at most $1/(P-1)$, which is $1/8190$ here. The check does not verify the priority rule, nor that $\ps$ is the least equilibrium price.
-
-\subsection{Traffic in every setting}\label{app:costs}
+\subsection{Complete traffic and order-size measurements}\label{app:costs}
 
 \begin{table*}[t]
-\caption{\emph{Measured.} Kilobytes sent per validator and batch to the committee, at $n = 100$, $f = 33$, 1,000 orders and 256 levels: one run without faults for each row. Values are packed at 13 bits
-(unit orders) or 19 bits (multi-unit orders). A signed root is 3,385 bytes. ``Paths'' are the Merkle paths of private dealings. A broadcast is counted once. Not counted: 373\kB{} of replies to traders, orders,
-receipts, consensus traffic, replication and retransmission. ``In votes'' replaces each signed root by 32 bytes and is computed.}\label{tab:allcosts}
-\centering\small\setlength{\tabcolsep}{4.6pt}
-\begin{tabular}{@{}llrrrrrrrrr@{}}
+\caption{\emph{Measured} (\texttt{traffic.out}, \texttt{coupled.out}). Kilobytes sent per validator per batch among the
+committee at $n = 100$, $f = 33$, $1{,}000$ orders, one fault-free run per row with inside-MPC fill clamping. Elements
+pack at $13$ bits (unit and coupled) or $19$ bits (blocks up to $255$ units). Each standalone signed round statement is
+$3{,}385$\,B ($76$\,B statement + $3{,}309$\,B ML-DSA-65 signature); ``in votes'' replaces each by a $32$\,B root.
+Excludes trader ciphertexts ($1{,}312.0$\kB{} received) and private replies ($373.0$\kB{} unit, $374.0$\kB{} block,
+$453.0$\kB{} coupled).}\label{tab:allcosts}
+\centering\footnotesize\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{@{}llrrrrrrrrrr@{}}
 \toprule
- & & & & \multicolumn{2}{c}{Clearing} & \multicolumn{3}{c}{Preprocessing} & & Total, \\
-Mode & Search & Digit bits & Rounds & values & signed roots & values & signed roots & paths & Total & in votes \\
+ & & Digit & & & \multicolumn{2}{c}{Clearing (kB)} & \multicolumn{3}{c}{Preprocessing (kB)} & & Total, \\
+Configuration & Search & bits & Rounds & Cmp / Mul & values & signed & values & signed & paths & Total & in votes \\
 \midrule
-Unit orders, residual & bisection & 8 & 26 & 5.0 & 91.4 & 1,729.3 & 84.6 & 29.1 & 1,939.4 & 1,765.0 \\
- & bisection & 4 & 27 & 6.6 & 94.8 & 380.7 & 74.5 & 29.1 & 585.6 & 418.0 \\
- & bisection & 2 & 29 & 9.8 & 101.5 & 230.5 & 74.5 & 29.1 & 445.4 & \textbf{271.0} \\
- & 4-way & 2 & 17 & 9.9 & 60.9 & 235.5 & 74.5 & 29.1 & \textbf{409.9} & 275.7 \\
- & 16-way & 4 & 9 & 6.8 & 33.9 & 409.7 & 74.5 & 29.1 & 553.9 & 446.6 \\
+1-good unit, uncertified & bisection & 8 & 31 & 71 / 3,101 & 11.8 & 108.3 & 1,834.8 & 84.6 & 29.1 & 2,068.7 & 1,877.6 \\
+ & bisection & 4 & 32 & 71 / 3,101 & 13.5 & 111.7 & 486.8 & 81.2 & 29.1 & 722.3 & 531.2 \\
+ & bisection & 2 & 34 & 71 / 3,101 & 16.7 & 118.5 & 336.6 & 74.5 & 29.1 & 575.3 & \textbf{384.2} \\
+ & 4-way & 2 & 22 & 75 / 3,108 & 16.7 & 77.9 & 341.6 & 74.5 & 29.1 & \textbf{539.7} & 388.9 \\
+ & 16-way & 4 & 14 & 93 / 3,145 & 13.7 & 50.8 & 515.8 & 81.2 & 29.1 & 690.6 & 559.8 \\
 \midrule
-Unit orders, fill-only & bisection & 4 & 31 & 17.9 & 108.3 & 1,701.2 & 81.2 & 29.1 & 1,937.8 & 1,750.0 \\
- & 4-way & 2 & 21 & 21.2 & 74.5 & 1,556.9 & 81.2 & 29.1 & 1,762.9 & 1,608.6 \\
- & 16-way & 4 & 13 & 18.1 & 47.4 & 1,729.7 & 81.2 & 29.1 & 1,905.5 & 1,778.1 \\
+1-good unit, certified & bisection & 4 & 34 & 71 / 4,101 & 16.7 & 118.5 & 498.1 & 81.2 & 29.1 & 743.6 & 545.8 \\
+ & 4-way & 2 & 24 & 75 / 4,108 & 20.0 & 84.6 & 353.2 & 74.5 & 29.1 & \textbf{561.4} & \textbf{403.8} \\
+ & 16-way & 4 & 16 & 93 / 4,142 & 16.9 & 57.5 & 527.1 & 81.2 & 29.1 & 711.9 & 574.4 \\
 \midrule
-Multi-unit orders up to & bisection & 4 & 28 & 12.0 & 98.2 & 937.1 & 91.4 & 29.1 & 1,167.8 & 980.0 \\
-255 units, residual & bisection & 2 & 30 & 16.7 & 104.9 & 605.5 & 84.6 & 29.1 & 840.9 & 653.1 \\
- & 4-way & 2 & 18 & 16.8 & 64.3 & 663.8 & 84.6 & 29.1 & 858.7 & 711.1 \\
- & 16-way & 4 & 10 & 12.3 & 37.2 & 1,257.6 & 91.4 & 29.1 & 1,427.6 & 1,300.2 \\
+1-good multi-unit ($q \le 255$) & bisection & 4 & 33 & 71 / 3,102 & 22.0 & 115.1 & 1,887.2 & 91.4 & 29.1 & 2,144.9 & 1,940.3 \\
+ & bisection & 2 & 35 & 71 / 3,102 & 26.8 & 121.9 & 1,556.3 & 91.4 & 29.1 & \textbf{1,825.4} & \textbf{1,614.2} \\
+ & 4-way & 2 & 23 & 75 / 3,110 & 26.9 & 81.2 & 1,614.6 & 91.4 & 29.1 & 1,843.1 & 1,672.1 \\
+ & 16-way & 4 & 15 & 93 / 3,146 & 22.4 & 54.2 & 2,208.0 & 91.4 & 29.1 & 2,405.0 & 2,260.8 \\
+\midrule
+Coupled $K=3, T=64, R_s=50$ & bisection & 6 & 104 & 706 / 6,824 & 25.0 & 355.4 & 1,452.7 & 81.2 & 34.5 & 1,948.9 & 1,516.3 \\
+ & 4-way & 6 & 64 & 936 / 8,234 & 29.9 & 220.0 & 1,887.9 & 81.2 & 34.5 & 2,253.6 & 1,955.2 \\
+Coupled $K=8, T=256, R_s=200$ & bisection & 8 & 96 & 3,169 / 33,745 & 116.5 & 328.3 & 6,508.1 & 84.6 & 34.5 & \textbf{7,072.1} & \textbf{6,663.0} \\
+ & 4-way & 8 & 64 & 4,663 / 49,015 & 168.5 & 220.0 & 8,943.9 & 91.4 & 34.5 & 9,458.4 & 9,149.9 \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-Table~\ref{tab:allcosts} lists every setting that was run. Rounds are rounds of openings in the clearing: three for each search step, one for each digit after the first (for multi-unit orders also for the first), and two for the fills, or six
-in the fill-only mode. The clearing has one more signed root than rounds, for the replies to traders. Fewer rounds reduce signatures and wide digits reduce rounds, but wide digits cost products. The check of the products takes 9 or 11 of the 22 to 27 rounds of preprocessing.
-
-\subsection{The size of an order}\label{app:sizes}
-
 \begin{table}[t]
-\caption{\emph{Measured.} Bytes per order at $n = 100$, with 1,000 reservations in one block.}\label{tab:size}
-\small
+\caption{Per-order sizes at $n = 100$ with $1{,}000$ reservations sharing one block (\emph{measured} for clearing,
+\emph{estimated} for the unbuilt settlement extension).}\label{tab:size}
+\footnotesize
 \begin{tabularx}{\columnwidth}{@{}>{\RR}Xrr@{}}
 \toprule
- & Unit & Multi-unit \\
+Artifact & Unit & Block \\
 \midrule
-Masked order, with a header naming slot and rules & 94\,B & 95\,B \\
-The same with reservation and one-time signature & 780\,B & 781\,B \\
-Reservation request: reservation, funding, contact & 142\,B & 142\,B \\
-Share of the validators' receipt & 279\,B & 279\,B \\
+Masked order with header (\emph{measured}) & 94\,B & 95\,B \\
+With $\hat{\kappa}_o, R_o$ for $\mathsf{BIND}$ (\emph{derived}) & 128\,B & 130\,B \\
+Signed cell on chain (\emph{measured}) & 780\,B & 781\,B \\
+Reservation request + 51-sig receipt share (\emph{measured}) & 421\,B & 421\,B \\
+Trader sends / receives privately (\emph{measured}) & 131.2 / 37.3\kB & 131.2 / 37.4\kB \\
 \midrule
-Trader sends privately & 131.2\kB & 131.2\kB \\
-Trader receives privately & 37.3\kB & 37.4\kB \\
+Pool deposit JoinSplit (\emph{measured}, LiteSVM) & 268.9\kB & 268.9\kB \\
+Off-chain $\mathsf{BIND}$ proof (\emph{estimated}, $2^{17}$ words) & 82--186\kB & 82--186\kB \\
+Live-list entry in $M_b$ (\emph{estimated}) & 38\,B & 40\,B \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Table~\ref{tab:size} gives the size of an order. The receipt certifies that a quorum of 51 validators received the reservations. It takes 168.9\kB{} for each block that contains requests and 110 bytes for each request, so requests should share blocks. With 100 in a block, each accounts for 1.8\kB{} of it. A trader's
-private traffic is one ML-KEM ciphertext and one Merkle path for each validator, and in return 4 bytes of shares (for a unit order) with 369 bytes that authenticate them under the validator's signed root. The validators' keys, about 1.2\kB{} each, are not counted.
+Tables~\ref{tab:allcosts} and~\ref{tab:size} report every measured clearing setting and per-order wire footprint. An
+earlier owner-dealt validity-proof variant required $278$\kB{} per order on chain ($448$\MB{} per $1{,}000$-order batch
+with per-order receipts vs.\ $1.20$\MB{} here) and lost soundness whenever an honest validator's validity share arrived
+late; pre-masked order slots eliminate both costs.
 
-\emph{Computed.} If the openings and signed roots of the clearing are also written to the chain, 100 validators add 7.1\,MB per batch of unit orders in the setting of Table~\ref{tab:cost}, or 1.04\,MB if votes contain the roots.
-
-A variant in which each trader shares its order and proves it well formed was also built, with a proof in the style of~\cite{boneh2019fully}. It took 278\kB{} on the chain. The least total per
-validator was 195\kB{}. Its check was sound only if every honest share arrived in time. The preprocessed random order moves traffic from the chain to the committee and removes that condition.
-
-\subsection{The value of an abort option}\label{app:abort}
+\subsection{The value of an abort option and deployment model}\label{app:abort}
 
 \begin{table}[t]
-\caption{\emph{Computed} by enumeration: the value of aborting to the party that learns the result first, and the smallest deposit (grid 0.25) that deters every abort, in ticks. ``Rerun'': the party may resubmit once against the same
-order of the other.}\label{tab:abort}
-\centering\small\setlength{\tabcolsep}{3.4pt}
+\caption{\emph{Computed} by exact enumeration: option value of walking away for a party learning the clearing outcome
+early, and smallest quarter-tick deposit deterring every abort, in ticks (``fixed'' vs.\ one ``rerun'' against the standing
+counterparty).}\label{tab:abort}
+\centering\footnotesize\setlength{\tabcolsep}{3.4pt}
 \begin{tabular}{@{}llrrrr@{}}
 \toprule
- & Learns & \multicolumn{2}{c}{Buyer has priority} & \multicolumn{2}{c}{Seller has priority} \\
-Shock & first & fixed & rerun & fixed & rerun \\
+ & Learns & \multicolumn{2}{c}{Buyer priority} & \multicolumn{2}{c}{Seller priority} \\
+Common shock & first & fixed & rerun & fixed & rerun \\
 \midrule
 none & buyer & 0 / 0 & 0 / 0 & 0 / 0 & 0 / 0 \\
  & seller & 0 / 0 & 0.222 / 2 & 0 / 0 & 0.139 / 2 \\
-1.00, $\pm2$ & buyer & 0.057 / 2 & 0.066 / 2 & 0.007 / 1 & 0.056 / 1 \\
+$1.00,\ \pm 2$ & buyer & 0.057 / 2 & 0.066 / 2 & 0.007 / 1 & 0.056 / 1 \\
  & seller & 0.002 / 1 & 0.306 / 4 & 0.002 / 1 & 0.208 / 4 \\
-2.00, $\pm8$ & buyer & 0.145 / 8 & 0.229 / 8 & 0.051 / 7 & 0.205 / 7 \\
+$2.00,\ \pm 8$ & buyer & 0.145 / 8 & 0.229 / 8 & 0.051 / 7 & 0.205 / 7 \\
  & seller & 0.031 / 7 & 0.524 / 10 & 0.027 / 7 & 0.392 / 10 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-A trader who learns the result before the others and can still cancel holds an option. Table~\ref{tab:abort} gives its value in a small model: one buyer and one seller with independent values uniform on six ticks, the price rule~\eqref{eq:price}, and a common
-shock (standard deviation, largest move) that changes both values between admission and result. The buyer bids its value, and the seller asks its best response. The other party does not react to the possibility of an abort.
-
-If the set of orders is fixed and prices do not move, the option has no value. If prices move, it is an option on the move, and the deposit has to cover the largest move less the holder's margin. If the party that learns first may run the auction again against the
-same order, it also profits from the information. With three reruns and no price move, a seller whose counterparty has priority gains 0.361 ticks, all the surplus it did not already have. If the seller has priority it gains 0.194.
-
-In terms of prices, a Gaussian move at 100\% annual volatility over 12 seconds exceeds 19 basis points with probability $10^{-3}$ and 37 with probability $10^{-9}$. Over 60 seconds the figures are 43 and 83. Actual price moves have heavier tails, so
-these figures are lower bounds.
-
-In our protocol the set of orders is fixed before the first opening and no trader is needed afterwards, so a trader has no message to withhold. It can refuse to settle if its order did not lock the funds. The model does not value an
-abort by validators.
-
-\subsection{Deployment}\label{app:hosting}
-
-The committee works in every batch: it preprocesses slots, replies to traders and publishes shares in every round. The protocol can therefore run without an operator chosen by its author, but not without operators. Nor can each trader choose its own committee, as
-it could for a message that is decrypted independently of others, because a price is a function of all orders and all of them must be shared to the same validators. A market is defined by its committee, a trader chooses a market, and liquidity is divided among them.
-
-\emph{Modelled}, with prices of 22 December 2026. The orders of a batch of 1,000 with reservations and receipt fill 10 Ethereum blobs, of which a block could contain 21. The base fees for them and for a signed result, with the openings exchanged off the chain, came to about 2 cents on Sui, 9 on
-Solana with orders packed together, and 38 on Ethereum with blobs. The inputs are the exchange rates of that day (1,506 US dollars for ETH, 58 for SOL and 0.56 for SUI), a gas price of 0.084 gwei on Ethereum, and the fee rules of each chain. The figures are illustrative, because fees on
-these chains change continually. Settlement is not included. The chain has to fix the set of orders and check that enough validators signed the result. It does not verify shares. No contract on these chains can verify the receipt, which consists of 51
-ML-DSA signatures, so validators and traders would have to.
-
-\subsection{Hiding deposits}\label{app:deposits}
-
-We see two ways to fund an order without revealing its side and size: deposits in notes of fixed denominations, made long before the order, or a shielded pool. Both need a proof that links the shares of an order to a committed
-note. We do not have that proof. A withdrawal raises the same problem in the other direction.
-
-\subsection{Multiple goods}\label{app:goods}
-
-\emph{Aggregates.} With several goods the published aggregates also reveal the order book. Let each trader contribute a table of its indirect utility over a price grid, and open the sum. A mixed difference of the sum returns the number of dot bids at every grid
-point. We checked this for one to four goods on random lists of positive and negative dot bids.
-
-\emph{Clearing.} An order for two goods can be shared as three vectors, for the limits $b_1$ and $b_2$ and for the difference $b_1 - b_2$. Whether it demands a given option at a public price is then a product of two entries, so checking a price is
-inexpensive. We checked the identities on a grid of 7 levels. We do not know a search for the price whose opened values depend only on the final price: steepest descent reveals which coordinate moved at each step. Electricity over several periods is an instance of
-this. A plant with a minimum output or a start-up cost has no order of this kind at all.
+Because our protocol fixes all admitted orders before the first opening and locks worst-case deposits in
+Section~\ref{sec:joinsplit} so live slots cannot choose $\mathsf{REFUND}$, individual traders hold zero post-cutoff
+abort optionality; Table~\ref{tab:abort} quantifies the option that would arise if orders were unfunded or if $>f$
+validators aborted selectively after seeing $\ps$ (at $100\%$ annual Gaussian volatility, a 12\,s move exceeds $19$\,bp
+with probability $10^{-3}$ and $37$\,bp at $10^{-9}$; over 60\,s, $43$\,bp and $83$\,bp). Posting $1{,}000$ orders with
+reservations and receipt ($1.20$\MB{}, $10$ Ethereum blobs) priced at 22~December~2026 base fees costs roughly $\$0.02$
+on Sui, $\$0.09$ on Solana, and $\$0.38$ on Ethereum (excluding settlement and ML-DSA-65 bridge verification, for which
+lattice signature aggregation~\cite{zhang2026agg} compresses $32{,}768$ ML-DSA-44 signatures to $49.2$\,B each off chain).

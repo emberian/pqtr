@@ -1,4 +1,4 @@
-% Who sends what in one batch, unit orders in the residual mode.
+% Who sends what in one batch, unit orders with inside-MPC fill clamping.
 \begin{tikzpicture}[x=1cm,y=1cm]
 \def\xo{0.75}\def\xc{4.1}\def\xv{7.45}
 \foreach \x/\t in {\xo/Trader,\xc/Chain,\xv/Validators} {
@@ -20,7 +20,7 @@
 \draw[->] (\xv,-7.35) -- node[m] {signs $\ind{m<\ps}$} (\xc,-7.35);
 \draw[decorate,decoration={brace,amplitude=3pt}] (\xc-0.1,-7.4) -- (\xc-0.1,-6.05) node[lbl,midway,left=4pt,align=right] {for each\\search step};
 \node[self,line width=0.9pt] at (\xc,-7.8) {price $\ps$};
-\draw[->] (\xv,-8.45) -- node[m] {masked factors} (\xc,-8.45);
-\draw[->] (\xv,-8.95) -- node[m] {$y_o\cdot\turn_o+\rho_o$ per order} (\xc,-8.95);
-\draw[->] (\xc,-9.5) -- node[m] {computes its fill with $\rho_o$} (\xo,-9.5);
+\draw[->] (\xv,-8.45) -- node[m] {inside-MPC clamp: masked openings} (\xc,-8.45);
+\draw[->] (\xv,-8.95) -- node[m] {$z_o = x_o+\rho_o$ per order} (\xc,-8.95);
+\draw[->] (\xc,-9.5) -- node[m] {reads its fill $x_o = z_o-\rho_o$} (\xo,-9.5);
 \end{tikzpicture}
