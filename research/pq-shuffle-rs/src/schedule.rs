@@ -40,7 +40,7 @@ pub struct Schedule {
 /// referee. B = 4: Theorem B2 with Lemma B10 for the shapes with j = 3,
 /// computed by `pq-shuffle/block_bound.py` (exact integers; output
 /// `block_bound-exact3.out`).
-const PROVED: [(usize, usize, u32, usize); 18] = [
+const PROVED: [(usize, usize, u32, usize); 21] = [
     (2, 1024, 40, 56),
     (2, 1024, 64, 80),
     (2, 1024, 128, 144),
@@ -59,8 +59,11 @@ const PROVED: [(usize, usize, u32, usize); 18] = [
     (4, 4096, 40, BLOCK4[3]),
     (4, 4096, 64, BLOCK4[4]),
     (4, 4096, 128, BLOCK4[5]),
+    (4, 16384, 40, BLOCK4[6]),
+    (4, 16384, 64, BLOCK4[7]),
+    (4, 16384, 128, BLOCK4[8]),
 ];
-const BLOCK4: [usize; 6] = [28, 40, 72, 29, 41, 73];
+const BLOCK4: [usize; 9] = [28, 40, 72, 29, 41, 73, 32, 43, 75];
 
 impl Schedule {
     /// None for block sizes, sizes and targets that the bound has not been

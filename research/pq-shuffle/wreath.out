@@ -1,0 +1,56 @@
+Lemma W: blocks of 16 under the wreath product S_4 wr S_4, against S_16 and S_4^4.
+|G| = 7962624 = 24^5: True
+G-orbits on one block: ordered pairs 2 unordered pairs 2 3-subsets 3 ordered triples 5 4-subsets 5 ordered 4-tuples 15
+
+m = 16 blocks of 16 (M = 256): beta_G / c_16 and beta_G / c_4, exact
+  (M,1)          j = 1: mult G 15, S_16 15; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.238095
+  (M,1,1)        j = 2: mult G 105, S_16 105; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.053763
+  (M,2)          j = 2: mult G 136, S_16 120; beta_G/c_16 = 1.133333, beta_G/c_4 = 0.067460; m (ratio - 1) / j^2 = 0.533
+  (M,1,1,1)      j = 3: mult G 455, S_16 455; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.011458
+  (M,2,1)        j = 3: mult G 1360, S_16 1120; beta_G/c_16 = 1.214286, beta_G/c_4 = 0.016321; m (ratio - 1) / j^2 = 0.381
+  (M,3)          j = 3: mult G 936, S_16 680; beta_G/c_16 = 1.376471, beta_G/c_4 = 0.021429; m (ratio - 1) / j^2 = 0.669
+  (M,1,1,1,1)    j = 4: mult G 1365, S_16 1365; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.002292
+  (M,2,1,1)      j = 4: mult G 7140, S_16 5460; beta_G/c_16 = 1.307692, beta_G/c_4 = 0.003746; m (ratio - 1) / j^2 = 0.308
+  (M,2,2)        j = 4: mult G 6256, S_16 4200; beta_G/c_16 = 1.489524, beta_G/c_4 = 0.004767; m (ratio - 1) / j^2 = 0.490
+  (M,3,1)        j = 4: mult G 11100, S_16 7140; beta_G/c_16 = 1.554622, beta_G/c_4 = 0.005465; m (ratio - 1) / j^2 = 0.555
+  (M,4)          j = 4: mult G 5372, S_16 3060; beta_G/c_16 = 1.755556, beta_G/c_4 = 0.007454; m (ratio - 1) / j^2 = 0.756
+
+m = 64 blocks of 16 (M = 1024): beta_G / c_16 and beta_G / c_4, exact
+  (M,1)          j = 1: mult G 63, S_16 63; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.247059
+  (M,1,1)        j = 2: mult G 1953, S_16 1953; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.060306
+  (M,2)          j = 2: mult G 2080, S_16 2016; beta_G/c_16 = 1.031746, beta_G/c_4 = 0.063725; m (ratio - 1) / j^2 = 0.508
+  (M,1,1,1)      j = 3: mult G 39711, S_16 39711; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.014540
+  (M,2,1)        j = 3: mult G 87360, S_16 83328; beta_G/c_16 = 1.048387, beta_G/c_4 = 0.015806; m (ratio - 1) / j^2 = 0.344
+  (M,3)          j = 3: mult G 47776, S_16 43680; beta_G/c_16 = 1.093773, beta_G/c_4 = 0.017086; m (ratio - 1) / j^2 = 0.667
+  (M,1,1,1,1)    j = 4: mult G 595665, S_16 595665; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.003462
+  (M,2,1,1)      j = 4: mult G 2031120, S_16 1906128; beta_G/c_16 = 1.065574, beta_G/c_4 = 0.003873; m (ratio - 1) / j^2 = 0.262
+  (M,2,2)        j = 4: mult G 1443520, S_16 1312416; beta_G/c_16 = 1.099895, beta_G/c_4 = 0.004097; m (ratio - 1) / j^2 = 0.400
+  (M,3,1)        j = 4: mult G 2291184, S_16 2031120; beta_G/c_16 = 1.128040, beta_G/c_4 = 0.004301; m (ratio - 1) / j^2 = 0.512
+  (M,4)          j = 4: mult G 855920, S_16 720720; beta_G/c_16 = 1.187590, beta_G/c_4 = 0.004746; m (ratio - 1) / j^2 = 0.750
+
+m = 256 blocks of 16 (M = 4096): beta_G / c_16 and beta_G / c_4, exact
+  (M,1)          j = 1: mult G 255, S_16 255; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.249267
+  (M,1,1)        j = 2: mult G 32385, S_16 32385; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.061951
+  (M,2)          j = 2: mult G 32896, S_16 32640; beta_G/c_16 = 1.007843, beta_G/c_4 = 0.062805; m (ratio - 1) / j^2 = 0.502
+  (M,1,1,1)      j = 3: mult G 2731135, S_16 2731135; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.015351
+  (M,2,1)        j = 3: mult G 5592320, S_16 5527040; beta_G/c_16 = 1.011811, beta_G/c_4 = 0.015671; m (ratio - 1) / j^2 = 0.336
+  (M,3)          j = 3: mult G 2861696, S_16 2796160; beta_G/c_16 = 1.023438, beta_G/c_4 = 0.015991; m (ratio - 1) / j^2 = 0.667
+  (M,1,1,1,1)    j = 4: mult G 172061505, S_16 172061505; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.003793
+  (M,2,1,1)      j = 4: mult G 532668480, S_16 524377920; beta_G/c_16 = 1.015810, beta_G/c_4 = 0.003898; m (ratio - 1) / j^2 = 0.253
+  (M,2,2)        j = 4: mult G 360737536, S_16 352348800; beta_G/c_16 = 1.023808, beta_G/c_4 = 0.003952; m (ratio - 1) / j^2 = 0.381
+  (M,3,1)        j = 4: mult G 549412800, S_16 532668480; beta_G/c_16 = 1.031435, beta_G/c_4 = 0.004005; m (ratio - 1) / j^2 = 0.503
+  (M,4)          j = 4: mult G 188806592, S_16 180352320; beta_G/c_16 = 1.046876, beta_G/c_4 = 0.004113; m (ratio - 1) / j^2 = 0.750
+
+m = 1024 blocks of 16 (M = 16384): beta_G / c_16 and beta_G / c_4, exact
+  (M,1)          j = 1: mult G 1023, S_16 1023; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.249817
+  (M,1,1)        j = 2: mult G 522753, S_16 522753; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.062363
+  (M,2)          j = 2: mult G 524800, S_16 523776; beta_G/c_16 = 1.001955, beta_G/c_4 = 0.062576; m (ratio - 1) / j^2 = 0.500
+  (M,1,1,1)      j = 3: mult G 177910271, S_16 177910271; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.015556
+  (M,2,1)        j = 3: mult G 357913600, S_16 356866048; beta_G/c_16 = 1.002935, beta_G/c_4 = 0.015636; m (ratio - 1) / j^2 = 0.334
+  (M,3)          j = 3: mult G 180005376, S_16 178956800; beta_G/c_16 = 1.005859, beta_G/c_4 = 0.015717; m (ratio - 1) / j^2 = 0.667
+  (M,1,1,1,1)    j = 4: mult G 45367119105, S_16 45367119105; beta_G/c_16 = 1.000000, beta_G/c_4 = 0.003878
+  (M,2,1,1)      j = 4: mult G 137170387200, S_16 136635088128; beta_G/c_16 = 1.003918, beta_G/c_4 = 0.003904; m (ratio - 1) / j^2 = 0.251
+  (M,2,2)        j = 4: mult G 91805363200, S_16 91268491776; beta_G/c_16 = 1.005882, beta_G/c_4 = 0.003918; m (ratio - 1) / j^2 = 0.376
+  (M,3,1)        j = 4: mult G 138243604224, S_16 137170387200; beta_G/c_16 = 1.007824, beta_G/c_4 = 0.003931; m (ratio - 1) / j^2 = 0.501
+  (M,4)          j = 4: mult G 46440339200, S_16 45902419200; beta_G/c_16 = 1.011719, beta_G/c_4 = 0.003958; m (ratio - 1) / j^2 = 0.750
+

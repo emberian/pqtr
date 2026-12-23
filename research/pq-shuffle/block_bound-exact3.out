@@ -1,0 +1,31 @@
+Independent recount of Theorem B2 (block layers on uniform public partitions).
+Least layers with E_tau TV_tau <= 2^-kappa, i.e. E chi2 <= 2^(2 - 2 kappa).
+Exact integer combinatorics; logs of exact integers only; every group raised by 1e-06 bits.
+Shapes with j = 3 enter with the exact factor of the radix pass (Lemma B10, pass3.out).
+
+M = 4096: log2 M! = 43250.0
+  B = 4: m = 1024, digits [4, 4, 4, 4, 4, 4]; c1 = 2^-2.001, c2 = 2^-4.000, c11 = 2^-4.003; 396502 groups; entropy floor 9.21 layers
+    heaviest group: lam_1 = 1424, lam_2 <= 1352, mass 2^25400, c <= 2^-1119.1 (Q), mass/bits 22.70
+    kappa = 40: P_B = 6 + 23 = 29 layers; log2 E chi2 = -78.69 (goal -78); pairs -78.69, j>=3 groups -99.25 (top: lam_1 = 4092, lam_2 <= 2, F), j=3 exact -122.24; with 28: -74.69 [binds: pairs];  U_B = 51
+    kappa = 64: P_B = 6 + 35 = 41 layers; log2 E chi2 = -126.69 (goal -126); pairs -126.69, j>=3 groups -195.30 (top: lam_1 = 4092, lam_2 <= 2, F), j=3 exact -194.23; with 40: -122.69 [binds: pairs];  U_B = 75
+    kappa = 128: P_B = 6 + 67 = 73 layers; log2 E chi2 = -254.70 (goal -254); pairs -254.70, j>=3 groups -451.41 (top: lam_1 = 4092, lam_2 <= 2, F), j=3 exact -386.19; with 72: -250.70 [binds: pairs];  U_B = 139
+  B = 8: m = 512, digits [8, 8, 8, 8]; c1 = 2^-3.002, c2 = 2^-6.002, c11 = 2^-6.007; 396502 groups; entropy floor 5.52 layers
+    heaviest group: lam_1 = 1024, lam_2 <= 1024, mass 2^31996, c <= 2^-2688.7 (F), mass/bits 11.90
+    kappa = 40: P_B = 4 + 16 = 20 layers; log2 E chi2 = -83.44 (goal -78); pairs -83.44, j>=3 groups -111.35 (top: lam_1 = 4092, lam_2 <= 2, F), j=3 exact -129.67; with 19: -77.44 [binds: pairs];  U_B = 34
+    kappa = 64: P_B = 4 + 24 = 28 layers; log2 E chi2 = -131.46 (goal -126); pairs -131.46, j>=3 groups -207.44 (top: lam_1 = 4092, lam_2 <= 2, F), j=3 exact -201.67; with 27: -125.46 [binds: pairs];  U_B = 50
+    kappa = 128: P_B = 4 + 45 = 49 layers; log2 E chi2 = -257.50 (goal -254); pairs -257.50, j>=3 groups -459.65 (top: lam_1 = 4092, lam_2 <= 2, F), j=3 exact -390.65; with 48: -251.49 [binds: pairs];  U_B = 93
+
+M = 1024: log2 M! = 8769.0
+  B = 4: m = 256, digits [4, 4, 4, 4, 4]; c1 = 2^-2.004, c2 = 2^-4.001, c11 = 2^-4.013; 70818 groups; entropy floor 7.47 layers
+    heaviest group: lam_1 = 357, lam_2 <= 339, mass 2^5631, c <= 2^-278.0 (Q), mass/bits 20.26
+    kappa = 40: P_B = 5 + 23 = 28 layers; log2 E chi2 = -81.04 (goal -78); pairs -81.04, j>=3 groups -115.52 (top: lam_1 = 1020, lam_2 <= 2, F), j=3 exact -124.78; with 27: -77.04 [binds: pairs];  U_B = 49
+    kappa = 64: P_B = 5 + 35 = 40 layers; log2 E chi2 = -129.05 (goal -126); pairs -129.05, j>=3 groups -211.64 (top: lam_1 = 1020, lam_2 <= 2, F), j=3 exact -196.71; with 39: -125.05 [binds: pairs];  U_B = 73
+    kappa = 128: P_B = 5 + 67 = 72 layers; log2 E chi2 = -257.10 (goal -254); pairs -257.10, j>=3 groups -467.83 (top: lam_1 = 1020, lam_2 <= 3, F), j=3 exact -388.52; with 71: -253.10 [binds: pairs];  U_B = 137
+
+M = 16384: log2 M! = 205747.2
+  B = 4: m = 4096, digits [4, 4, 4, 4, 4, 4, 4]; c1 = 2^-2.000, c2 = 2^-4.000, c11 = 2^-4.001; 2046666 groups; entropy floor 10.96 layers
+    heaviest group: lam_1 = 5638, lam_2 <= 5330, mass 2^114363, c <= 2^-4540.0 (Q), mass/bits 25.19
+    kappa = 40: P_B = 7 + 25 = 32 layers; log2 E chi2 = -84.42 (goal -78); pairs -84.42, j>=3 groups -99.18 (top: lam_1 = 16380, lam_2 <= 2, F), j=3 exact -131.75; with 31: 863.13 [binds: pairs];  U_B = 53
+    kappa = 64: P_B = 7 + 36 = 43 layers; log2 E chi2 = -128.42 (goal -126); pairs -128.42, j>=3 groups -187.19 (top: lam_1 = 16380, lam_2 <= 2, F), j=3 exact -197.74; with 42: -124.42 [binds: pairs];  U_B = 77
+    kappa = 128: P_B = 7 + 68 = 75 layers; log2 E chi2 = -256.42 (goal -254); pairs -256.42, j>=3 groups -443.22 (top: lam_1 = 16380, lam_2 <= 2, F), j=3 exact -389.74; with 74: -252.42 [binds: pairs];  U_B = 141
+

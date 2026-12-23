@@ -11,6 +11,7 @@ Status of each part:
 - Who has read what. The referee (`REFEREE.md`) read §§1–7 and recomputed the table. The second reader (`SECOND-READER.md`) checked the elementary proof in §9, which the referee wrote, and found nothing to repair. The third reader (`READER-3.md`) traced §9 to published work and repaired Theorem 3; the referee has checked both and applied them here. Corollary 4 in §7.3 (real channels, random-oracle model) was written by the referee and has had no second reader.
 - §7.3 was rewritten on 22 December for the channel the Rust build now uses (the sender encapsulates to the validators' long-term keys; an answer carries a tag). §7.4, on openings that send part of the codeword first, is new on the same day. Both were then refereed once, against the code (`REFEREE-2.md`): Corollary 4 lacked two terms (the binding of the request's Merkle root and the unforgeability of the sender's one-time signature) and has them now; Lemma 9(b) was false for the output opening as first built, because senders could choose their items after the check's coefficients, and the check's hash now covers the earlier openings, in the code and here; the remark on the "Signed tensor densities" preprint in §3.2 misdescribed the quantity that preprint bounds. The repairs have had no reader.
 - §8 says what is new and what is not. §9 is mostly a corollary of published work, and says so.
+- §10 (22 December, later) carries §§1–7 to layers that permute blocks of B positions: Theorem B1 and Lemmas B1–B10 with proofs, Theorem B2 with an independent recount in exact integers (29 layers at M = 4,096, B = 4, for 2^−40, one fewer than the horizon note, by the exact three-item factor of the pass, Lemma B10), Theorem 3′ for block tuples, the sampler of S₄ that the Rust build uses, and the exact values for Lemma W at j ≤ 4 with the reason it does not give 15 layers. Nobody else has read §10.
 
 ## Concordance with the preprint
 
@@ -491,3 +492,154 @@ With R ≥ 150·(log₂M + s) the three parts are at most M^{−148}·2^{−150s
 - Neither part gives an *explicit* network, which is his further question. Two preprints of September 2026 claim one for n a power of two: the butterfly network repeated a constant number of times, depth O(log n), with total variation distance tending to zero (OpenAI, "Optimal-order mixing of the Thorp shuffle", Theorem 1.1: 1600·d shuffles; "Signed tensor densities and diagram budgets for the Thorp shuffle", Corollary 1.2: a fixed number of passes, in ℓ²). They give no rate, where Czumaj asks for n^−c, they are not refereed, and their proofs were not checked here (`PRIOR-ART.md` §3.1).
 - Log-depth public networks for all elements were already known under another distribution, random pairs run in parallel (Mironov, Anari). What was missing is the uniform perfect-matching distribution, which is his.
 - Before any public claim, ask Czumaj, Bernstein and Mironov.
+
+## 10. Blocks of B positions
+
+22 December 2026, written by the lane that built the block step in `research/pq-shuffle-rs`; nobody else has read this section. It replaces the switch of §§1–7 by a layer that permutes the positions of each block of B by a secret uniform permutation, after `docs/horizon/05-block-shuffle.md`, whose lemmas are re-derived here, with one gap of that note closed (Lemma B5's formula, checked at its source) and one count improved (Lemma B10). Numbers: `block_bound.py` (an independent recount, exact integers) [RAN `block_bound.out`, `block_bound-exact3.out`], `pass3.py` [RAN `pass3.out`], `wreath.py` [RAN `wreath.out`].
+
+### 10.1 Setting
+
+M = B·m positions. H_B = S_B^m ≤ S_M preserves each block {0..B−1}, {B..2B−1}, …: the Young subgroup of type (B^m). A *block layer on a uniform public partition* is the round (uniform on H_B, τ) of §1, τ uniform on S_M; it permutes each block of the partition τ(standard blocks) by an independent uniform element of S_B. The *radix-B pass*: write a label in base B with D = log_B M digits; layer k of the pass has as blocks the B labels that agree outside digit k; relabelled by one uniform τ, it is the round (ν_P, τ) with ν_P the law of the product of the D layers. For B = 2 these are the matching layer and the butterfly pass. Schedule P_B is one relabelled radix-B pass and R′ block layers on independent uniform partitions, in any order.
+
+**Theorem B1.** Theorem 1 holds verbatim for these rounds: E_τ χ²_τ = Σ_{λ≠(M)} f_λ²·Π_t β_t(λ), β_t(λ) = ‖ν̂_t(λ)‖²_F/f_λ, and for a law uniform on a subgroup G, β(λ) = dim(ρ_λ^G)/f_λ.
+
+*Proof.* The proof of Theorem 1 uses only that each round is a fixed law conjugated by an independent uniform element of S_M, and the second statement is Remark 2. ∎
+
+### 10.2 The factor of a block layer
+
+**Lemma B1.** For the uniform law on H_B, β(λ) = c_B(λ) := K_{λ,(B^m)}/f_λ, with K_{λ,(B^m)} the number of semistandard tableaux of shape λ in which each of 1, …, m occurs B times; c_B(λ) = 0 for every shape with more than m rows.
+
+*Proof.* As Lemma 2: dim ρ_λ^{H_B} is the multiplicity of ρ_λ in the permutation module on S_M/H_B (Frobenius reciprocity), which is K_{λ,(B^m)} by Young's rule; K_{λ,μ} ≠ 0 only if λ dominates μ, and λ dominates (B^m) exactly when ℓ(λ) ≤ m. ∎
+
+**Lemma B2 (j ≤ 3, exact).** With j = M − λ₁ and B ≥ 3 for the last three rows (for j ≤ 2 any B ≥ 2):
+
+| λ | f_λ | K_{λ,(B^m)} | c_B at M = 4,096, B = 4 |
+|---|---|---|---|
+| (M−1, 1) | M − 1 | m − 1 | 2^−2.001 |
+| (M−2, 2) | M(M−3)/2 | C(m, 2) | 2^−4.000 |
+| (M−2, 1, 1) | (M−1)(M−2)/2 | C(m−1, 2) | 2^−4.003 |
+| (M−3, 3) | M(M−1)(M−5)/6 | (m³ − m)/6 | 2^−5.998 |
+| (M−3, 2, 1) | M(M−2)(M−4)/3 | m(m−1)(m−2)/3 | 2^−6.002 |
+| (M−3, 1, 1, 1) | (M−1)(M−2)(M−3)/6 | C(m−1, 3) | 2^−6.006 |
+
+*Proof.* Count H_B-orbits. S_B is k-transitive on distinct points for k ≤ B, so an H_B-orbit of k distinct labelled positions is the function that sends each to its block: m^k orbits on ordered k-tuples (B ≥ k). On k-subsets the orbit is the multiset of blocks: C(m+k−1, k). On a pair together with a further point: m·C(m+1, 2). The permutation modules decompose by Young's rule (multiplicities as written in `pass3.py`'s docstring): positions 1 + (M−1,1); pairs 1 + (M−1,1) + (M−2,2); ordered pairs 1 + 2(M−1,1) + (M−2,2) + (M−2,1,1); 3-subsets 1 + (M−1,1) + (M−2,2) + (M−3,3); (pair, point) 1 + 2(M−1,1) + 2(M−2,2) + (M−2,1,1) + (M−3,3) + (M−3,2,1); ordered triples 1 + 3(M−1,1) + 3(M−2,2) + 3(M−2,1,1) + (M−3,3) + 2(M−3,2,1) + (M−3,1,1,1). The number of orbits on a module is Σ_λ (multiplicity in it)·K_{λ,(B^m)}; solving the triangular system gives the column. [RAN `pass3.out` §4: equal to Kostka numbers counted by horizontal strips at seven sizes.] ∎
+
+The pair factor m(m−1)/(M(M−3)) is 1/B² to within 1 + O(1/m): 4.000 bits at B = 4, not the 2.6 bits of 1/C(B, 2).
+
+### 10.3 Bounds for every shape
+
+Write λ* = (λ₂, λ₃, …) ⊢ j, a = λ₁, b ≥ λ₂, c(u) = column − row.
+
+**Lemma B3 (first row).** c_B(λ) ≤ min(T_B(m−1, j), HC(j, b))/N(M, j, b), with T_B(m′, j) the coefficient of x^j in (1 + x + ⋯ + x^B)^{m′}, HC(j, b) = Π_{u∈(b^q,s)}(m − 1 + c(u))/j! for j = qb + s, 0 ≤ s < b (zero if (b^q, s) has more than m − 1 rows), and N(M, j, b) the count of Lemma 4.
+
+*Proof.* In a semistandard tableau of shape λ and content (B^m) the B ones fill the start of row 1, so rows 2, 3, … form a semistandard tableau of shape λ* on the letters 2..m with each letter at most B times, and it determines the tableau. So K_{λ,(B^m)} ≤ Σ_β K_{λ*,β} over contents β with β_i ≤ B. First numerator: T_B(m−1, j) such β, each K_{λ*,β} ≤ f_{λ*}. Second: the sum is at most the number of semistandard tableaux of shape λ* on m − 1 letters, f_{λ*}·Π_{u∈λ*}(m − 1 + c(u))/j! (hook-content formula). Among shapes of size j with rows at most b the product is largest at (b^q, s): moving the last cell of the last row to the end of a higher row shorter than b raises its content and keeps the number of rows from growing, and a shape with at most m − 1 rows has every factor positive; if (b^q, s) has more than m − 1 rows, every such shape does and the count is zero. The denominator is Lemma 4's: f_λ ≥ f_{λ*}·N(M, j, b), which used only the shape. ∎
+
+**Lemma B4 (hook content).** c_B(λ) ≤ Π_{u∈λ}(m + c(u))/M!, largest over shapes with λ₁ = a and later rows at most b at (a, b, …, b, s); zero if that shape has more than m rows.
+
+*Proof.* K_{λ,(B^m)} is at most the number of semistandard tableaux of shape λ on m letters, f_λ·Π(m + c(u))/M!; the extremal shape as in Lemma B3, with row 1 held at a. ∎
+
+**Lemma B5 (sequential).** Let λ₁ ≤ a and λ_i ≤ b for i ≥ 2. Then
+
+    c_B(λ) ≤ Π_{n′ ∈ {M, M−B, M−2B, …}, n′ > a} min(1, h_B(a, b, …, b, s)/(n′)_B),
+
+with (a, b, …, b, s) ⊢ n′ (rows of b after the first, then the rest s < b), h_B the complete homogeneous symmetric polynomial of degree B in the row lengths and (n′)_B = n′(n′−1)⋯(n′−B+1).
+
+*Proof.* Let D_k be the number of standard tableaux of shape λ with no descent inside the first k blocks of B consecutive entries; D₀ = f_λ, D_m = K_{λ,(B^m)} (standardisation). A tableau counted by D_k is a tableau of a shape ν ⊢ kB with that property, of which there are K_{ν,(B^k)}, and a standard filling of λ/ν; whether block k + 1 has a descent depends only on the B smallest entries of the filling, which must form a horizontal strip filled from left to right. So with n′ = M − kB,
+
+    D_{k+1} = Σ_ν K_{ν,(B^k)}·⟨s_{λ/ν}, h_B h_1^{n′−B}⟩ = Σ_ν K_{ν,(B^k)} Σ_κ c^λ_{νκ} K_{κ,(B,1^{n′−B})},
+
+and D_k is the same sum with f_κ in place of the last factor (Littlewood–Richardson). Hence D_{k+1}/D_k ≤ max p_B(κ) over κ ⊆ λ of size n′ with c^λ_{νκ} ≠ 0, where p_B(κ) = K_{κ,(B,1^{n′−B})}/f_κ = f^{κ/(B)}/f^κ, the share of standard tableaux of κ with 1, …, B in row 1.
+
+*The formula.* Okounkov and Olshanski, "Shifted Schur functions" (St. Petersburg Math. J. 9 (1998); arXiv q-alg/9605042), Theorem 8.1, equation (8.3): for μ ⊢ k ⊆ λ ⊢ l, dim λ/μ / dim λ = s*_μ(λ)/(l ↓ k), with (l ↓ k) = l(l−1)⋯(l−k+1); and Theorem 11.1 with (0.18): s*_μ(x) = Σ_T Π_{α∈μ}(x_{T(α)} − c(α)) over reverse tableaux T of shape μ (entries weakly decreasing along rows, strictly down columns). [READ: the PDF of arXiv q-alg/9605042, §0 II and V, §8 and §11, on 22 December 2026; the note had written them from memory.] For μ = (B), the cells have contents 0, …, B − 1 and a reverse tableau is i_1 ≥ i_2 ≥ ⋯ ≥ i_B, so
+
+    p_B(κ) = h*_B(κ)/(n′)_B,     h*_B(κ) = Σ_{i_1≥⋯≥i_B} Π_{s=1}^{B} (κ_{i_s} − s + 1).
+
+*Every non-zero term has all factors positive and each at most κ_{i_s}.* Along a term, g(s) = κ_{i_s} − s + 1 falls by at least 1 from s to s + 1 (κ_{i_{s+1}} ≥ κ_{i_s} since i_{s+1} ≤ i_s), and g(1) = κ_{i_1} ≥ 0; so if some g(s) < 0, the sequence passes through 0 before it, and the term vanishes; and g(s) ≤ κ_{i_s}. So p_B(κ) ≤ h_B(κ)/(n′)_B.
+
+*Majorisation.* B!·h_B(x) = E(Σ x_i ε_i)^B for independent standard exponentials ε_i (expand: E ε^k = k!), a symmetric convex function on x ≥ 0, hence Schur-convex. Every κ with κ₁ ≤ a, κ_i ≤ b (i ≥ 2) and |κ| = n′ > a is majorised by (a, b, …, b, s): its partial sums are at most min(n′, a + (i−1)b). For n′ ≤ a the single row is allowed and the factor is 1. ∎
+
+**Lemma B6.** If B′ divides B, c_B(λ) ≤ c_{B′}(λ); for even B every bound of §3.1 on c₂ holds for c_B. *Proof.* H_{B′} ≤ H_B, so invariants of H_B are invariants of H_{B′}. ∎
+
+**Lemma B7.** Σ_λ f_λ K_{λ,(B^m)} = X_B := M!/(B!)^m, so f_λ² c_B(λ)^r ≤ X_B·c_B(λ)^{r−1}, and a set g of shapes with c_B ≤ Φ on it contributes at most min(mass(g)·Φ^r, |g|·X_B·Φ^{r−1}). *Proof.* The sum is the dimension of the permutation module on S_M/H_B. ∎
+
+### 10.4 The radix pass
+
+**Lemma B8.** For the pass, b_λ := β(λ): b_{(M−1,1)} = b_{(M−2,1,1)} = 0 and f_{(M−2,2)}·b_{(M−2,2)} = (D − 1)/M, whatever the digit sizes.
+
+*Proof.* One item: layer k replaces digit k of its label by a uniform digit, so the final position is uniform. Two items at x ≠ y, h the highest digit in which they differ, P_h = B₁⋯B_{h−1}: in layers k < h they are in different blocks (digit h differs), and their digits k become independent and uniform; in layer h they share a block exactly when their lower digits, by now uniform and independent and not touched again, agree (probability 1/P_h), and then digit h becomes a uniform ordered pair of distinct digits, else two independent uniform digits; in layers k > h they would share a block only if they agreed everywhere else, which distinct positions do not. The final ordered pair therefore has all digits other than h independent and uniform, and digit h uniform on distinct ordered pairs when the final lower digits agree and uniform on all pairs otherwise. Its collision sum is M^{−2}·(1 + 1/(P_h(B_h − 1))), and there are M(B_h − 1)P_h ordered pairs with highest differing digit h, so the squared Frobenius norm of the kernel on ordered pairs is M^{−1}Σ_h((B_h − 1)P_h + 1) = (M − 1 + D)/M; the same on unordered pairs (the kernel is symmetric). With the decompositions of Lemma B2 and b_{(M−1,1)} = 0, f₂b₂ = (D−1)/M and f₁₁b₁₁ = 0. [RAN `pass3.out` §1, for five digit lists.] ∎
+
+**Lemma B9.** b_λ ≤ min_k c_{B_k}(λ). *Proof.* ν̂_P(λ) is the product of the D projectors onto the invariants of the layers' Young subgroups, so ‖ν̂_P(λ)‖²_F is at most the rank of any one of them. ∎
+
+**Lemma B10 (three items, exact at the sizes used).** For the pass with all digits equal to B ∈ {3, 4, 8, 16} and the digit counts D below,
+
+    f_{(M−3,3)}·b_{(M−3,3)} = 2D(D−1)/M²,   f_{(M−3,2,1)}·b_{(M−3,2,1)} = (D−1)(D−2)/(2M²),   b_{(M−3,1,1,1)} = 0,
+
+for (B, D) = (3, 2..5), (4, 2..7), (8, 2..4), (16, 3). (For B = 2 the same computation gives 2D(D−3)/M² and (D−1)(D−2)/(2M²), the referee's fitted values in §5 item 2, now exact for D = 3, 4, 5.)
+
+*Proof.* By the argument of Lemma B8, Σ_{target} Q(source, target)² is the probability that two independent runs of the pass from the same source end equal, and for an unordered module with relabellings R of the items it is the average over ρ ∈ R of the probability that run B's item i ends where run A's item ρ(i) does. Digit k of every item is set in layer k and never touched again; given the partition of the items into layer-k blocks, the new digits are uniform and injective within each block and independent across blocks; and the block partition of layer k is (agreement of the digits below k, set by the run) ∧ (agreement of the source's digits above k). The probability that the two runs agree on digit k with equality pattern ε among run A's items is (B)_{|ε|}/(Π_{C∈π_A}(B)_{|C|}·Π_{C∈π_B}(B)_{|C|}) when ε separates the blocks of π_A and ρ^{−1}(ε) those of π_B, and zero otherwise. Summing over sources is summing over the digit-equality patterns σ_k of the source, each weighted by (B)_{|σ_k|}, under the condition that the patterns separate the items. So each norm is a finite sum, computed exactly in rationals by a dynamic programme over the layers with state (pattern of run A below k, pattern of run B below k, pattern of the source above k − 1) [RAN `pass3.py`, `collision_sum`]. The three norms (3-subsets, (pair, point), ordered triples) and Young's rule give f₃b₃, f₂₁b₂₁ and f₁₁₁b₁₁₁ as in Lemma B2's proof, with b_{(M−1,1)} = b_{(M−2,1,1)} = 0 and f₂b₂ from Lemma B8. The programme agrees with Lemma B8 on two items and, to 10^−14, with the Markov chain on ordered triples multiplied out layer by layer for nine digit lists up to M = 16 (`pass3.out` §§1–2); its values at the listed sizes are in §§3 and 5 of `pass3.out`. ∎
+
+The closed forms hold at every size computed; a proof for all D is not written. What the lemma does: the j = 3 part of E χ² after the pass and R′ layers is f₃b₃c₃^{R′} + f₂₁b₂₁c₂₁^{R′}, which at M = 4,096, B = 4 is about M·2D(D−1)/6·2^{−6R′}, against f²c^{R′+1} ≈ (M⁶/36)·2^{−6(R′+1)} by Lemma B9: it removes the one layer by which j = 3 bound the note's count.
+
+### 10.5 The bound
+
+Group the shapes with j ≥ 3 by a = λ₁ and λ₂ in intervals (b_{i−1}, b_i] (every value up to 40, then ratio 1.05). For a group, mass(g) is Lemma 8's bound and Φ_B(g) the least of Lemmas B3, B4, B5, and for even B Lemma B3 at block size 2 and Lemma 5 (by Lemma B6), all at b = b_i (each bound is non-decreasing in b). G_B(r) = Σ_g min(mass(g)Φ_B(g)^r, p(j)·X_B·Φ_B(g)^{r−1}), p(j) ≤ e^{π√(2j/3)}.
+
+**Theorem B2.** (a) R block layers on uniform partitions: E_τ χ²_τ = Σ_{λ≠(M)} f_λ² c_B(λ)^R ≤ (M−1)²c₁^R + f₂²c₂^R + f₁₁²c₁₁^R + G_B(R).
+
+(b) Schedule P_B, a digit of the pass equal to B: E_τ χ²_τ = Σ f_λ² b_λ c_B(λ)^{R′} ≤ ((M−3)(D−1)/2)·c₂^{R′} + G_B(R′ + 1); and with Lemma B10, where it applies, ≤ ((M−3)(D−1)/2)·c₂^{R′} + Σ_{j(λ)=3} f_λ² b_λ c_B(λ)^{R′} + G′_B(R′ + 1), G′ the sum over j ≥ 4.
+
+In all cases E_τ TV_τ ≤ ½·√(E_τ χ²_τ), for inputs that are any function of the schedule.
+
+*Proof.* Theorem B1 with Lemma B1; Lemma B2 for j ≤ 2 (and j = 3 in the second form); Lemma B8 for the pass on j ≤ 2; Lemma B9 or B10 for j ≥ 3; Lemmas B3–B7 group by group. ∎
+
+**Corollary (computed).** Least layers with E_τ TV_τ ≤ 2^−κ. `block_bound.py` evaluates every bound from exact integers (factorials, binomials, T_B, h_B and falling factorials as integers; logarithms of exact integers only; each group raised by 10^−6 bits against rounding) and does not share code with the note's script.
+
+| M | B | P_B, κ = 40 / 64 / 128 | with Lemma B10 | binds at 40 | U_B, κ = 40 / 64 / 128 |
+|---|---|---|---|---|---|
+| 4,096 | 2 | 61 / 83 / 147 (the manuscript's) | — | j = 3 | 102 / 150 / 278 |
+| 4,096 | 4 | 30 / 41 / 73 | **29** / 41 / 73 | pairs | 51 / 75 / 139 |
+| 4,096 | 8 | 20 / 28 / 49 | 20 / 28 / 49 | pairs | 34 / 50 / 93 |
+| 4,096 | 16 | 15 / 21 / 37 | — | pairs | 26 / 38 / 70 |
+| 1,024 | 4 | 28 / 40 / 72 | 28 / 40 / 72 | pairs | 49 / 73 / 137 |
+
+The second column is filled from `block_bound.out` when that run ends; the third is `block_bound-exact3.out`. At M = 4,096 and B = 4 with 29 layers the bound is 2^−78.69 on E χ² (pairs 2^−78.69, the j ≥ 4 groups 2^−99.3, j = 3 exact 2^−122.2), so E TV ≤ 2^−40.35; 28 layers give 2^−74.69. Pairs are exact and non-negative, so 29 is the floor of this method for this schedule at κ = 40.
+
+### 10.6 The protocol
+
+**The block step.** A block holds degree-t sharings [x₀], …, [x_{B−1}] of items in F^ℓ. Preprocessing supplies, for this block and layer only, sharings of the entries Q_ik (i < B − 1, k ≥ 1) of a permutation matrix Q, of masks v₁, …, v_{B−1} ∈ F^ℓ, and of w_i = Σ_{k≥1} Q_ik v_k (i < B − 1). The validators open e_k = x_k − x₀ − v_k (k = 1..B−1), all blocks of the layer in one batched opening, and set
+
+    [y_i] = [x₀] + Σ_{k≥1} e_k·[Q_ik] + [w_i]   (i < B − 1),     [y_{B−1}] = Σ_k [x_k] − Σ_{i<B−1} [y_i].
+
+*Correctness.* Rows of Q sum to 1, so Σ_k Q_ik x_k = x₀ + Σ_{k≥1} Q_ik(x_k − x₀) = x₀ + Σ_{k≥1} Q_ik(e_k + v_k), which is the first line. Columns sum to 1, so Σ_i y_i = Σ_k x_k, which is the second. All operations are linear in the shares with public coefficients, so the results are degree-t sharings of y = Qx. For B = 2 and Q = [[1−s, s], [s, 1−s]] this is the switch: e = x₁ − x₀ − v, [y₀] = [x₀] + e[s] + [sv]. [RAN Rust: `blocks_of_four_give_their_permutation_whatever_t_validators_do` compares the output with the permutation read back from the stock, under six behaviours of two corrupt validators of seven or eight and all three ways of opening.]
+
+**Theorem 3′ (Theorem 3 for blocks).** Replace in §7.1 the switch tuples of F_prep by block tuples (Q uniform on permutation matrices of size B, v uniform, w = Qv; corrupt validators choose their shares) and schedule P by P_B. Then the statement of Theorem 3, items 1–6, holds with ε = ½·√(E χ²) of Theorem B2(b), against the same adversary (unbounded, rushing, adaptive, t < n/3 over all time, no erasure); and Lemma 9 holds for the openings of the block step.
+
+*Proof.* The proof of Theorem 3 uses four facts about a layer, each of which holds here.
+1. *Each opened value is uniform and independent of everything else.* (e₁, …, e_{B−1}) of a block is (x_k − x₀)_k minus (v_k)_k, and the v_k are uniform in F^ℓ, independent, used once and never opened. So the B − 1 vectors are jointly uniform, whatever the items, including items that the adversary chose as any function of the schedule.
+2. *Each opened polynomial is a public linear combination of F_prep sharings and constants*, with coefficients that are earlier opened values, the posts c_i and τ: [x_k] is such a combination by induction (true for the inputs, [c_i − r_i]); [e_k] = [x_k] − [x₀] − [v_k]; [y_i] adds e_k·[Q_ik] and [w_i]. So, as in the proof of Theorem 3, every opened polynomial is determined by the shares at any t-set T ⊇ C and its own constant, and the law of (shares at T, opened values, c_i) does not depend on the inputs or on Q. The view is therefore a function of that, of y and of the corrupt senders' inputs.
+3. *Correctness by induction over the layers*: above.
+4. *Adaptive corruption without erasure*: the online phase draws no private randomness; a newly corrupted validator's shares (of all F_prep sharings, the entries of every Q included) are sampled uniformly from the solutions of the linear system that the opened polynomials impose at its point, consistent because the view so far has the law of a real one.
+The hybrid step is unchanged: y = π_τ(x) with π_τ ~ P_τ, the law of the block network given τ, and the distance is E_τ‖P_τ − U‖ ≤ ε by Theorem B2(b). Lemma 9's proof uses only that an opening does not know what its values are for, and, in case 2 of (b), that the first layer's opened values are uniform given everything before the close; fact 1 gives that for e_k as for e. The rule that a validator never computes on a candidate it has not accepted matters as before: a wrong e_k enters the next sharings multiplied by [Q_ik]. ∎
+
+[RAN Rust: `t_validators_view_is_the_same_for_every_coin_vector` checks fact 2 exactly at four items, including one block of four over all 24 permutations at n = 4, t = 1 and n = 7, t = 2, all 576 pairs over two layers, items of two elements, and systematic openings, through the protocol's own preprocessing and online code: for every corrupt set and every choice there is a bijection of the honest randomness that turns the stock's permutations into the chosen ones and leaves the joint view of the t validators byte for byte the same.]
+
+**What each opened value tells an adversary who chooses its own items.** Online: the e_k (fact 1: nothing, whatever the items are and whenever they were chosen); the opened polynomials (fact 2: nothing beyond the values); the check of a systematic opening (Lemma 9: its hash covers what was accepted before); the output list (what F_shuffle gives). In preprocessing, before any item exists: the coins' a = r² + r (uniform), the sampler's determinants and masked products and the products' masked values (below). A block offers no handle that a switch did not.
+
+**The sampler for B = 4 (built).** S₄ is AGL(2, 2): the 24 maps x ↦ Ax + c of GF(2)², A ∈ GL(2, 2) (6 matrices), c ∈ GF(2)² (4 vectors), act faithfully on the 4 points, hence are all of S₄. Label position i of a block by the vector (i mod 2, ⌊i/2⌋). A *candidate* is six uniform coins (c₁, c₂, a₁₁, a₁₂, a₂₁, a₂₂), A = (a₁ a₂) by columns. Over a field of characteristic 2, sums of bits are their exclusive or, so the images y(x) = Ax + c of x = 0, 1, 2 are pairs of bits *linear* in the coin sharings: y(0) = c, y(1) = a₁ + c, y(2) = a₂ + c. Row x of Q is the indicator of y(x) = (u, w): [y = (1,0)] = u + uw, [y = (0,1)] = w + uw, [y = (1,1)] = uw, so each row needs the one product p_x = u_x w_x; row 3 and column 0 follow from the row and column sums. In one round of openings (rounds 4 and 5), for every candidate:
+- the determinant δ = a₁₁a₂₂ + a₁₂a₂₁ is opened as the word [a₁₁][a₂₂] + [a₁₂][a₂₁] + [ω]_{2t} + [ω]_t of a pair (ω at degrees t and 2t): a degree-2t sharing of δ whose coefficients of degree 1 to 2t are those of [ω]_{2t} plus fixed ones, hence uniform: the opening shows δ and nothing else;
+- the three products are opened masked, z_x = p_x + ω_x, and [p_x] = z_x − [ω_x]_t.
+The first candidates with δ = 1, one per block in order, are kept. *Uniformity.* Given δ = 1, (A, c) is uniform on GL(2,2) × GF(2)², so the kept candidate's permutation is uniform on S₄, and kept candidates are independent of each other and of every opened value of other candidates. The opened δ of a kept candidate is 1 and its z_x are uniform; so the opened values of the sampler are a function of which candidates are invertible, which is independent of the kept permutations. *Rejection is unavoidable for an exact sampler from uniform field elements over GF(2^w):* every probability such a procedure produces without rejection is a multiple of 2^{−N} for some N, and 1/24 is not. *Count.* Enough candidates K are drawn that fewer than one invertible per block occurs with probability at most 2^−40: the number kept is Binomial(K, 3/8), and Chernoff's bound P[X < n] ≤ exp(−(μ − n)²/(2μ)), μ = 3K/8, is at most 2^−40 when (3K − 8n)² ≥ 1331·K, which the build checks in integers (`Params::candidates`; at 30,720 blocks K = 85,476, 4.3 % above 8n/3). Otherwise the attempt is repeated with fresh seeds and nobody is blamed (`Stop::Short`), which no adversary can cause: the coins are uniform whatever corrupt dealers deal, and a lie about a determinant fails the check. [RAN Rust: `prep_permutations_of_four_are_uniform` (2,400 blocks, χ² over the 24 permutations below the 1 − 10^−6 point), `prep_draws_enough_candidates` (the exact binomial tail at six sizes), `prep_short_attempts_blame_nobody`.]
+
+*The products and the check.* Then w_i = Σ_{k≥1} Q_ik v_k is an inner product of degree-t sharings, one degree-2t word per element and row, opened masked by a pair (rounds 6 and 7): (B − 1)ℓ words per block. The preprocessing check (rounds 8 and 9, `prep.rs`) combines every opened word, the determinants' included, with coefficients drawn after the reveal; a published value that differs from the word's constant fails it except with probability 2^−133 per challenge, and the dispute names the publisher. Nothing computed from a published value is used before the check passes. Depth: two product levels, since Q's entries are products of bits that are linear in the coins and w multiplies Q by v. Nine rounds of preprocessing against seven. [RAN Rust: `prep_samples_permutation_matrices_of_four` checks that every block's matrix is a permutation matrix and w = Qv at n = 7 and 8, and that a wrong determinant, a wrong share, silence or a short message in the sampler's rounds names its author.]
+
+*What remains of §7.5 here.* The preprocessing is argued for a static adversary, as before; its composition with the online phase is asserted, not proved.
+
+### 10.7 Blocks of 16 from five affine samples (Lemma W)
+
+Let G = S₄ ≀ S₄ act on a block of 16 (four sub-blocks of four), |G| = 24⁵, and let a layer be uniform on G^m. Theorem B1 gives β_G(λ) = mult_λ/f_λ, mult_λ the multiplicity of ρ_λ in the permutation module on the cosets of G^m. The note conjectured (Lemma W): β_G(λ) ≤ (1 + C·j²/m)·c₁₆(λ) for j ≤ J₀ ≈ 12, and claimed that with β_G ≤ c₄ for the other shapes this gives 15 to 17 layers.
+
+**Exact values for j ≤ 4** [RAN `wreath.out`]. The G^m-orbits on a Young module M^{(M−j, μ*)} are, block by block, the G-orbits of what each block holds, so their number is the coefficient of x^{μ*} in (Σ_c O_G(c)x^c)^m with O_G(c) the number of G-orbits on coloured configurations of one block (computed by closing all of them under generators of G); Young's rule then gives the twelve multiplicities with j ≤ 4 by a unitriangular system. The same programme with S₁₆ reproduces Lemma B2's values. At m = 256 (M = 4,096) the ratios β_G/c₁₆ are 1 for (M−1,1), (M−2,1,1), (M−3,1,1,1), (M−4,1,1,1,1); 1 + 2/(m − 1) for (M−2,2); and for the others m(ratio − 1)/j² is at most 0.75 (at (M−4,4)), the same at m = 16, 64 and 1,024. So Lemma W holds for j ≤ 4 with C = 1.
+
+**Lemma W does not give 15 layers.** The shapes that bind the count at B = 4 are not the short ones: they are the bulk, first row near 0.35·M with a second row almost as long (at M = 4,096 the heaviest group has λ₁ = 1,424, λ₂ ≤ 1,352, j ≈ 2,672, mass 2^25,400 and c₄ ≤ 2^−1,119 by Lemma B5). With β_G ≤ c₄ there, that group alone needs r with 25,400 − 1,119·r < −78, r ≥ 23, so the pass and at least 23 layers, about 26, whatever Lemma W says for j ≤ 12. For 15 layers (r = 16 with the pass) the factor of that group would have to be at most 2^−1,588: between c₄'s bound and c₁₆'s (2^−3,451). The comparison β_G ≤ c₄ cannot be improved through Young subgroups: a Young subgroup inside G preserves the sub-block system, so it lies in S₄⁴. A bound on β_G for shapes with long first and second rows needs an argument about the wreath product itself, which this section does not have.
+
+So with the present lemmas the five-sample sampler proves about 26 layers, three fewer than B = 4 at more bytes per layer, and the 15-layer count at B = 16 needs an exact sampler of S₁₆.

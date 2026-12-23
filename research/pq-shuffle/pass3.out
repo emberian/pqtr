@@ -1,0 +1,76 @@
+Radix pass on three items: exact factors for the shapes with j = 3 (Lemma B10).
+
+1. Two items against Lemma B8: sum over ordered pairs of the collision
+   probability equals (M - 1 + D)/M.
+   digits [2, 2, 2]: 5/4 = (M - 1 + D)/M: True
+   digits [4, 4, 4, 4, 4, 4]: 4101/4096 = (M - 1 + D)/M: True
+   digits [16, 16, 16]: 2049/2048 = (M - 1 + D)/M: True
+   digits [3, 5, 2]: 16/15 = (M - 1 + D)/M: True
+   digits [32, 32, 4]: 2049/2048 = (M - 1 + D)/M: True
+
+2. Against the Markov chain on ordered triples, multiplied layer by layer in
+   float64 (relative difference of the three norms):
+   digits [2, 2, 2]: 3-subsets 5/4, (pair, point) 97/64, ordered 57/32; largest relative difference 0.0e+00
+   digits [4, 2]: 3-subsets 9/8, (pair, point) 5/4, ordered 11/8; largest relative difference 4.8e-16
+   digits [2, 4]: 3-subsets 9/8, (pair, point) 5/4, ordered 11/8; largest relative difference 3.6e-16
+   digits [3, 2]: 3-subsets 7/6, (pair, point) 4/3, ordered 3/2; largest relative difference 3.8e-16
+   digits [2, 3]: 3-subsets 7/6, (pair, point) 4/3, ordered 3/2; largest relative difference 0.0e+00
+   digits [3, 3]: 3-subsets 94/81, (pair, point) 103/81, ordered 112/81; largest relative difference 3.5e-16
+   digits [4, 4]: 3-subsets 69/64, (pair, point) 73/64, ordered 77/64; largest relative difference 5.8e-15
+   digits [2, 2, 2, 2]: 3-subsets 39/32, (pair, point) 363/256, ordered 207/128; largest relative difference 0.0e+00
+   digits [3, 4]: 3-subsets 10/9, (pair, point) 43/36, ordered 23/18; largest relative difference 1.8e-15
+
+3. Exact factors at the sizes of the build. b from the pass, c_B by orbit
+   counts; the j = 3 part of E chi2 after the pass and R' uniform block layers
+   is sum f^2 b c^R'; Lemma B9 replaced it by sum f^2 c^(R'+1).
+   M = 64, B = 4, digits [4, 4, 4]:
+     (M-3,3)      f b = 3/1024 (= 0.00292969); b / c_B = 4.308e-06; c_B = 85/4956 = 2^-5.866
+     (M-3,2,1)    f b = 1/4096 (= 0.000244141); b / c_B = 2.180e-07; c_B = 7/496 = 2^-6.147
+     (M-3,1,1,1)  f b = 0 (= 0); b / c_B = 0.000e+00; c_B = 65/5673 = 2^-6.448
+   M = 1024, B = 4, digits [4, 4, 4, 4, 4]:
+     (M-3,3)      f b = 5/131072 (= 3.8147e-05); b / c_B = 1.364e-11; c_B = 21845/1389916 = 2^-5.992
+     (M-3,2,1)    f b = 3/524288 (= 5.72205e-06); b / c_B = 1.035e-12; c_B = 127/8176 = 2^-6.008
+     (M-3,1,1,1)  f b = 0 (= 0); b / c_B = 0.000e+00; c_B = 248285/16173661 = 2^-6.026
+   M = 4096, B = 4, digits [4, 4, 4, 4, 4, 4]:
+     (M-3,3)      f b = 15/4194304 (= 3.57628e-06); b / c_B = 1.998e-14; c_B = 69905/4467372 = 2^-5.998
+     (M-3,2,1)    f b = 5/8388608 (= 5.96046e-07); b / c_B = 1.670e-15; c_B = 511/32752 = 2^-6.002
+     (M-3,1,1,1)  f b = 0 (= 0); b / c_B = 0.000e+00; c_B = 25415753/1633782345 = 2^-6.006
+   M = 4096, B = 8, digits [8, 8, 8, 8]:
+     (M-3,3)      f b = 3/2097152 (= 1.43051e-06); b / c_B = 6.395e-14; c_B = 4161/2127320 = 2^-8.998
+     (M-3,2,1)    f b = 3/16777216 (= 1.78814e-07); b / c_B = 4.020e-15; c_B = 43435/22336864 = 2^-9.006
+     (M-3,1,1,1)  f b = 0 (= 0); b / c_B = 0.000e+00; c_B = 631669/326756469 = 2^-9.015
+   M = 4096, B = 16, digits [16, 16, 16]:
+     (M-3,3)      f b = 3/4194304 (= 7.15256e-07); b / c_B = 2.558e-13; c_B = 4369/17869488 = 2^-11.998
+     (M-3,2,1)    f b = 1/16777216 (= 5.96046e-08); b / c_B = 1.078e-14; c_B = 10795/44673728 = 2^-12.015
+     (M-3,1,1,1)  f b = 0 (= 0); b / c_B = 0.000e+00; c_B = 23749/99447621 = 2^-12.032
+   M = 16384, B = 4, digits [4, 4, 4, 4, 4, 4, 4]:
+     (M-3,3)      f b = 21/67108864 (= 3.12924e-07); b / c_B = 2.732e-17; c_B = 5592405/357782876 = 2^-5.999
+     (M-3,2,1)    f b = 15/268435456 (= 5.58794e-08); b / c_B = 2.441e-18; c_B = 2047/131056 = 2^-6.001
+     (M-3,1,1,1)  f b = 0 (= 0); b / c_B = 0.000e+00; c_B = 11436476415/732739346431 = 2^-6.002
+
+4. c_B for j = 3 by orbit counts, against Kostka numbers K_{lambda,(B^m)}
+   counted by adding horizontal strips, and the hook-length dimension:
+   M = 12, B = 3: equal
+   M = 12, B = 4: equal
+   M = 16, B = 4: equal
+   M = 18, B = 3: equal
+   M = 20, B = 4: equal
+   M = 24, B = 4: equal
+   M = 24, B = 6: equal
+
+5. A closed form, fitted on all-equal digits B^D and checked on others:
+   f3 b3, f21 b21, f111 b111 times M^2, for digits [B]*D:
+   B = 2, D = 3: 0, 1, 0
+   B = 2, D = 4: 8, 3, 0
+   B = 2, D = 5: 20, 6, 0
+   B = 3, D = 2: 4, 0, 0
+   B = 3, D = 3: 12, 1, 0
+   B = 3, D = 4: 24, 3, 0
+   B = 3, D = 5: 40, 6, 0
+   B = 4, D = 2: 4, 0, 0
+   B = 4, D = 3: 12, 1, 0
+   B = 4, D = 4: 24, 3, 0
+   B = 4, D = 5: 40, 6, 0
+   B = 8, D = 2: 4, 0, 0
+   B = 8, D = 3: 12, 1, 0
+   B = 8, D = 4: 24, 3, 0
