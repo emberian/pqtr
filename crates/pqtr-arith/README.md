@@ -16,6 +16,8 @@ dependencies at all (`Cargo.toml`).
   These are the random projections of verifiable short secret sharing.
 - `src/gf16.rs`: GF(2^16) for Shamir sharing: a public factor times secret elements, sums of secret
   rows under public weights, Lagrange weights and evaluation at many points (`docs/perf/GF16.md`).
+- `src/gf2m.rs`: the small fields GF(2^m), 4 ≤ m ≤ 11, as an `rs::Field`, with Horner evaluation:
+  the Reed–Solomon index maps of `pqtr-sched` (`CodeIndex`) and of `research/srpw`'s challenge.
 - `src/linear2.rs`: a public GF(2)-linear map on slices of bytes or 16-bit words, the kernel of
   every binary field.
 - `src/rs.rs`: the positions at which a Reed-Solomon word differs from the codeword within the
@@ -33,7 +35,8 @@ dependencies at all (`Cargo.toml`).
 No paper draws on this crate.
 
 Who calls it: `pqtr-c1` and `pqtr-tske` for transforms and projections; `pqtr-sched`,
-`research/ef-mempool-a` and `research/srpw` for GF(2^16); `research/sampled-dealing` (`sparse`) for
+`research/ef-mempool-a` and `research/srpw` for GF(2^16); `pqtr-sched` and `research/srpw` for
+GF(2^m); `research/sampled-dealing` (`sparse`) for
 error location; `pqtr-bench` for all of it. `pqtr-mpc` has its own transform, sharing and decoder,
 and four more crates their own decoders; `docs/perf/ROUND2.md` lists what is to move.
 

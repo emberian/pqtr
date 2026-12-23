@@ -400,6 +400,15 @@ fn votes(c: &mut Criterion) {
             });
         }
     }
+    // The signature a one-time vote would replace, on the same core:
+    // ML-DSA-65 from pqtr-core.
+    let (vk, sk) = pqtr_core::sig::keygen(&[5; 32]);
+    let sig = sk.sign(b"vote", &digest);
+    assert!(vk.verify(b"vote", &digest, &sig));
+    println!("ml-dsa-65 signature={}", sig.len());
+    g.bench_function("verify/ml-dsa-65", |b| {
+        b.iter(|| assert!(vk.verify(b"vote", black_box(&digest), &sig)))
+    });
     // A digest-free vote is a seed and a path: one hash and the path.
     let layout = Layout {
         chain_id: 1,

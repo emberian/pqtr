@@ -27,6 +27,14 @@ Beyond plain release the crate provides:
   `TicketRelease`): a key per reserved ticket in place of a key per tag,
   so that an order sealed for a block and left out of it stays sealed, also
   after every member is corrupted (see "Ticketed lanes").
+* code-indexed slot lanes (`CodeIndex`, `Roster::indexed`,
+  `Master::release_indexed`): each member's key for a block is the symbol
+  of a Reed–Solomon codeword of the block hash at its position, so two
+  blocks of one slot share at most k − 1 members' keys (see "Code-indexed
+  slot lanes");
+* one-time votes on the same tree (`Voter`, `VoteRecord`, `DoubleVote`),
+  erased when used, at each decided height and at the handover (see
+  "One-time votes").
 
 ```rust
 use pqtr_sched::{Access, Error, Formula, Master, Roster, Slot, Tag};
@@ -657,6 +665,62 @@ corrected away and the result is that of the original, and more of them
 spoil the batch like any inconsistent sharing. Orders carry no sender
 identity, so the trader's remedy is to seal again.
 
+## Code-indexed slot lanes
+
+A slot lane with a ticket space of 2^m keys (`Master::commit_ticketed`) can
+be read through a Reed–Solomon index (`CodeIndex`): member i of the
+committee uses, for a block hash `id`, the leaf P_id(α_i), where P_id has
+the 256 bits of `id` as its k = ⌈256/m⌉ coefficients over GF(2^m) and α_i
+is the field element i. GF(2^8) (k = 32) serves up to 256 members, GF(2^9)
+(k = 29) up to 512, GF(2^11) (k = 24) up to 2,048. Two different block hashes
+share the leaf of at most k − 1 members, whatever they are, because their
+difference is a nonzero polynomial of degree below k. A sender seals to
+each member's own leaf (`Roster::indexed`, `Access::indexed_threshold`;
+the header names the roster `RosterName::Indexed`). A member that holds a
+block of the slot as decided releases its one leaf and erases the slot
+(`Master::release_indexed`), so a proposer that signs two blocks for the
+slot gets, for the block that lost, the keys of at most f corrupt members
+and k − 1 honest ones: the twin stays closed for every threshold
+t ≥ f + k (74 at N = 128, f = 42), with no rule about equivocation and no
+assumption beyond the block hash. If honest members release for r
+different blocks of the slot the count is f + r·(k − 1); that needs the
+confirmation rule to fail. Two leaves of one indexed slot from one member
+are evidence (`IndexedEquivocation`). What it gives up: one release opens
+every ciphertext addressed to the block, also those of tickets the
+bitfield left out. `tests/indexed.rs` runs the twin at N = 128;
+`research/codeindex_params.py` recomputes the parameters.
+
+## One-time votes
+
+`Voter` gives a validator one-time votes at positions (epoch, height,
+view, kind) of its own master: tags of `Kind::Vote` with the height as
+lane and view·4 + kind as outcome. A Notarize vote and the epoch's one
+Handover are WOTS+C signatures on a digest (`ots.rs`, now with w = 16, 32
+or 256, `Winternitz`); Finalize and Skip are the release of the
+position's seed. The `VoteRecord` root over all positions is what a
+handover lists. Voting erases the position; `Voter::decide` erases a
+height, views never voted in included; the handover erases the epoch's
+vote subtree (`Master::puncture_kind`), leaving the master's slot keys
+alone. Two signatures at one position on different digests are evidence
+(`DoubleVote`). Measured on one core of the bench host
+(`research/out/votes-bench.out`): verifying a vote takes 209 µs at w = 16,
+352 µs at w = 32 and 1.73 ms at w = 256, against 95 µs for pqtr-core's
+ML-DSA-65 in the same binary; a digest-free vote takes 3.5 µs. The chain
+steps are this crate's SHAKE256, about 0.57 µs each; a faster hash is the
+thing to change before these are used at hundreds of votes per height.
+
+### Erasure that is durable before anything leaves
+
+Every rule that erases a position before it gives out what the position
+held (`Master::release_indexed`, `Voter::vote`, `Voter::decide`) hands
+the erased state to a `Durable` store and returns nothing unless the
+store confirms. A node killed after the write and before the send has
+lost that one message and cannot make it again; a node restored from an
+older copy can, and is convicted by what it sends (`tests/votes.rs`,
+`a_restart_at_any_point_never_uses_a_position_twice`). The older release
+rules (`Master::resolve`, `Master::resolve_tickets`) leave persisting to
+the caller, as before.
+
 ## Threshold argument and limits
 
 For each little-endian 16-bit limb a gate uses an independent polynomial
@@ -708,7 +772,9 @@ code):
   (`recipient_multi_cca`), and a mixer cascade with one honest mixer
   (`cascade_unlinkable_layer`).
 
-What is not: a policy chosen after the keys at a bound in the number of
+What is not: the code-indexed lanes, whose secrecy against a block
+chosen after the keys rests on the argued (key, position) form of the
+adaptive result and is not machine-checked; one-time votes; a policy chosen after the keys at a bound in the number of
 keys and their occurrences (checked only as a sum over a fixed family of
 policies, `policy_secrecy`); corruption between two challenge
 ciphertexts; late corruption in linear release with the key tree, or

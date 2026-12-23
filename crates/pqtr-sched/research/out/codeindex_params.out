@@ -1,0 +1,54 @@
+1. Code form for construction A (pqtr-sched CodeIndex)
+     N     f     field   k max agree closed from t t = N - f offline at t_min r = 2 closed from
+   128    42   GF(2^8)  32        31            74        86               12               105
+   256    85   GF(2^8)  32        31           117       171               54               148
+   512   170   GF(2^9)  29        28           199       342              143               227
+  1024   341  GF(2^10)  26        25           367       683              316               392
+  2000   666  GF(2^11)  24        23           690      1334              644               713
+  2048   682  GF(2^11)  24        23           706      1366              660               729
+   The note's §2.4 column (every t >= 74 / 117 / 199 / 690; 12 / 54 / 143 / 644 offline) is reproduced.
+
+2. Code form for construction S (srpw ChallengeCode), ramp wraps, t = ceil(2N/3)
+     N     f     t   m   k max agree f + agree t - 16 learns nothing
+   128    42    86   9  29        28        70     70           True
+   256    85   171   9  29        28       113    155           True
+   512   170   342   9  29        28       198    326           True
+  1024   341   683  10  26        50       391    667           True
+  2048   682  1366  11  24        92       774   1350           True
+   At N = 128 the margin is zero: 42 + 28 = 70 = t - 16. One more shared challenge and
+   the ramp's statistical secrecy is no longer complete; the bound says none exists.
+
+3. Hash form, the pair count and adaptive corruption (bits = half of -log2 Pr[Bin(N,1/L) >= t-f])
+     N     f     t      8     16     32     64    128    256    512   1024   4096
+   128    42    86     16     34     54     75     97    119    141    163    206
+   128    42    74      7     18     32     47     62     78     94    110    142
+   256    85   171     29     64    103    144    186    229    271    314    400
+   256    85   146     11     32     58     86    115    145    175    206    267
+   512   170   342     57    126    204    286    371    456    541    627    799
+   512   170   291     19     60    112    168    226    285    345    406    526
+  2000   666  1334    214    482    784   1103   1429   1760   2092   2425   3092
+    31    10    21      5     10     15     20     25     31     36     42     53
+
+   The audit's per-pair figures (static count over the N - f honest members):
+     log2 Pr[Bin(86, 1/32) >= 44]  = -139.5   (audit: -139.5)
+     log2 Pr[Bin(342, 1/8) >= 172] = -211.1   (audit: -211.1)
+   As work against a pair search: 2^70 and 2^106;
+   with adaptive corruption (count over all N): 2^54 and 2^57.
+
+   S with its old 9-bit hash challenge at N = 128 (agreement that matters: t - 15 - f = 29):
+     2^83
+
+4. What the prototype's pair search should find: the expected number of pairs among Q^2
+   (Q = 2048 shown blocks x 2048 winners) agreeing at >= a of 128 members, code form over
+   GF(2^8) (agreement of two random codewords is close to Bin(128, 1/256)):
+     a = 4: 7.09e+03
+     a = 5: 677
+     a = 6: 53.8
+     a = 7: 3.64
+     a = 8: 0.214
+     a = 9: 0.0111
+   srpw's search, 1024 hashes (Q^2/2 pairs), Bin(128, 1/512):
+     a = 3: 1.11e+03
+     a = 4: 67
+     a = 5: 3.23
+     a = 6: 0.129
