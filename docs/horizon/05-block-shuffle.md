@@ -1,9 +1,11 @@
 # Block-permutation switches in the committee shuffle
 
-22 December 2026. Idea 5 of the horizon notes (`README.md`). Three scripts sit beside this file, each with its
+22 December 2026. Idea 5 of the horizon notes (`README.md`). Five scripts sit beside this file, each with its
 saved output: `05-block-shuffle-bound.py` (the layer counts), `05-block-shuffle-exact.py` (exact checks at small
-sizes) and `05-block-shuffle-cost.py` (bytes and steps). "The manuscript" is `research/pq-shuffle/PROOF.md`; "the
-paper" is `papers/shuffle/main.tex`; "the build" is `research/pq-shuffle-rs`.
+sizes), `05-block-shuffle-pairs.py` (the binding term computed directly at M = 4,096), `05-block-shuffle-cost.py`
+(bytes and steps) and `05-block-shuffle-wreath-toy.py` (a small computation for the open lemma of §7). "The
+manuscript" is `research/pq-shuffle/PROOF.md`; "the paper" is `papers/shuffle/main.tex`; "the build" is
+`research/pq-shuffle-rs`.
 
 Tags: [PROVED] proved in this note, with the proof written out; [RAN] computed here, script and output named;
 [READ] read in the source named; [MODEL] arithmetic from measured unit costs, not a measurement; [OPEN] not
@@ -33,9 +35,10 @@ Three further things are true and belong beside it.
 1. **The masked block step is prior art; the bound is not.** RPM (ePrint 2022/1037) preprocesses a shared
    permutation matrix P with a mask R and P·R, opens X + R, and computes P(X + R) − PR; its third variant
    arranges nodes of √M inputs in 15 layers and cites Håstad's square lattice shuffle for "close to random"
-   [READ]. Our first report has the same step for fused butterfly layers (`research/pq-shuffle/REPORT.md` §3.5).
-   What neither has is a bound at a concrete size, a block size chosen for cost, or a way to make the matrix
-   that does not multiply t + 1 dealers' matrices.
+   [READ]. It makes the matrix by multiplying the matrices of t + 1 dealers and gives no bound at a concrete
+   size. Our first report has the same step for four fused butterfly layers, with the matrix made from coins
+   (`research/pq-shuffle/REPORT.md` §3.5), and set it aside because the layer count for that block law needs a
+   conjecture. What neither has is a block law that is both cheap to sample and covered by a proof.
 2. **Bytes fall by a fifth, not by the factor the rounds fall by**, at 32-byte items [MODEL]: a block layer opens
    (1 − 1/B) of an element per item element where a switch layer opens half, and a shared permutation matrix
    costs preprocessing that a single coin did not. From the build's measured unit costs: 22 to 23 MB per
@@ -69,7 +72,8 @@ bound). (b) Each layer is one batched reconstruction: the validators open (B −
 compute the permuted sharings locally from preprocessed sharings of the permutation matrix Q, of masks v and of
 Qv (§4.1). Nothing is opened but uniform masked differences, so the manuscript's Theorem 3 holds with the block
 step in place of the switch: relative to an ideal preprocessing that deals the block tuples, the online phase
-realises the ideal shuffle with statistical error 2⁻⁴⁰, with guaranteed output, without erasures (§4.2; the
+realises the ideal shuffle with statistical error 2⁻⁴⁰, with guaranteed output, without erasures, and with
+systematic reconstruction against an adversary bounded in its oracle queries, as in the paper (§4.2; the
 argument is the manuscript's, restated, and has had no reader). (c) The shuffle then takes 17 reconstructions,
 34 message steps with two-step reconstructions or 51 with the systematic variant, against 126 and 189 for the
 paper's 61 layers (`papers/shuffle/main.tex` lines 83, 88 and 410–413). (d) With the matrix sampled by
@@ -380,6 +384,13 @@ where the cost is, nor that bytes fall much less than rounds.
    computation gives degree-t sharings of Qx; for B = 3 over GF(4) the opened differences have one law for all
    six permutations and all 64 inputs.
 
+6. **The binding term at the real size, without representation theory** [RAN `05-block-shuffle-pairs.out`].
+   The law of an ordered pair of positions is pushed through the layers as an M × M array. After the radix
+   pass the expected χ² of the pair is (D − 1)/M to seven digits at M = 64, 256, 1,024 and 4,096. After one,
+   two and three uniform layers of 16 at M = 4,096 the mean over ten sampled schedules is 1.001, 1.000 and
+   0.989 of ((D−1)/M)·c₂^{R′}, with a standard error of about one per cent; at M = 256 over 2,000 schedules it
+   is 0.992, 0.992 and 1.009. This is the term that fixes the 15 layers.
+
 Not checked: the counts at M = 4,096 in exact or interval arithmetic. They are float evaluations through
 log-gamma, as in the manuscript, and move by a whole layer only when a sum changes by a factor near B². The
 pair term is in closed form and can be evaluated exactly by hand: at B = 16, R′ = 12 it is
@@ -607,12 +618,18 @@ In order, cheapest decisive step first.
    to 1.33, 1.63, 2.6 at m = 7 from 2, 4, 13 at m = 3 [RAN `05-block-shuffle-wreath-toy.out`]. The first step
    is exact values for j = 3 and 4 by orbit counts, which would already bring the proved count for this
    sampler from 30 to about 25.
-6. **A log-depth exact sampler for S₁₆** would make the question of step 5 moot from the other side. A balanced
+6. **A shallow exact sampler for S₁₆** would make the question of step 5 moot from the other side. A balanced
    tree of matrix products over the Fisher–Yates transpositions has depth four and costs about three times the
-   products. I did not find one that is both shallow and cheap.
-7. **Credit a pass with more than one layer.** After a pass, pairs stand at 2^{−35} of their weight per further
-   pass at B = 16, against 2^{−24} for three uniform layers. Four passes would be 12 layers at 2⁻⁴⁰ and five
-   would be 15 at 2⁻⁶⁴, if the shapes beyond pairs follow. That is Conjecture 1′ for radix B. It may be easier
+   products. I did not find one that is both shallow and cheap. One tool for whoever looks: a procedure that
+   always ends in a bijection from positions to labels, and whose law is unchanged when all labels are
+   renamed, outputs an exactly uniform bijection, and everything it opens that is itself unchanged by
+   renaming (which draws collided, when a position was settled) may be public. Opening anything that depends
+   on the structure of the labels does harm: if the partition of the positions by the high bits of their
+   labels is public, the block law is a coset of the wreath product and no longer S₁₆. I tried parallel
+   collision resolution on this principle; it is exact, about as deep as Fisher–Yates and dearer.
+7. **Credit a pass with more than one layer.** At B = 16 each further pass multiplies the pair term by
+   b_{(M−2,2)} = 2^{−34}, against 2^{−24} for three uniform layers. Four passes would be 12 layers at 2⁻⁴⁰ and six
+   would be 18 at 2⁻⁶⁴, if the shapes beyond pairs follow. That is Conjecture 1′ for radix B. It may be easier
    at two or three digits, where the transform is a product of two or three projectors, than at twelve.
 8. **Exact b_λ at j = 3** for the radix pass (the computation of Lemma B8 for three items) removes the one layer
    by which j = 3 binds at B = 4 and 8.

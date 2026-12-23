@@ -1,0 +1,20 @@
+M = 64, digits [4, 4, 4], uniform layers of B = 4
+  after the pass:  computed 3.125000e-02   theorem (D-1)/M = 3.125000e-02
+  after R' = 1:   mean of 2000 schedules 1.922070e-03 (spread 3.8e-04)   theorem 1.921107e-03   ratio 1.0005
+  after R' = 2:   mean of 2000 schedules 1.171919e-04 (spread 3.8e-05)   theorem 1.181008e-04   ratio 0.9923
+  after R' = 3:   mean of 2000 schedules 7.180074e-06 (spread 3.3e-06)   theorem 7.260296e-06   ratio 0.9890
+M = 256, digits [16, 16], uniform layers of B = 16
+  after the pass:  computed 3.906250e-03   theorem (D-1)/M = 3.906250e-03
+  after R' = 1:   mean of 2000 schedules 1.435717e-05 (spread 3.0e-06)   theorem 1.447474e-05   ratio 0.9919
+  after R' = 2:   mean of 2000 schedules 5.321660e-08 (spread 2.1e-08)   theorem 5.363664e-08   ratio 0.9922
+  after R' = 3:   mean of 2000 schedules 2.004611e-10 (spread 1.2e-10)   theorem 1.987524e-10   ratio 1.0086
+M = 1024, digits [16, 16, 4], uniform layers of B = 16
+  after the pass:  computed 1.953125e-03   theorem (D-1)/M = 1.953125e-03
+  after R' = 1:   mean of 60 schedules 7.581815e-06 (spread 4.1e-07)   theorem 7.532252e-06   ratio 1.0066
+  after R' = 2:   mean of 60 schedules 2.971907e-08 (spread 2.3e-09)   theorem 2.904823e-08   ratio 1.0231
+  after R' = 3:   mean of 60 schedules 1.149762e-10 (spread 1.4e-11)   theorem 1.120249e-10   ratio 1.0263
+M = 4096, digits [16, 16, 16], uniform layers of B = 16
+  after the pass:  computed 4.882812e-04   theorem (D-1)/M = 4.882812e-04
+  after R' = 1:   mean of 10 schedules 1.904042e-06 (spread 4.4e-08)   theorem 1.901291e-06   ratio 1.0014
+  after R' = 2:   mean of 10 schedules 7.403765e-09 (spread 2.2e-10)   theorem 7.403327e-09   ratio 1.0001
+  after R' = 3:   mean of 10 schedules 2.850575e-11 (spread 1.0e-12)   theorem 2.882740e-11   ratio 0.9888
