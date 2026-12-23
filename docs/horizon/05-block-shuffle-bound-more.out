@@ -1,0 +1,36 @@
+Least layers with E TV <= 2^-lambda for block layers of size B (05-block-shuffle.md, Theorem B2).
+chi2 = E_tau M! ||P_tau - U||^2; TV <= sqrt(chi2)/2. Float log2 arithmetic.
+
+Which bounds matter, M = 4096, B = 4, lambda = 40 (schedule P_B, layers after the pass; the pair term alone needs 23):
+  F+C      R' = 41; binding j=2
+  F+C+S    R' = 41; binding j=2
+  F+C+S+A  R' = 41; binding j=2
+  F+C+S+Q  R' = 24; binding j>=3 (lam_1=4093, lam_2 in [2,2], F)
+
+M = 1024: log2 M! = 8769
+  B = 2 with the manuscript's bounds only (regression): lambda=40: P 10+46=56, U 98; lambda=64: P 10+70=80, U 146; lambda=128: P 10+134=144, U 274
+  B = 2: m = 512 blocks; exact factors c1 = 2^-1.001, c2 = 2^-1.999, c11 = 2^-2.004; entropy floor 17.13 layers; pass digits [2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+    j >= 3 group with the largest mass/bits: lam_1 = 386 (S, lam_2<=275), mass 2^5915, c <= 2^-137, ratio 43.28
+    lambda = 40: P_B = 10 + 46 = 56 layers [binding: j=2; j=2: -79.8; j>=3: -82.6]   U_B = 98 layers [binding: j=1]
+    lambda = 64: P_B = 10 + 70 = 80 layers [binding: j=2; j=2: -127.7; j>=3: -154.7]   U_B = 146 layers [binding: j=1]
+    lambda = 128: P_B = 10 + 134 = 144 layers [binding: j=2; j=2: -255.6; j>=3: -346.7]   U_B = 274 layers [binding: j=1]
+  B = 4: m = 256 blocks; exact factors c1 = 2^-2.004, c2 = 2^-4.001, c11 = 2^-4.013; entropy floor 7.47 layers; pass digits [4, 4, 4, 4, 4]
+    j >= 3 group with the largest mass/bits: lam_1 = 376 (Q, lam_2<=374), mass 2^5263, c <= 2^-257, ratio 20.51
+    lambda = 40: P_B = 5 + 23 = 28 layers [binding: j=2; j=2: -81.0; j>=3: -85.8]   U_B = 49 layers [binding: j=1]
+    lambda = 64: P_B = 5 + 35 = 40 layers [binding: j=2; j=2: -129.1; j>=3: -158.0]   U_B = 73 layers [binding: j=1]
+    lambda = 128: P_B = 5 + 67 = 72 layers [binding: j=2; j=2: -257.1; j>=3: -350.3]   U_B = 137 layers [binding: j=1]
+  B = 8: m = 128 blocks; exact factors c1 = 2^-3.010, c2 = 2^-6.007, c11 = 2^-6.030; entropy floor 4.48 layers; pass digits [8, 8, 8, 2]
+    j >= 3 group with the largest mass/bits: lam_1 = 254 (F, lam_2<=254), mass 2^7071, c <= 2^-687, ratio 10.29
+    lambda = 40: P_B = 4 + 15 = 19 layers [binding: j=2; j=2: -79.5; j>=3: -86.1]   U_B = 33 layers [binding: j=1]
+    lambda = 64: P_B = 4 + 23 = 27 layers [binding: j=2; j=2: -127.6; j>=3: -158.3]   U_B = 49 layers [binding: j=1]
+    lambda = 128: P_B = 4 + 45 = 49 layers [binding: j=2; j=2: -259.7; j>=3: -356.9]   U_B = 92 layers [binding: j=1]
+  B = 16: m = 64 blocks; exact factors c1 = 2^-4.021, c2 = 2^-8.018, c11 = 2^-8.064; entropy floor 3.10 layers; pass digits [16, 16, 4]
+    j >= 3 group with the largest mass/bits: lam_1 = 342 (C, lam_2<=342), mass 2^5766, c <= 2^-876, ratio 6.58
+    lambda = 40: P_B = 3 + 11 = 14 layers [binding: j=2; j=2: -78.2; j>=3: -86.4]   U_B = 25 layers [binding: j=1]
+    lambda = 64: P_B = 3 + 17 = 20 layers [binding: j=2; j=2: -126.3; j>=3: -158.8]   U_B = 37 layers [binding: j=1]
+    lambda = 128: P_B = 3 + 33 = 36 layers [binding: j=2; j=2: -254.6; j>=3: -351.6]   U_B = 69 layers [binding: j=1]
+  B = 32: m = 32 blocks; exact factors c1 = 2^-5.044, c2 = 2^-10.042, c11 = 2^-10.135; entropy floor 2.33 layers; pass digits [32, 32]
+    j >= 3 group with the largest mass/bits: lam_1 = 342 (C, lam_2<=342), mass 2^5766, c <= 2^-1173, ratio 4.92
+    lambda = 40: P_B = 2 + 9 = 11 layers [binding: j=2; j=2: -81.4; j>=3: -93.0]   U_B = 20 layers [binding: j=1]
+    lambda = 64: P_B = 2 + 14 = 16 layers [binding: j=2; j=2: -131.6; j>=3: -168.6]   U_B = 29 layers [binding: j=1]
+    lambda = 128: P_B = 2 + 27 = 29 layers [binding: j=2; j=2: -262.1; j>=3: -364.5]   U_B = 55 layers [binding: j=1]

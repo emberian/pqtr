@@ -364,7 +364,6 @@ def main():
     elif part == "more":
         ablation(4096, 4, 40)
         report(1024, (2, 4, 8, 16, 32), (40, 64, 128))
-        report(16384, (16,), (40, 64), paper_check=False)
     else:
         raise SystemExit("usage: 05-block-shuffle-bound.py [main|more]")
 
