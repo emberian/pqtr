@@ -1,17 +1,17 @@
 //! One seat: key generation in synchronous rounds, then the chain, over `pqtr_net::mesh`.
 
-use crate::{Protocol, protocol, read_committee, read_secrets};
+use crate::{Protocol, drop_roots, protocol, read_committee, read_secrets};
 use pqtr_c1::chain::{ChainParams, Genesis};
 use pqtr_c1::codec::{self, Ctx, DecodeError, Reader, Wire, Writer};
 use pqtr_c1::consensus::{Timeout, TimeoutKind};
 use pqtr_c1::dealing::{self, Answer, Complaint, DealHeader, DealingSpec, Envelope};
 use pqtr_c1::ibe;
-use pqtr_c1::msg::{Roster, Signed};
+use pqtr_c1::msg::{Roster, SeatSecrets, Signed};
 use pqtr_c1::params::{C1Params, Setup};
 use pqtr_c1::release::VkMsg;
 use pqtr_c1::ring::RingCtx;
 use pqtr_c1::shamir::ShamirCtx;
-use pqtr_c1::store::FileStore;
+use pqtr_c1::store::{FileStore, Key, Store};
 use pqtr_c1::validator::{NetMsg, Out, Trace, Validator};
 use pqtr_core::{keccak, sig};
 use pqtr_net::committee::{Committee, hex};
@@ -582,6 +582,43 @@ fn dkg(seat: &mut Seat, held: &mut Vec<(u32, u8, Vec<u8>)>) -> io::Result<()> {
     Ok(())
 }
 
+type Parts = (Setup, Arc<Roster>, Arc<RingCtx>, Arc<ShamirCtx>, [u8; 32]);
+
+/// The seat's validator on its store in `state`, and whether it has restarted (its store holds
+/// more than the ratchet record, which the first start writes before anything else). At the
+/// first start the pairwise roots of the key file go into the store and then out of the key
+/// file (`drop_roots`); at a restart the store's ratchets are the only copy. From here on a
+/// corruption reads the indices reached, never `K^(0)` (audit C1-1).
+fn start_validator(
+    (setup, roster, ring, shamir, vseed): Parts,
+    key: &Path,
+    secrets: &SeatSecrets,
+    state: &Path,
+) -> io::Result<(Validator, bool)> {
+    let store = FileStore::open(state)?;
+    let records = store.keys()?;
+    let restarted = records.iter().any(|k| *k != Key::Ratchets);
+    if secrets.pair_out.is_empty() && !records.contains(&Key::Ratchets) {
+        return Err(bad(
+            "the key file's pairwise roots were moved into the seat's store, which has lost them",
+        ));
+    }
+    let mut v = Validator::new(
+        setup,
+        secrets.keys(),
+        roster,
+        ring,
+        shamir,
+        vseed,
+        Box::new(store),
+    );
+    v.ingest_keys()?;
+    if !secrets.pair_out.is_empty() {
+        drop_roots(key, secrets)?;
+    }
+    Ok((v, restarted))
+}
+
 pub fn run(committee: &Path, seat_index: usize, key: &Path, dir: &Path) -> io::Result<bool> {
     let c: Committee = read_committee(committee)?;
     let proto = protocol(&c)?;
@@ -592,7 +629,6 @@ pub fn run(committee: &Path, seat_index: usize, key: &Path, dir: &Path) -> io::R
     let secrets = read_secrets(key)?;
     let keys_c = c.keys().map_err(bad)?;
     let roster = Arc::new(Roster::new(keys_c.clone()));
-    let vkeys = secrets.keys();
     let (public, link_key) = sig::keygen(&secrets.sig_seed);
     if public.bytes() != keys_c[seat_index].bytes() || secrets.index != seat_index {
         return Err(bad("the key file is not this seat's"));
@@ -609,8 +645,9 @@ pub fn run(committee: &Path, seat_index: usize, key: &Path, dir: &Path) -> io::R
     let ring = Arc::new(RingCtx::new(params));
     let shamir = Arc::new(ShamirCtx::new(params.q, n));
     let state = dir.join(format!("seat-{seat_index}.state"));
-    let store = FileStore::open(&state)?;
-    let restarted = std::fs::read_dir(&state)?.next().is_some();
+    let vseed = keccak(&[b"c1-node/validator-seed", &secrets.sig_seed]);
+    let parts = (setup, roster.clone(), ring.clone(), shamir, vseed);
+    let (v, restarted) = start_validator(parts, key, &secrets, &state)?;
     let me = &c.validators[seat_index];
     let mesh = Mesh::start(Config {
         network: c.instance(),
@@ -622,16 +659,6 @@ pub fn run(committee: &Path, seat_index: usize, key: &Path, dir: &Path) -> io::R
         limits: c.limits(),
         shape: c.shape(seat_index as u32),
     })?;
-    let vseed = keccak(&[b"c1-node/validator-seed", &secrets.sig_seed]);
-    let v = Validator::new(
-        setup,
-        vkeys,
-        roster.clone(),
-        ring.clone(),
-        shamir,
-        vseed,
-        Box::new(store),
-    );
     // The common start, by the wall clock of this host.
     let start_unix_ms = c.start_ms;
     let wait = start_unix_ms.saturating_sub(unix_ms());
@@ -1006,6 +1033,66 @@ mod tests {
 
     /// The check of a run refuses two master keys, two keys for one height, a seat without the
     /// chain's key, and a key that does not open a ciphertext; it accepts agreement.
+    /// Audit C1-1 at the node. The first start moves the pairwise roots into the seat's store
+    /// and rewrites the key file without them (its old contents scrubbed); a restart reads the
+    /// ratchets from the store, at the index reached, and a store that has lost its ratchet
+    /// record is refused rather than started from nothing.
+    #[test]
+    fn a_seat_keeps_its_ratchets_in_its_store_and_not_in_its_key_file() {
+        use crate::{KeyFile, read_secrets};
+        use pqtr_c1::store::Name;
+        let dir = std::env::temp_dir().join(format!("c1-node-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let setup = Setup::new(C1Params::TOY_D256, 4, 1);
+        let seed = [5u8; 32];
+        let s = SeatSecrets::derive(4, &seed, 2);
+        let key = dir.join("seat-2.key");
+        let file = KeyFile {
+            seat: 2,
+            sig_seed: hex(&s.sig_seed),
+            pair_out: s.pair_out.iter().map(|x| hex(x)).collect(),
+            pair_in: s.pair_in.iter().map(|x| hex(x)).collect(),
+        };
+        std::fs::write(&key, serde_json::to_vec(&file).unwrap()).unwrap();
+        let roster = Arc::new(SeatSecrets::roster(4, &seed));
+        let ring = Arc::new(RingCtx::new(setup.params));
+        let shamir = Arc::new(ShamirCtx::new(setup.params.q, 4));
+        let parts = || {
+            (
+                setup,
+                roster.clone(),
+                ring.clone(),
+                shamir.clone(),
+                [1u8; 32],
+            )
+        };
+        let state = dir.join("seat-2.state");
+        let (v, restarted) =
+            start_validator(parts(), &key, &read_secrets(&key).unwrap(), &state).unwrap();
+        assert!(!restarted);
+        drop(v);
+        // The key file has the seat and its signing seed, and no root, in any byte.
+        let after = read_secrets(&key).unwrap();
+        assert_eq!((after.index, after.sig_seed), (2, s.sig_seed));
+        assert!(after.pair_out.is_empty() && after.pair_in.is_empty());
+        let bytes = std::fs::read(&key).unwrap();
+        for root in s.pair_out.iter().chain(&s.pair_in) {
+            assert!(!String::from_utf8_lossy(&bytes).contains(&hex(root)));
+        }
+        let store = FileStore::open(&state).unwrap();
+        assert_eq!(store.keys().unwrap(), vec![Key::Ratchets]);
+        drop(store);
+        // A restart from the rewritten key file: the ratchets come from the store.
+        let (v, restarted) = start_validator(parts(), &key, &after, &state).unwrap();
+        assert!(!restarted);
+        drop(v);
+        // The store loses its record: refused.
+        std::fs::remove_file(state.join(Key::Ratchets.name())).unwrap();
+        assert!(start_validator(parts(), &key, &after, &state).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn check_refuses_disagreement() {
         let good: Vec<Report> = (0..4).map(|i| report(i, "m", "k", true)).collect();

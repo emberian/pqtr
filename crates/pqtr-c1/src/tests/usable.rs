@@ -91,6 +91,7 @@ use super::support::*;
 use crate::dealing::{self, DealingSpec};
 use crate::gauss::ShakeRng;
 use crate::sim::{DealingDelays, Sim};
+use crate::store::{Key, Store};
 use crate::validator::NetMsg;
 use pqtr_core::keccak;
 use std::sync::Arc;
@@ -459,7 +460,118 @@ fn c1a_dealer_after_window_cannot_open_its_envelopes() {
     assert!(view.out.iter().all(|r| r.index > sigma));
 }
 
-/// Closing a session's window keeps the keys of the sessions after it that are not dealt yet,
+/// How many of dealer `j`'s envelopes of Prep session 1 (to the others, kept in its dealing's
+/// copy) the keys `j` holds now open, at every index its ratchet states still reach.
+fn envelopes_opened_by(sim: &Sim, j: usize) -> usize {
+    let spec = DealingSpec::prep(&sim.setup, 1);
+    let sigma = dealing::ratchet_index(&spec.session);
+    let aad = |i: usize| {
+        let mut a = b"c1v2/env".to_vec();
+        a.extend_from_slice(&spec.session.bytes());
+        a.extend_from_slice(&(j as u32).to_le_bytes());
+        a.extend_from_slice(&(i as u32).to_le_bytes());
+        a
+    };
+    let view = sim.validators[j].corruption_view();
+    let Some(copy) = view.dealt.get(&1) else {
+        return 0;
+    };
+    let mut opened = 0;
+    for (i, env) in copy.envelopes.iter().enumerate().filter(|(i, _)| *i != j) {
+        for r in view.out.iter().chain(&view.inn) {
+            if let Some(state) = r.at(sigma) {
+                for (a, b) in [(j, i), (i, j)] {
+                    let k = dealing::session_key(&state, &spec.session, a, b);
+                    if crate::dem::open(&k, &aad(i), &env.ct).is_ok() {
+                        opened += 1;
+                    }
+                }
+            }
+        }
+    }
+    opened
+}
+
+/// Audit C1-1. The ratchet states lived in memory only: a dealer restarted after its window
+/// closed was built again from the setup's roots, at index 0, and a corruption then opened
+/// every envelope of every session it had dealt. Now the states are a record
+/// (`Key::Ratchets`), written at the first start and whenever they move, before anything after
+/// that leaves; a restart resumes from it. The dealer is killed and restarted after the
+/// session, and at every write it makes during the session: after a restart its states are
+/// those of its record, never below what it had reached on storage, and once the window's
+/// closing is on storage nothing it holds opens the window's envelopes.
+#[test]
+fn c1a_a_dealer_restarted_after_its_window_resumes_from_its_ratchet_record() {
+    let spec = DealingSpec::prep(&toy(4, 1), 1);
+    let sigma = dealing::ratchet_index(&spec.session);
+    let j = spec.dealers[0];
+    let indices = |sim: &Sim| -> Vec<u64> {
+        let view = sim.validators[j].corruption_view();
+        view.out.iter().chain(&view.inn).map(|r| r.index).collect()
+    };
+    let recorded = |sim: &Sim| -> Option<Vec<u64>> {
+        let bytes = sim.stores[j].get(Key::Ratchets).unwrap()?;
+        let mut out = vec![];
+        let mut rest = &bytes[..];
+        for _ in 0..2 {
+            let n = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+            rest = &rest[4..];
+            for _ in 0..n {
+                out.push(u64::from_le_bytes(rest[..8].try_into().unwrap()));
+                rest = &rest[40..];
+            }
+        }
+        Some(out)
+    };
+    // The first start writes the record, at the roots' index, before anything happens.
+    let fresh = Sim::new(toy(4, 1), &[], b"c1-1-fresh");
+    assert_eq!(recorded(&fresh), Some(vec![0; 8]));
+    // The whole session, then a restart.
+    let mut sim = boot(toy(4, 1), &[], &[], b"c1-1-restart");
+    sim.run_prep(1);
+    assert!(sim.validators[j].pool_state(1).is_some());
+    assert_eq!(envelopes_opened_by(&sim, j), 0);
+    let reached = indices(&sim);
+    assert_eq!(recorded(&sim).as_ref(), Some(&reached));
+    sim.kill(j);
+    sim.restart(j, 0);
+    assert_eq!(indices(&sim), reached);
+    assert_eq!(envelopes_opened_by(&sim, j), 0);
+    // Killed at every write of the session.
+    let probe = |crash: Option<u64>| -> u64 {
+        let mut sim = boot(toy(4, 1), &[], &[], b"c1-1-every");
+        let before = sim.stores[j].puts();
+        if let Some(k) = crash {
+            sim.stores[j].crash_after_writes(k);
+        }
+        sim.run_prep(1);
+        let writes = sim.stores[j].puts() - before;
+        let on_record = recorded(&sim);
+        sim.kill(j);
+        sim.restart(j, 0);
+        let now = indices(&sim);
+        match on_record {
+            Some(r) => assert_eq!(now, r, "crash after {crash:?} writes"),
+            None => assert!(now.iter().all(|&i| i == 0)),
+        }
+        let closed = now[..4]
+            .iter()
+            .enumerate()
+            .all(|(p, &i)| p == j || i > sigma);
+        if closed {
+            assert_eq!(
+                envelopes_opened_by(&sim, j),
+                0,
+                "crash after {crash:?} writes"
+            );
+        }
+        writes
+    };
+    let points = pqtr_core::durable::every_crash_point(probe);
+    assert!(points >= 3, "{points}");
+}
+
+/// Closing a session's window keeps the keys of the sessions after it that are not dealt yet,/// Closing a session's window keeps the keys of the sessions after it that are not dealt yet,
 /// even while a later session's window is open: dealer 1 deals session 5, then sessions 1 and
 /// 3 close and open in turn; it can still deal session 3 after session 1 has closed.
 #[test]

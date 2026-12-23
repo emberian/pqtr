@@ -9,7 +9,9 @@
 //! The committee file is `pqtr_net::committee::Committee`; its `protocol` field holds
 //! `{"c1": Protocol}`. The key file holds what the trusted setup gives one seat
 //! (`pqtr_c1::msg::SeatSecrets`); `setup` makes all of them from one random seed, as the crate's
-//! `trusted_setup` does, and so sees every seat's keys (README.md says this).
+//! `trusted_setup` does, and so sees every seat's keys (README.md says this). At its first start
+//! a seat moves the pairwise roots into its store and rewrites the key file without them
+//! (`drop_roots`): the envelope-key ratchets then live only in the store, at the index reached.
 #![forbid(unsafe_code)]
 
 mod node;
@@ -45,11 +47,11 @@ pub struct Protocol {
 }
 
 #[derive(Serialize, Deserialize)]
-struct KeyFile {
-    seat: usize,
-    sig_seed: String,
-    pair_out: Vec<String>,
-    pair_in: Vec<String>,
+pub(crate) struct KeyFile {
+    pub(crate) seat: usize,
+    pub(crate) sig_seed: String,
+    pub(crate) pair_out: Vec<String>,
+    pub(crate) pair_in: Vec<String>,
 }
 
 fn invalid(e: impl ToString) -> io::Error {
@@ -74,6 +76,20 @@ pub fn read_secrets(path: &Path) -> io::Result<SeatSecrets> {
             .collect::<Result<_, _>>()?,
         pair_in: k.pair_in.iter().map(|s| h32(s)).collect::<Result<_, _>>()?,
     })
+}
+
+/// Rewrite the key file without the pairwise roots, once the seat's store holds the ratchets
+/// they started (`Validator::ingest_keys`): the old contents are scrubbed as a store scrubs a
+/// replaced record (`pqtr_core::durable::replace_file`). The file keeps the seat and its
+/// signing seed.
+pub fn drop_roots(path: &Path, s: &SeatSecrets) -> io::Result<()> {
+    let k = KeyFile {
+        seat: s.index,
+        sig_seed: hex(&s.sig_seed),
+        pair_out: vec![],
+        pair_in: vec![],
+    };
+    pqtr_core::durable::replace_file(path, &serde_json::to_vec(&k)?)
 }
 
 pub fn read_committee(path: &Path) -> io::Result<Committee> {

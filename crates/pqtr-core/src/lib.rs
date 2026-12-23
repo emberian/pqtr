@@ -2,6 +2,7 @@
 #![deny(unsafe_code)]
 pub mod auth;
 pub mod body;
+pub mod durable;
 pub mod merkle;
 pub mod shake_lanes;
 pub mod sig;

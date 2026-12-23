@@ -586,7 +586,7 @@ pub struct Validator {
     /// is one chance of `m q^-3` for a row off the polynomial to pass the combinations.
     pub decodings: u64,
     /// Stable storage ([`crate::store`]).
-    store: Box<dyn Store>,
+    store: Box<dyn Store<Key>>,
     /// The encodings of what goes to the store.
     ctx: Ctx,
     /// Set when the validator stops for good; it then sends nothing.
@@ -617,7 +617,7 @@ impl Validator {
         ring: Arc<RingCtx>,
         shamir: Arc<ShamirCtx>,
         seed: [u8; 32],
-        store: Box<dyn Store>,
+        store: Box<dyn Store<Key>>,
     ) -> Self {
         let index = keys.index;
         let (rho, rho_a, rho_t) = public_seeds(&setup, &roster);
@@ -795,6 +795,84 @@ impl Validator {
         true
     }
 
+    /// The ratchet states as their record holds them: per direction, the count, then per peer
+    /// the index and the state.
+    fn ratchet_bytes(&self) -> zeroize::Zeroizing<Vec<u8>> {
+        let mut out = zeroize::Zeroizing::new(Vec::new());
+        for side in [&self.keys.out, &self.keys.inn] {
+            out.extend_from_slice(&(side.len() as u32).to_le_bytes());
+            for r in side {
+                out.extend_from_slice(&r.index.to_le_bytes());
+                out.extend_from_slice(&r.state);
+            }
+        }
+        out
+    }
+
+    /// Write the ratchet states (`Key::Ratchets`), replacing and scrubbing the record before:
+    /// the states below the new indices are gone from storage when this returns `true`. A
+    /// failure stops the validator, as for every record.
+    fn persist_ratchets(&mut self) -> bool {
+        if self.halted.is_some() {
+            return false;
+        }
+        let bytes = self.ratchet_bytes();
+        if self.store.put(Key::Ratchets, &bytes).is_err() {
+            self.halt(Halt::Storage);
+            return false;
+        }
+        true
+    }
+
+    /// The first start: the ratchet roots the setup gave (`K^(0)` toward and from every peer)
+    /// go into the store, unless a ratchet record is there already, in which case the record's
+    /// states replace them. From then on the store is the only copy, and the caller may (and a
+    /// deployment must) destroy the setup's copy of the roots: a validator restarted from the
+    /// store resumes from the indices reached and never from the roots.
+    pub fn ingest_keys(&mut self) -> std::io::Result<()> {
+        if let Some(bytes) = self.store.get(Key::Ratchets)? {
+            return self.load_ratchets(&bytes);
+        }
+        if self.persist_ratchets() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(
+                "the ratchet record could not be written",
+            ))
+        }
+    }
+
+    fn load_ratchets(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "ratchet record");
+        let n = self.setup.n;
+        let mut rest = bytes;
+        let mut sides = vec![];
+        for _ in 0..2 {
+            let (len, tail) = rest.split_first_chunk::<4>().ok_or_else(bad)?;
+            if u32::from_le_bytes(*len) as usize != n {
+                return Err(bad());
+            }
+            rest = tail;
+            let mut side = Vec::with_capacity(n);
+            for _ in 0..n {
+                let (index, tail) = rest.split_first_chunk::<8>().ok_or_else(bad)?;
+                let (state, tail) = tail.split_first_chunk::<32>().ok_or_else(bad)?;
+                side.push(crate::msg::Ratchet {
+                    index: u64::from_le_bytes(*index),
+                    state: *state,
+                });
+                rest = tail;
+            }
+            sides.push(side);
+        }
+        if !rest.is_empty() {
+            return Err(bad());
+        }
+        self.keys.inn = sides.pop().expect("two sides");
+        self.keys.out = sides.pop().expect("two sides");
+        Ok(())
+    }
+
     /// Evidence is a fault record: kept on stable storage as it is found.
     fn add_evidence(&mut self, e: Evidence) {
         self.persist(Key::Evidence(self.evidence.len() as u64), &e);
@@ -914,7 +992,12 @@ impl Validator {
             .windows
             .first()
             .map_or(sigma + 1, |&w| w.min(sigma + 1));
+        let before: Vec<u64> = self.keys.out.iter().map(|r| r.index).collect();
         self.keys.advance_out(lo);
+        // On storage before anything after the window leaves.
+        if self.keys.out.iter().map(|r| r.index).ne(before) {
+            self.persist_ratchets();
+        }
     }
 
     /// A receiver keeps its incoming ratchet states from the lowest session it may still need a
@@ -932,7 +1015,11 @@ impl Validator {
             .chain(std::iter::once(prep(chain.next_session())))
             .min()
             .expect("the next session is always there");
+        let before: Vec<u64> = self.keys.inn.iter().map(|r| r.index).collect();
         self.keys.advance_in(lo);
+        if self.keys.inn.iter().map(|r| r.index).ne(before) {
+            self.persist_ratchets();
+        }
     }
 
     /// The dealing of a Prep session is no longer needed once its pool is consumed here, or
@@ -1524,6 +1611,10 @@ impl Validator {
         let keys = self.store.keys()?;
         if keys.is_empty() {
             return Ok(Vec::new());
+        }
+        // The ratchets resume from their record: the setup's roots are gone or must not be used.
+        if let Some(bytes) = self.store.get(Key::Ratchets)? {
+            self.load_ratchets(&bytes)?;
         }
         if let Some(rec) = self.read::<KeyRecord>(Key::KeyShare)? {
             self.sk = Some(SkShare {

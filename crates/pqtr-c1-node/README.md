@@ -5,7 +5,10 @@
 One seat of a C1 committee (`crates/pqtr-c1`) per process, on the authenticated links of
 `crates/pqtr-net` (`mesh`: ML-KEM-768 handshake signed by ML-DSA-65 identity keys, then
 ChaCha20-Poly1305 frames). Each process holds one `Validator`, writes its records to a
-`FileStore` in its directory, and starts again from them after it is killed.
+`FileStore` in its directory, and starts again from them after it is killed. At its first
+start a seat moves the pairwise roots of its key file into its store and rewrites the key file
+without them, the old contents scrubbed: its envelope-key ratchets then live in the store only,
+at the index reached.
 
 ```sh
 c1-node setup SPEC.json DIR                 # DIR/committee.json and DIR/seat-<i>.key

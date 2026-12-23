@@ -97,12 +97,16 @@ Played by the harness, or left to a deployment:
 - `trusted_setup` derives signing keys and pairwise roots from one seed and gives them out.
   Envelope keys come from a ratchet per ordered pair; a dealer erases its states of a session
   when the session's answer round is over, and its header commits to every envelope key
-  (`docs/c1/v2/usable.md` E2 to E5).
+  (`docs/c1/v2/usable.md` E2 to E5). The ratchet states are a record (`Key::Ratchets`):
+  written at the first start (`Validator::ingest_keys`, after which the deployment destroys
+  its copy of the roots, as `pqtr-c1-node` does) and whenever they move, before anything after
+  it leaves; a restart resumes from it, never from the roots (audit C1-1).
 - Every protocol message has a byte encoding (`src/codec.rs`); the simulator still passes Rust
   values.
-- Durable state is written through `store::Store`, which the deployment implements; `MemStore`
-  and `FileStore` (one file per record, write to a temporary file, sync, rename, sync the
-  directory) are here. A record is written before the message it protects is returned to the
+- Durable state is written through `store::Store`, `pqtr_core::durable`'s (the one facility
+  for records that are on storage before the message they protect leaves); `MemStore` and
+  `FileStore` (one file per record, write to a temporary file, sync, rename, sync the
+  directory, then scrub the old copy) are its. A record is written before the message it protects is returned to the
   driver, and a failed write stops the validator. `Validator::recover` rebuilds a validator
   from its store; it then signs nothing until `f + 1` others have answered its `NetMsg::Sync`,
   and stops for good if an answer holds a message it signed that its records lack (a restore

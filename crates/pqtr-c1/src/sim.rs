@@ -26,7 +26,7 @@ use crate::params::Setup;
 use crate::release::{PoolRecord, SharePoint, VkMsg};
 use crate::ring::RingCtx;
 use crate::shamir::{DecodeError, ShamirCtx};
-use crate::store::{MemStore, Store};
+use crate::store::{Key, MemStore, Store};
 use crate::v3s;
 use crate::validator::{DkgError, Evidence, Extension, NetMsg, Out, Validator};
 use pqtr_core::{keccak, sig};
@@ -333,7 +333,6 @@ impl Sim {
             .into_iter()
             .map(|k| {
                 let i = k.index;
-                #[allow(unused_mut)]
                 let mut v = Validator::new(
                     setup,
                     k,
@@ -343,6 +342,9 @@ impl Sim {
                     Self::validator_seed(&seed32, i),
                     Box::new(stores[i].clone()),
                 );
+                // A deployment's first start: the ratchet roots go into the store.
+                v.ingest_keys()
+                    .expect("an empty store takes the ratchet record");
                 #[cfg(test)]
                 v.seed_dealings(keccak(&[
                     b"c1v2/sim-dealing",
@@ -397,7 +399,7 @@ impl Sim {
 
     /// A fresh validator `i` on `store`: the same keys, seed and configuration as the one it
     /// replaces.
-    fn fresh_validator(&mut self, i: usize, store: Box<dyn Store>) -> Validator {
+    fn fresh_validator(&mut self, i: usize, store: Box<dyn Store<Key>>) -> Validator {
         let (_, mut keys) = trusted_setup(self.setup.n, &self.seed32);
         let mut v = Validator::new(
             self.setup,
@@ -426,13 +428,13 @@ impl Sim {
 
     /// Give validator `i` another store before anything has happened (a test of
     /// [`crate::store::FileStore`]).
-    pub fn set_store(&mut self, i: usize, store: Box<dyn Store>) {
+    pub fn set_store(&mut self, i: usize, store: Box<dyn Store<Key>>) {
         self.validators[i] = self.fresh_validator(i, store);
     }
 
     /// Start validator `i` again on `store`: a fresh object with the same keys, seed and
     /// configuration, then [`Validator::recover`] with `last_height`.
-    pub fn restart_with(&mut self, i: usize, store: Box<dyn Store>, last_height: u64) {
+    pub fn restart_with(&mut self, i: usize, store: Box<dyn Store<Key>>, last_height: u64) {
         self.validators[i] = self.fresh_validator(i, store);
         self.down.remove(&i);
         let outs = self.validators[i]
