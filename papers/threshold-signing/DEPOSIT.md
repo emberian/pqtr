@@ -3,7 +3,7 @@
 **Title.** When May a Committee Sign?
 **Subtitle.** Post-quantum threshold and durable-puncture quorum signatures on the outcome of BFT consensus
 **Author.** Ember Arlynx
-**Series and version.** Preprint v0.1.0, December 2026
+**Series and version.** Draft: Release 1 (v0.1.0), 23 December 2026
 **Type.** Preprint, with a companion archive
 **IACR AI Policy.** Predominantly AI-generated work
 

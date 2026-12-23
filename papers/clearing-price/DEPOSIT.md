@@ -3,7 +3,7 @@
 **Title.** A Clearing Price Without a Book
 **Subtitle.** Leak-free batch auctions across single and coupled markets, inside-MPC fill clamping, and shielded settlement
 **Author.** Ember Arlynx
-**Series and version.** Preprint v0.1.0, December 2026
+**Series and version.** Draft: Release 1 (v0.1.0), 23 December 2026
 **Type.** Preprint, with a companion archive
 
 ## Abstract

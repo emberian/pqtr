@@ -2,15 +2,17 @@
 """Build every session of a theory tree, from a frozen copy, under the sessions' own names.
 
     isabelle_snapshot.py export  RUN --tree NAME=DIR | NAME=REPO@COMMIT:PATH ...
-    isabelle_snapshot.py start   RUN --host HOST [--fresh-base]
+    isabelle_snapshot.py start   RUN --host HOST [--fresh-base] [--ignore-load]
     isabelle_snapshot.py status  RUN
     isabelle_snapshot.py collect RUN
     isabelle_snapshot.py verify  RUN DIR
 
 RUN is a new directory outside every repository. `export` freezes the theories there and hashes
 them. `start` copies them to a build host, makes a private Isabelle user home (so a private heap
-store) and starts one detached build. It refuses a host that is not Linux, a host without free
-cores, and a second run at a time. `collect` brings the logs back and writes result.json and
+store) and starts one detached build. A host entry with "local": true is the machine this tool runs on:
+the same steps, without ssh. It refuses a remote host that is not Linux, a host without free
+cores (unless `--ignore-load` says the host's owner accepts the build as it is: lowest priority, behind
+the host's own launcher), and a second run at a time. `collect` brings the logs back and writes result.json and
 table.md. `verify` compares a directory of sessions, such as an archive's isabelle/, with what the run built. HOST is a key of "build_hosts" in the local configuration (see README.md); no host name
 is stored in this repository.
 """
@@ -117,6 +119,7 @@ opts=(-o timeout=1800 -o threads=@THREADS@ -o timeout_scale=@SCALE@ -o quick_and
 "$ISA" getenv -b ISABELLE_HEAPS > out/heaps.txt
 date -u +%Y-%m-%dT%H:%M:%SZ > out/started.txt
 uptime > out/uptime-start.txt
+echo "$(uname -s) $(uname -m), $(nproc 2>/dev/null || sysctl -n hw.ncpu) cores" > out/machine.txt   # the kind of machine, never its name
 "$ISA" build -n -l "${dirs[@]}" > out/sources.txt 2>&1
 nice -n 19 "$ISA" build -v -j 1 "${dirs[@]}" "${opts[@]}" > out/build.log 2>&1
 echo $? > out/build.rc
@@ -136,21 +139,35 @@ def host_config(name):
 
 
 def ssh(h, script, check=True):
-    return subprocess.run(["ssh", h["ssh"], script], check=check, stdout=subprocess.PIPE, text=True).stdout
+    """Run a shell script on the host: over ssh, or here when the host entry is local."""
+    argv = ["bash", "-c", script] if h.get("local") else ["ssh", h["ssh"], script]
+    return subprocess.run(argv, check=check, stdout=subprocess.PIPE, text=True).stdout
 
 
-def blocked(h):
-    """Why a build may not start on this host now, or None. A Mac is never a build host."""
-    out = ssh(h, f"uname -s; nproc 2>/dev/null || echo 0; cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo 0; "
-                 f"for d in {shlex.quote(h['work'])}/*/; do [ -f $d/job.pid ] && [ ! -f $d/out/finished.txt ] && "
+def at(h, path):
+    """A path on the host, as rsync names it."""
+    return str(Path(path).expanduser()) if h.get("local") else f"{h['ssh']}:{path}"
+
+
+def workdir(h):
+    return str(Path(h["work"]).expanduser()) if h.get("local") else h["work"]
+
+
+def blocked(h, ignore_load=False):
+    """Why a build may not start on this host now, or None. A Mac is a build host only as the machine this
+    tool runs on (a local entry). With ignore_load a busy host is no reason: the build still runs at the lowest
+    priority and behind the configured launcher."""
+    out = ssh(h, f"uname -s; nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 0; "
+                 f"cut -d' ' -f1 /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null | tr -d '{{}}' | awk '{{print $1}}' || echo 0; "
+                 f"for d in {shlex.quote(workdir(h))}/*/; do [ -f $d/job.pid ] && [ ! -f $d/out/finished.txt ] && "
                  f"kill -0 $(cat $d/job.pid) 2>/dev/null && echo $d; done; true").split("\n")
     system, cores, load, other = out[0], int(out[1]), float(out[2]), [x for x in out[3:] if x]
-    if system != "Linux":
-        sys.exit(f"refused: the build host runs {system}; builds run on a Linux build host only")
+    if system != "Linux" and not h.get("local"):
+        sys.exit(f"refused: the build host runs {system}; a remote build host must run Linux")
     if other:
         return f"another snapshot build is running there: {other[0]}"
     need = h.get("threads", 4)
-    if load + need > cores:
+    if load + need > cores and not ignore_load:
         return f"load {load} on {cores} cores leaves fewer than {need} free"
     return None
 
@@ -158,14 +175,14 @@ def blocked(h):
 def cmd_start(a):
     run, h = Path(a.run).resolve(), host_config(a.host)
     until = time.time() + 3600 * a.wait
-    while (why := blocked(h)):
+    while (why := blocked(h, a.ignore_load)):
         if time.time() >= until:
             sys.exit(f"not started: {why}")
         print(f"{now()} waiting: {why}", flush=True)
         time.sleep(300)
     if (run / "job.json").exists():
         sys.exit("this run was already started")
-    remote = f"{h['work']}/{run.name}"
+    remote = f"{workdir(h)}/{run.name}"
     if ssh(h, f"test -e {shlex.quote(remote)} && echo yes || true").strip():
         sys.exit(f"{remote} exists on the host; choose another run name")
     base = [] if a.fresh_base else h["base_sessions"]
@@ -175,10 +192,20 @@ def cmd_start(a):
         script = script.replace(f"@{k}@", v)
     (run / "host-build.sh").write_text(script)
     ssh(h, f"mkdir -p {shlex.quote(remote)}")
-    subprocess.run(["rsync", "-a", str(run / "theories"), str(run / "host-build.sh"), f"{h['ssh']}:{remote}/"], check=True)
-    launch = (f"cd {shlex.quote(remote)} && {{ {h.get('launch_env', '')} nohup setsid timeout {h.get('limit', '4h')} "
-              f"{h.get('launcher', '')} bash host-build.sh > job.log 2>&1 < /dev/null & echo $! > job.pid; }}; cat job.pid")
-    pid = ssh(h, launch).strip()
+    subprocess.run(["rsync", "-a", str(run / "theories"), str(run / "host-build.sh"), at(h, remote) + "/"], check=True)
+    if h.get("local"):
+        # No setsid on a Mac: the job is made the leader of its own session and group here, under a time limit.
+        limit = shutil.which("gtimeout") or shutil.which("timeout") or sys.exit("no timeout or gtimeout on this machine: the job would have no time limit")
+        env = dict(os.environ, **dict(x.split("=", 1) for x in h.get("launch_env", "").split()))
+        with open(f"{remote}/job.log", "wb") as log:
+            job = subprocess.Popen([limit, h.get("limit", "4h"), *shlex.split(h.get("launcher", "")), "bash", "host-build.sh"], cwd=remote, env=env,
+                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        pid = str(job.pid)
+        Path(remote, "job.pid").write_text(pid + "\n")
+    else:
+        launch = (f"cd {shlex.quote(remote)} && {{ {h.get('launch_env', '')} nohup setsid timeout {h.get('limit', '4h')} "
+                  f"{h.get('launcher', '')} bash host-build.sh > job.log 2>&1 < /dev/null & echo $! > job.pid; }}; cat job.pid")
+        pid = ssh(h, launch).strip()
     (run / "job.json").write_text(json.dumps({"host": a.host, "dir": remote, "pid": pid, "base_heaps_copied": base}, indent=1) + "\n")
     print(f"started, pid {pid}, in {remote}")
 
@@ -230,7 +257,7 @@ def cmd_collect(a):
         h = {}
     else:
         h = host_config(job["host"])
-        subprocess.run(["rsync", "-a", f"{h['ssh']}:{job['dir']}/out/", str(out)], check=True)
+        subprocess.run(["rsync", "-a", at(h, job["dir"]) + "/out/", str(out)], check=True)
         if not (out / "build.rc").exists():
             sys.exit("the build has not ended (--partial records a run that was stopped)")
     export = json.loads((run / "export.json").read_text())
@@ -278,6 +305,7 @@ def cmd_collect(a):
         "started": (out / "started.txt").read_text().strip(),
         "finished": "stopped before its end" if a.partial else (out / "finished.txt").read_text().strip(),
         "exit_code": None if a.partial else int((out / "build.rc").read_text()),
+        "built_on": (out / "machine.txt").read_text().strip() if (out / "machine.txt").exists() else "not recorded",
         "threads": h.get("threads", 6), "timeout_scale": h.get("timeout_scale", 3), "quick_and_dirty": False,
         "library_heaps_reused": [s for s in job["base_heaps_copied"] if s not in done],
         "library_sessions_built": sorted(s for s in done if s not in own),
@@ -293,7 +321,7 @@ def cmd_collect(a):
         t = f"{r['elapsed_s'] // 60}:{r['elapsed_s'] % 60:02d}" if "elapsed_s" in r else ""
         e = r.get("first_error", "").replace("\n", " ").replace("|", "\\|")[:200]
         rows.append(f"| {n} | {r['status']} | {t} | {r['theories']} | {r['lines']} | {e} |")
-    head = (f"{result['isabelle']}, {result['threads']} threads, {result['started']} to {result['finished']}.\n"
+    head = (f"{result['isabelle']}, on {result['built_on']}, {result['threads']} threads, {result['started']} to {result['finished']}.\n"
             f"{sum(r['status'] == 'finished' for r in sessions.values())} of {len(sessions)} sessions finished.\n\n")
     tail = "\n\nTheories in no session: " + (", ".join(result["theories_in_no_session"]) or "none") + ".\n" \
            "Theories with `sorry`, `oops` or `axiomatization`: " + (", ".join(unfinished) or "none") + ".\n"
@@ -338,7 +366,7 @@ def cmd_verify(a):
     h = host_config(job["host"])
     remote = f"{job['dir']}/verify"
     ssh(h, f"mkdir -p {shlex.quote(remote)}")
-    subprocess.run(["rsync", "-a", "--delete", f"{src}/", f"{h['ssh']}:{remote}/"], check=True)
+    subprocess.run(["rsync", "-a", "--delete", f"{src}/", at(h, remote) + "/"], check=True)
     script = (f"cd {shlex.quote(job['dir'])}; dirs=(); while read -r f; do dirs+=(-D \"$(dirname \"$f\")\"); done < <(find verify -name ROOT); "
               f"USER_HOME=$PWD/home {h['isabelle']} build -n -l \"${{dirs[@]}}\" 2>&1")
     bad += ["the build host cannot resolve the sessions: " + l for l in ssh(h, "bash -c " + shlex.quote(script), check=False).splitlines() if l.startswith("***")]
@@ -364,6 +392,8 @@ def main():
             q.add_argument("--host", required=True)
             q.add_argument("--wait", type=float, default=0, metavar="HOURS", help="wait this long for free cores (default: do not wait)")
             q.add_argument("--fresh-base", action="store_true", help="build the library sessions too")
+            q.add_argument("--ignore-load", action="store_true",
+                           help="start on a host without free cores (still one run at a time, at the lowest priority, behind the host's launcher)")
     a = p.parse_args()
     sys.exit(a.fn(a))
 

@@ -3,7 +3,7 @@
 **Title.** When May a Validator Release Its Share?
 **Subtitle.** Threshold key release on the outcome of BFT consensus
 **Author.** Ember Arlynx
-**Series and version.** Preprint v0.1.0, December 2026
+**Series and version.** Draft: Release 1 (v0.1.0), 23 December 2026
 **Type.** Preprint, with a companion archive
 
 ## Abstract

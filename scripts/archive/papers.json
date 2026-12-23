@@ -2,6 +2,7 @@
  "consensus-release": {
   "title": "When May a Validator Release Its Share?",
   "version": "0.1.0",
+  "release": "Draft: Release 1",
   "source": [
    "pqtr",
    "papers/consensus-release"
@@ -234,6 +235,7 @@
  "silent-release": {
   "title": "Threshold Release Without a Ceremony",
   "version": "0.1.0",
+  "release": "Draft: Release 1",
   "source": [
    "pqtr",
    "papers/silent-release"
@@ -494,6 +496,7 @@
  "threshold-mlkem": {
   "title": "Stock ML-KEM Keys Without a Dealer",
   "version": "0.1.0",
+  "release": "Draft: Release 1",
   "source": [
    "pqtr",
    "papers/threshold-mlkem"
@@ -725,6 +728,7 @@
  "clearing-price": {
   "title": "A Clearing Price Without a Book",
   "version": "0.1.0",
+  "release": "Draft: Release 1",
   "source": [
    "pqtr",
    "papers/clearing-price"
@@ -930,6 +934,7 @@
  "lattice-tibe": {
   "title": "One Master Key for Every Future Block",
   "version": "0.1.0",
+  "release": "Draft: Release 1",
   "source": [
    "pqtr",
    "papers/lattice-tibe"
@@ -1416,6 +1421,7 @@
  "shuffle": {
   "title": "Shuffling Shamir Shares with Public Matchings",
   "version": "0.1.0",
+  "release": "Draft: Release 1",
   "source": [
    "pqtr",
    "papers/shuffle"
@@ -1505,7 +1511,8 @@
    ]
   },
   "not_references": {
-   "gao_decode": "Gao's polynomial-decoding algorithm, named in prose"
+   "gao_decode": "Gao's polynomial-decoding algorithm, named in prose",
+   "NEXT.md": "the file deposit.py writes beside an archive, named in prose"
   },
   "superseded_sections": [],
   "exclude": {
@@ -1635,6 +1642,7 @@
  "atomic-commit": {
   "title": "Who Must Be Safe for an Atomic Step?",
   "version": "0.1.0",
+  "release": "Draft: Release 1",
   "source": [
    "pqois",
    "papers/atomic-commit"
@@ -1782,6 +1790,7 @@
  "threshold-signing": {
   "title": "When May a Committee Sign?",
   "version": "0.1.0",
+  "release": "Draft: Release 1",
   "source": [
    "pqtr",
    "papers/threshold-signing"

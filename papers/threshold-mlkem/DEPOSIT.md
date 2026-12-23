@@ -3,7 +3,7 @@
 **Title.** Stock ML-KEM Keys Without a Dealer
 **Subtitle.** Exact Shamir-shared FIPS 203 key generation, anchored release, and linear 2f-private Module-LWE fast paths
 **Author.** Ember Arlynx
-**Series and version.** Preprint v0.1.0, December 2026
+**Series and version.** Draft: Release 1 (v0.1.0), 23 December 2026
 **Type.** Preprint, with a companion archive
 
 ## Abstract

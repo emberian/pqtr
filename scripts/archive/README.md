@@ -23,8 +23,9 @@ directory outside the repositories and upload nothing.
     # 4. From a finished paper to "ready to draft": steps 2, the deposition metadata from DEPOSIT.md, `zenodo preview`.
     ./deposit.py consensus-release --isabelle $A/isabelle/RUN --pin pqtr=COMMIT --pin workshop=COMMIT --pin pqois=COMMIT
 
-A build host is an entry of the configuration. `start` refuses a Mac, a host without free cores (`--wait HOURS` waits
-for them) and a second run at a time; the build runs at the lowest priority with its own heap store.
+A build host is an entry of the configuration; an entry with `"local": true` is the machine the tools run on, used
+without ssh (there Isabelle's own launcher queues the build in that machine's slots). `start` refuses a remote Mac, a host without free cores (`--wait HOURS` waits
+for them; `--ignore-load` starts anyway, when whoever answers for the host accepts that) and a second run at a time; the build runs at the lowest priority with its own heap store.
 
 `make_archive.py` compiles nothing on the machine it runs on: Rust items go to the host under "reproduce", through its
 build slots. Script items and the paper's LaTeX build run locally, one at a time, each behind the slot wrapper under "local" in the configuration,
@@ -40,7 +41,7 @@ working trees; both record every file that is not committed.
 | `scrub.py` | Replaces machine names and local paths in reports and saved outputs by neutral words, with a summary and a diff. It never alters code or theories: a hit there is a finding, to be fixed in the source. |
 | `make_archive.py` | Assembles the archive, reruns what can be rerun, compares, and writes the findings. |
 | `deposit.py` | Assembles the archive, writes the deposition metadata from the paper's `DEPOSIT.md`, and checks both offline with `zenodo preview`. It sends nothing: the commands that create, update and publish the draft are written to `deposit/NEXT.md` beside the archive, for the author to run. |
-| `papers.json` | Per paper: where its notes' abbreviations point, its sessions and crates, its reproduction commands, and what is left out and why. |
+| `papers.json` | Per paper: where its notes' abbreviations point, its sessions and crates, its reproduction commands, and what is left out and why. `version` names the files; `release`, when given, is what the paper's first page and the deposit's version field say ("Draft: Release 1"). |
 
 ## The paper and its notes
 

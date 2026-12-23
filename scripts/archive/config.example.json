@@ -30,6 +30,26 @@
    "limit": "4h",
    "threads": 6,
    "timeout_scale": 3
+  },
+  "THIS-MACHINE": {
+   "local": true,
+   "isabelle": "/path/to/Isabelle2026/bin/isabelle (a launcher that queues builds in this machine's slots, where it has one)",
+   "base_user_dir": "/path/to/a/home/.isabelle/Isabelle2026",
+   "base_sessions": [
+    "Pure",
+    "HOL",
+    "HOL-Analysis",
+    "HOL-Probability",
+    "Probabilistic_While",
+    "CryptHOL",
+    "Game_Based_Crypto"
+   ],
+   "work": "/path/for/runs",
+   "launch_env": "",
+   "launcher": "",
+   "limit": "4h",
+   "threads": 4,
+   "timeout_scale": 3
   }
  },
  "scrub": [

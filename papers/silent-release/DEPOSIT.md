@@ -3,7 +3,7 @@
 **Title.** Threshold Release Without a Ceremony
 **Subtitle.** Committed ML-KEM key schedules, and their secrecy when corruption follows the ciphertext
 **Author.** Ember Arlynx
-**Series and version.** Preprint v0.1.0, December 2026
+**Series and version.** Draft: Release 1 (v0.1.0), 23 December 2026
 **Type.** Preprint, with a companion archive
 
 ## Abstract

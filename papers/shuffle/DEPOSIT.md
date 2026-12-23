@@ -3,7 +3,7 @@
 **Title.** Shuffling Shamir Shares with Public Matchings
 **Subtitle.** Conditioned mixing of switching and block-permutation networks, optimistic reconstruction, and accountable carrier eviction
 **Author.** Ember Arlynx
-**Series and version.** Preprint v0.1.0, December 2026
+**Series and version.** Draft: Release 1 (v0.1.0), 23 December 2026
 **Type.** Preprint, with a companion archive (archive name `shuffle`)
 
 ## Abstract

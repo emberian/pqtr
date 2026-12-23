@@ -3,7 +3,7 @@
 **Title.** One Master Key for Every Future Block
 **Subtitle.** Erasure-free adaptive lattice threshold identity-based encryption, arbitrary-board safety, and private claimant release
 **Author.** Ember Arlynx
-**Series and version.** Preprint v0.1.0, December 2026
+**Series and version.** Draft: Release 1 (v0.1.0), 23 December 2026
 **Type.** Preprint, with a companion archive (archive name `lattice-tibe`)
 
 ## Abstract

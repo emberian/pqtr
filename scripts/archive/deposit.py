@@ -63,12 +63,19 @@ def metadata(name, p, md, license, date, tar):
     m = re.search(r"\bv(\d+\.\d+\.\d+)\b", need("Series and version"))
     if not m or m[1] != p["version"]:
         sys.exit(f"DEPOSIT.md gives version {m and m[1]}; papers.json has {p['version']}")
+    release = p.get("release")                    # the name the paper prints for this release, when it is not "Preprint vX"
+    if release and release not in fields["Series and version"]:
+        sys.exit(f"DEPOSIT.md does not name the release {release!r} that papers.json has")
     for k in ("abstract", "keywords", "contents of the archive"):
         if not sec.get(k):
             sys.exit(f"DEPOSIT.md has no section {k!r}")
     full = title + ((" " if title[-1] in "?!" else ": ") + sub if sub else "")
     family = author.split()[-1]
     desc = "".join(f"<p>{inline(par)}</p>" for par in re.split(r"\n\s*\n", sec["abstract"]))
+    if release and release.lower().startswith("draft"):
+        day = datetime.date.fromisoformat(date)
+        desc = (f"<p><strong>{html.escape(release)}</strong>, {day.day} {day.strftime('%B %Y')}. This is a draft release. "
+                "Later releases will appear as new versions of this record.</p>") + desc
     desc += f"<p>The companion archive (<code>{tar}</code>) contains:</p><ul>" + "".join(f"<li>{inline(x)}</li>" for x in items(sec["contents of the archive"])) + "</ul>"
     limits = items(next((v for k, v in sec.items() if k.startswith("known limitations")), ""))
     if limits:
@@ -77,7 +84,7 @@ def metadata(name, p, md, license, date, tar):
         check.append("DEPOSIT.md lists no known limitations; the description has none")
     meta = {"title": full, "creators": [{"name": f"{family}, {' '.join(author.split()[:-1])}"}],
             "upload_type": "publication", "publication_type": "preprint", "language": "eng", "access_right": "open",
-            "license": license, "version": p["version"], "publication_date": date, "description": desc,
+            "license": license, "version": release or p["version"], "publication_date": date, "description": desc,
             "keywords": [k.strip() for k in " ".join(sec["keywords"].split()).split(";") if k.strip()]}
     related, seen_doi = [], set()
     for line in items(sec.get("companion papers cited", "")):
@@ -143,17 +150,22 @@ def main():
     pdf = out / f"{name}.pdf"
     shutil.copyfile(pdfs[0], pdf)
     meta, check = metadata(a.paper, p, trees[key].text(f"{home}/DEPOSIT.md"), a.license, a.date, tar.name)
-    (out / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
     front = subprocess.run(["pdftotext", "-l", "1", str(pdf), "-"], stdout=subprocess.PIPE, text=True).stdout if shutil.which("pdftotext") else None
     if front is None:
-        check.append("pdftotext is missing: the first page of the PDF was not compared with the metadata")
+        check.append("pdftotext is missing: the first page of the PDF was not compared with the metadata, and the author's ORCID was not taken from it")
     else:
         flat = " ".join(front.split())
-        for want in (p["title"], f"Preprint v{p['version']}"):
+        orcid = re.search(r"\bORCID:?\s*(\d{4}-\d{4}-\d{4}-\d{3}[\dX])\b", flat)   # the identifier the paper prints under its one author
+        if orcid:
+            meta["metadata"]["creators"][0]["orcid"] = orcid[1]
+        else:
+            check.append("the first page of the PDF prints no ORCID; the creator has none in the metadata")
+        for want in (p["title"], p.get("release") or f"Preprint v{p['version']}"):
             if want not in flat:
                 check.append(f"the first page of the PDF does not have {want!r}")
         if "doi:" not in flat:
             check.append("the first page of the PDF prints no DOI (the earlier deposit has `doi:... (all versions)` under the series line)")
+    (out / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
     files = [str(out / "meta.json"), str(pdf), str(tar)]
     if not (root / "archive/isabelle").is_dir():
         sessions = "The archive has no sessions."
