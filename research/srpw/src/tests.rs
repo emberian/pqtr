@@ -56,11 +56,16 @@ fn round_trip(n: usize) {
         let s = quick([9; 32], n, k);
         let (bytes, secrets) = roster(&s);
         let releases: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
-        for mode in [Mode::Ramp, Mode::Exact128, Mode::Rom48] {
+        for mode in [Mode::Ramp, Mode::RomCompact, Mode::Exact128, Mode::Rom48] {
             let t = (2 * n).div_ceil(3).max(16 / mode.width());
             let c = s.committee(42, &bytes, t, mode).unwrap();
             let ct = c.encrypt(&id, b"transaction").unwrap();
-            assert_eq!(ct.len(), k * 32 * s.du + mode.wrap_bytes() * n + 16 + 11);
+            assert_eq!(ct.len(), c.header_len() + 16 + 11);
+            if k == 5 && n == 128 && mode == Mode::RomCompact {
+                // 2,240 B (14-bit c1) + 128 * 10 B (8 B hint + 2 B share) + 16 B tag = 3,536 B overhead!
+                assert_eq!(ct.len() - 11, 3_536);
+                assert_eq!(c.tape_len(), 32);
+            }
             let sibling = c.encrypt(&[41; 32], b"transaction").unwrap();
             for (offset, stride) in [(0, 1), (n - 1, n - 1), (7, 13)] {
                 let rs: Vec<_> = (0..t)
@@ -830,7 +835,7 @@ fn buy_every_ticket_and_spoil_all_ciphertexts() {
     let id = [0x99; 32];
     let releases: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
 
-    for mode in [Mode::Ramp, Mode::Rom48] {
+    for mode in [Mode::Ramp, Mode::Rom48, Mode::RomCompact] {
         let c = s.committee(42, &pairs, T, mode).unwrap();
         let mut spoiled = [true; TICKETS];
         spoiled[HONEST_TICKET] = false;
@@ -844,13 +849,17 @@ fn buy_every_ticket_and_spoil_all_ciphertexts() {
         assert_eq!(part.key_set_len(), T * release_len(&c));
         assert_eq!(part.key_set_len(), 86 * 642);
 
-        // Honest entry carries compact tape (172 B in Ramp, 32 B seed in Rom48).
+        // Honest entry carries compact tape (172 B in Ramp, 32 B seed in Rom48 / RomCompact).
         match &part.entries[HONEST_TICKET] {
             Entry::Opened { ticket, tape } => {
                 assert_eq!(*ticket, HONEST_TICKET as u32);
                 assert_eq!(
                     tape.len(),
-                    if mode == Mode::Rom48 { 32 } else { 2 * T }
+                    if matches!(mode, Mode::Rom48 | Mode::RomCompact) {
+                        32
+                    } else {
+                        2 * T
+                    }
                 );
             }
             Entry::Void { .. } => panic!("honest tx must not be voided"),
@@ -970,16 +979,9 @@ fn row_ii_directory_free_validator_and_nonempty_batch_indexing() {
     for sks in &mut secrets[t..] {
         let _ = sks.remove(0);
     }
-    let w_101 = build_directory_free_witness(
-        &s,
-        &trees,
-        &admitted,
-        0,
-        &spec_101,
-        &cts_101,
-        &full_rels_b0,
-    )
-    .unwrap();
+    let w_101 =
+        build_directory_free_witness(&s, &trees, &admitted, 0, &spec_101, &cts_101, &full_rels_b0)
+            .unwrap();
     if let DirectoryFreeWitness::Active {
         releases, silent, ..
     } = &w_101
@@ -1059,16 +1061,13 @@ fn row_ii_directory_free_validator_and_nonempty_batch_indexing() {
         .skip(n - t)
         .map(|sks| sks.remove(0).release_with_error(&id_104))
         .collect();
-    let w_104 = build_directory_free_witness(
-        &s,
-        &trees,
-        &admitted,
-        1,
-        &spec_104,
-        &cts_104,
-        &full_rels_b1,
-    )
-    .unwrap();
+    // Unused batch-1 secrets of silent validators are dropped locally by them.
+    for sks in &mut secrets[..n - t] {
+        let _ = sks.remove(0);
+    }
+    let w_104 =
+        build_directory_free_witness(&s, &trees, &admitted, 1, &spec_104, &cts_104, &full_rels_b1)
+            .unwrap();
     let opened_104 = tracker
         .verify_slot(&s, &spec_104, &cts_104, &w_104)
         .unwrap();
@@ -1077,4 +1076,189 @@ fn row_ii_directory_free_validator_and_nonempty_batch_indexing() {
         vec![(0, Some(b"rom48 valid".to_vec())), (1, None)]
     );
     assert_eq!(tracker.consumed_batches(), 2);
+
+    // Slot 105: active in Mode::RomCompact (consumes batch 2, 32B compact seed tape)!
+    let id_105 = [0xa5; 32];
+    let spec_105 = SlotSpec {
+        slot: 105,
+        t,
+        mode: Mode::RomCompact,
+        id: id_105,
+    };
+    let c_b2 = s
+        .committee_for_batch(105, 2, &admitted, t, Mode::RomCompact)
+        .unwrap();
+    let compact_good = c_b2.encrypt(&id_105, b"rom-compact valid").unwrap();
+    let mut compact_bad = c_b2.encrypt(&id_105, b"rom-compact bad").unwrap();
+    compact_bad[c_b2.header_len() - 1] ^= 0x80;
+    let cts_105 = vec![(0, compact_good.as_slice()), (1, compact_bad.as_slice())];
+    let full_rels_b2: Vec<FullRelease> = secrets
+        .iter_mut()
+        .take(t)
+        .map(|sks| sks.remove(0).release_with_error(&id_105))
+        .collect();
+    let w_105 =
+        build_directory_free_witness(&s, &trees, &admitted, 2, &spec_105, &cts_105, &full_rels_b2)
+            .unwrap();
+    let opened_105 = tracker
+        .verify_slot(&s, &spec_105, &cts_105, &w_105)
+        .unwrap();
+    assert_eq!(
+        opened_105,
+        vec![(0, Some(b"rom-compact valid".to_vec())), (1, None)]
+    );
+    assert_eq!(tracker.consumed_batches(), 3);
+}
+
+#[test]
+fn rom_compact_wire_sizes_and_adaptive_twin_opening_budget() {
+    // 1. Exact ciphertext overhead across all three specified committee tiers (K = 5):
+    //    2,240 B (14-bit c1) + 10 * N B wraps + 16 B tag = 3,536 / 7,376 / 22,736 B.
+    for (n, t, want_overhead) in [(128, 86, 3_536), (512, 342, 7_376), (2048, 1366, 22_736)] {
+        let s = Setup::new([0x31; 32], n).unwrap();
+        assert_eq!(
+            cipher::header_len_for(&s, Mode::RomCompact) + 16,
+            want_overhead
+        );
+        assert_eq!(cipher::tape_len_for(t, Mode::RomCompact), 32);
+    }
+
+    // 2. Adaptive post-ciphertext worst-case RS twin block at N = 128, t = 86, f = 42:
+    //    attacker corrupts 42 members and adaptively crafts `twin_id` agreeing on 28 honest
+    //    members (total 42 + 28 = 70 <= t - 16 = 70 shares for `id`). Sibling releases +
+    //    corrupt keys yield at most 70 < 86 valid releases for `id`, keeping `ct` sealed,
+    //    whereas 86 valid releases for `id` open `ct` and verify deterministically via `reopen`.
+    let (n, t, f) = (128, 86, 42);
+    let s = quick([0x77; 32], n, RANK);
+    let (pairs, secrets) = roster(&s);
+    let c = s.committee(42, &pairs, t, Mode::RomCompact).unwrap();
+    let id = [0x5a; 32];
+    let ct = c.encrypt(&id, b"adaptive compact payload").unwrap();
+    assert_eq!(ct.len() - b"adaptive compact payload".len(), 3_536);
+
+    // Choose 28 honest members outside corrupt set 0..42 for maximal RS challenge agreement.
+    let agree_honest: Vec<u16> = (0..28u16).map(|j| (f as u16) + j).collect();
+    let twin_id = s.code.twin(&id, &agree_honest);
+
+    let mut usable_for_target = Vec::new();
+    let mut target_releases = Vec::new();
+    for (i, sk) in secrets.into_iter().enumerate() {
+        if i < f {
+            let rel = sk.release(&id);
+            usable_for_target.push(rel.clone());
+            target_releases.push(rel);
+        } else {
+            // Honest member releases for `twin_id` in the twin scenario:
+            let twin_rel = sk.release(&twin_id);
+            if c.check(&id, &twin_rel).is_ok() {
+                usable_for_target.push(twin_rel);
+            }
+        }
+    }
+    assert_eq!(usable_for_target.len(), f + 28);
+    assert!(usable_for_target.len() <= t - 16);
+    assert_eq!(
+        c.combine(&id, &usable_for_target).err(),
+        Some(Error::TooFew)
+    );
+
+    // Fresh honest slot where honest quorum releases for `id`: opens cleanly with 32 B tape.
+    let (pairs2, secrets2) = roster(&s);
+    let c2 = s.committee(42, &pairs2, t, Mode::RomCompact).unwrap();
+    let ct2 = c2.encrypt(&id, b"adaptive compact payload").unwrap();
+    let rels2: Vec<_> = secrets2
+        .into_iter()
+        .take(t)
+        .map(|sk| sk.release(&id))
+        .collect();
+    let combined = c2.combine(&id, &rels2).unwrap();
+    let (tape, pt) = combined.open(&ct2).unwrap();
+    assert_eq!(tape.len(), 32);
+    assert_eq!(pt, b"adaptive compact payload");
+    assert_eq!(
+        c2.reopen(&id, &ct2, &tape).unwrap(),
+        b"adaptive compact payload"
+    );
+    let _ = target_releases;
+}
+
+#[test]
+#[ignore = "requires python3"]
+fn python_rom_compact_crosscheck() {
+    // Pure-Python stdlib cross-check of Z_{8q} (B=2, C=1) seal / Z_{16q} open reconciliation
+    // and RomCompact SHAKE256 wrap/key masks against Rust across all three primes.
+    let py = r#"
+import hashlib, struct, sys
+PRIMES = [33550337, 67104769, 134176769]
+domain = bytes([0x11]) * 32
+ident = bytes([0x22]) * 32
+tape = bytes(range(32))
+out = bytearray()
+for q in PRIMES:
+    dot = [((h * 1999993 + 1234567) % q) - q // 2 for h in range(64)]
+    flood = [((h * 7919) % 40001) - 20000 for h in range(64)]
+    dither = bytes(((h * 73 + 19) & 0xff) for h in range(24))
+    buf = int.from_bytes(dither, "little")
+    betas = [(buf >> (3 * h)) & 7 for h in range(64)]
+    hint = bytearray(8)
+    r_seed = bytearray(16)
+    for h in range(64):
+        x = (dot[h] + flood[h]) % q
+        idx = (8 * x + betas[h]) // q
+        h1 = idx & 1
+        s2 = (idx >> 1) & 3
+        hint[h // 8] |= h1 << (h % 8)
+        r_seed[h // 4] |= s2 << (2 * (h % 4))
+        # Receiver side with noisy perturbation within (q - 7) // 16:
+        emax = (q - 7) // 16
+        err = emax if (h & 1) == 0 else -emax
+        y = (x + err) % q
+        w = (16 * y + 8 - 2 * h1 * q + q) % (16 * q)
+        assert ((w // (4 * q)) & 3) == s2
+    mask = hashlib.shake_256(
+        b"srpw/1/rom-compact/wrap" + domain + ident + struct.pack("<I", 7) + bytes(r_seed)
+    ).digest(2)
+    out.extend(hint)
+    out.extend(r_seed)
+    out.extend(mask)
+aead_key = hashlib.shake_256(b"srpw/1/rom-compact/key" + domain + ident + tape).digest(32)
+out.extend(aead_key)
+sys.stdout.buffer.write(bytes(out))
+"#;
+    let out = std::process::Command::new("python3")
+        .args(["-c", py])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut expected = out.stdout.as_slice();
+    let domain = [0x11u8; 32];
+    let ident = [0x22u8; 32];
+    let tape: [u8; 32] = std::array::from_fn(|i| i as u8);
+    for q in [33_550_337i32, 67_104_769, 134_176_769] {
+        let q64 = q as i64;
+        let dot: [i64; 64] =
+            std::array::from_fn(|h| ((h as i64 * 1_999_993 + 1_234_567) % q64) - q64 / 2);
+        let flood: [i32; 64] =
+            std::array::from_fn(|h| (((h as i64 * 7_919) % 40_001) - 20_000) as i32);
+        let dither: [u8; 24] = std::array::from_fn(|h| ((h * 73 + 19) & 0xff) as u8);
+        let (hint, r_seed) = adaptive::reconcile_seal_64(&dot, &flood, &dither, q);
+        let emax = (q64 - 7) / 16;
+        let noisy_dot: [i64; 64] = std::array::from_fn(|h| {
+            let err = if h & 1 == 0 { emax } else { -emax };
+            dot[h] + flood[h] as i64 + err
+        });
+        assert_eq!(adaptive::reconcile_open_64(&noisy_dot, &hint, q), r_seed);
+        let mask = adaptive::rom_compact_wrap_mask(&domain, &ident, 7, &r_seed).to_le_bytes();
+        assert_eq!(expected.split_off(..8).unwrap(), hint);
+        assert_eq!(expected.split_off(..16).unwrap(), r_seed);
+        assert_eq!(expected.split_off(..2).unwrap(), mask);
+    }
+    assert_eq!(
+        expected,
+        adaptive::rom_compact_aead_key(&domain, &ident, &tape)
+    );
 }

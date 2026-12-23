@@ -74,7 +74,7 @@ fn main() {
                     .collect::<Vec<_>>()
             });
             let release_us = ms * 1000. / n as f64;
-            for mode in [Mode::Ramp, Mode::Exact128, Mode::Rom48] {
+            for mode in [Mode::Ramp, Mode::RomCompact, Mode::Exact128, Mode::Rom48] {
                 let c = s.committee(42, &directory, t, mode).unwrap();
                 let mut enc = vec![];
                 let mut combine = vec![];

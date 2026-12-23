@@ -93,6 +93,52 @@ fn verify_merkle(mut hash: Hash, mut index: usize, path: &[Hash]) -> Hash {
     hash
 }
 
+/// Depth of an [EpochTree] Merkle path for an epoch of `epoch_slots` batches.
+pub fn epoch_tree_depth(epoch_slots: usize) -> Option<usize> {
+    if epoch_slots == 0 {
+        return None;
+    }
+    let batch_cap = epoch_slots.next_power_of_two();
+    Some((CHALLENGES.trailing_zeros() + batch_cap.trailing_zeros()) as usize)
+}
+
+/// Verify a single [SilentColumn] opening against a member's 32-byte epoch root
+/// at `(batch, id)` and return the authenticated public key vector `u_j`.
+pub(crate) fn verify_silent_column(
+    setup: &Setup,
+    batch: usize,
+    epoch_slots: usize,
+    id: &Hash,
+    root: &Hash,
+    col: &SilentColumn,
+) -> Result<Vector, DirFreeError> {
+    let Some(depth) = epoch_tree_depth(epoch_slots) else {
+        return Err(DirFreeError::Parameters);
+    };
+    let j = col.member;
+    let col_bytes = setup.k * D * setup.bits / 8;
+    if j >= setup.n || col.u_bytes.len() != col_bytes {
+        return Err(DirFreeError::InvalidSilentColumn(j));
+    }
+    if batch >= epoch_slots {
+        return Err(DirFreeError::BatchExhausted);
+    }
+    if col.path.len() != depth {
+        return Err(DirFreeError::BadMerkleProof(j));
+    }
+    let u = vectors(unpack(&col.u_bytes, setup.bits), setup.k);
+    if u.iter().flatten().any(|&v| v >= setup.ring.q) {
+        return Err(DirFreeError::InvalidSilentColumn(j));
+    }
+    let c_idx = challenge_index(setup, id, j);
+    let leaf = u_leaf(batch, c_idx, &col.u_bytes);
+    let merkle_idx = (batch * CHALLENGES) + c_idx;
+    if verify_merkle(leaf, merkle_idx, &col.path) != *root {
+        return Err(DirFreeError::BadMerkleProof(j));
+    }
+    Ok(u)
+}
+
 /// A releasing validator's `(z_i, z'_i)` (no column bytes).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FullRelease {
@@ -212,6 +258,20 @@ impl EpochTree {
         self.batch_tree[1]
     }
 
+    /// Whether this tree is the tree of `admitted` as far as batch `batch` is concerned:
+    /// the same member, the same number of batches, and the same registered pair there.
+    /// A caller that passes prebuilt trees beside registrations uses it so that a root
+    /// can never vouch for a different registration's pair.
+    pub(crate) fn built_from(&self, admitted: &Admitted, batch: usize) -> bool {
+        self.member == admitted.member
+            && self.slots == admitted.pairs.len()
+            && batch < self.slots
+            && {
+                let (a, b) = &self.pairs[batch];
+                pack(a.iter().chain(b).flatten().copied(), self.bits) == admitted.pairs[batch]
+            }
+    }
+
     fn path_for(&self, batch: usize, c_idx: usize) -> Vec<Hash> {
         let mut path = Vec::new();
         let u_nodes = &self.u_trees[batch];
@@ -295,7 +355,10 @@ impl DirectoryFreeWitness {
             Self::Active {
                 releases, silent, ..
             } => {
-                releases.iter().map(AuthenticatedRelease::wire_len).sum::<usize>()
+                releases
+                    .iter()
+                    .map(AuthenticatedRelease::wire_len)
+                    .sum::<usize>()
                     + silent.iter().map(SilentColumn::wire_len).sum::<usize>()
             }
         }
@@ -355,6 +418,16 @@ impl BatchTracker {
         self.next_batch
     }
 
+    /// Spend the next batch without verifying anything for it: its tickets were voided
+    /// at consensus, and members elsewhere may have released its pair already.
+    pub fn skip_batch(&mut self) -> Result<(), DirFreeError> {
+        if self.next_batch >= self.slots {
+            return Err(DirFreeError::BatchExhausted);
+        }
+        self.next_batch += 1;
+        Ok(())
+    }
+
     /// Verify a slot's `DirectoryFreeWitness` and `KeyPart` without holding any
     /// pair directory, advancing `next_batch` if and only if `!cts.is_empty()`.
     pub fn verify_slot(
@@ -399,7 +472,6 @@ impl BatchTracker {
         let mut u_keys: Vec<Option<Vector>> = vec![None; n];
         let mut verified_z: Vec<(usize, Vector)> = Vec::with_capacity(releases.len());
         let rel_bytes = setup.k * D * 4 / 8;
-        let col_bytes = setup.k * D * setup.bits / 8;
 
         // 1. Recompute u_i = A^T z_i + z'_i (mod q) directly for releasing validators!
         for auth in releases {
@@ -436,25 +508,13 @@ impl BatchTracker {
         // 2. Verify Merkle column openings ONLY for the remaining silent validators!
         for col in silent {
             let j = col.member;
-            if j >= n || col.u_bytes.len() != col_bytes {
+            if j >= n {
                 return Err(DirFreeError::InvalidSilentColumn(j));
             }
             if u_keys[j].is_some() {
                 return Err(DirFreeError::DuplicateMember(j));
             }
-            if col.path.len() != self.depth {
-                return Err(DirFreeError::BadMerkleProof(j));
-            }
-            let u = vectors(unpack(&col.u_bytes, setup.bits), setup.k);
-            if u.iter().flatten().any(|&v| v >= setup.ring.q) {
-                return Err(DirFreeError::InvalidSilentColumn(j));
-            }
-            let c_idx = challenge_index(setup, &spec.id, j);
-            let leaf = u_leaf(*batch, c_idx, &col.u_bytes);
-            let merkle_idx = (*batch * CHALLENGES) + c_idx;
-            if verify_merkle(leaf, merkle_idx, &col.path) != self.roots[j] {
-                return Err(DirFreeError::BadMerkleProof(j));
-            }
+            let u = verify_silent_column(setup, *batch, self.slots, &spec.id, &self.roots[j], col)?;
             u_keys[j] = Some(u);
         }
 
@@ -476,7 +536,11 @@ impl BatchTracker {
     }
 }
 
-fn check_release_against_u(setup: &Setup, u: &[Poly], r: &Release) -> Result<Vector, Error> {
+pub(crate) fn check_release_against_u(
+    setup: &Setup,
+    u: &[Poly],
+    r: &Release,
+) -> Result<Vector, Error> {
     let i = r.member;
     if i >= setup.n || r.bytes.len() != setup.k * D * 4 / 8 {
         return Err(Error::InvalidRelease(i));
@@ -611,8 +675,7 @@ pub fn build_directory_free_witness(
             if setup.product_plus(&z, &z_err, true) != committee.public_key(fr.member, &spec.id) {
                 continue;
             }
-            let auth =
-                trees[fr.member].authenticate_release(setup, batch, &spec.id, fr.clone())?;
+            let auth = trees[fr.member].authenticate_release(setup, batch, &spec.id, fr.clone())?;
             is_releaser[fr.member] = true;
             chosen_auth.push(auth);
             chosen_short.push(short);

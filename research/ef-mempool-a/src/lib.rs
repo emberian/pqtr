@@ -22,11 +22,16 @@
 //!   Reed–Solomon challenge code, Row (ii) directory-free validator
 //!   verification (32-byte per-validator epoch roots, 0 bytes and 0 consumed
 //!   pairs on empty slots, Merkle column openings only for silent members),
-//!   and prepaid-gas 1-keyset-per-slot `Void` dispute settlement.
+//!   and prepaid-gas 1-keyset-per-slot `Void` dispute settlement; with the compact
+//!   adaptive-opening wrap mode, a directory-holding validator that takes a key set or a
+//!   succinct proof for the void tickets, and the chain rules of [srpw_rules] (the
+//!   bitfield in the next slot or a refund, two batches after a rejected payload, and
+//!   refusals that count only where they were made).
 #![forbid(unsafe_code)]
 pub mod chain;
 pub mod private;
 pub mod shares;
 pub mod slot;
 pub mod srpw_mempool;
+pub mod srpw_rules;
 pub mod ticketbound;

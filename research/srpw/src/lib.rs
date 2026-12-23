@@ -3,6 +3,7 @@
 //! A committee is built only from registrations whose proof of well-formed
 //! keys verified (`Setup::admit`). No side-channel protection, persistent
 //! one-release guard or production sampler.
+pub mod adaptive;
 mod block;
 mod cipher;
 pub mod dirfree;
@@ -10,9 +11,11 @@ mod field;
 mod index;
 mod proof;
 mod ring;
+pub mod succinct;
 mod wire;
 mod zq;
 
+pub use adaptive::{COMPACT_WRAP_BYTES, CompactMargin, compact_margin};
 pub use block::{Entry, Invalid, KeyPart, Opened, Settled, release_len, settle};
 pub use dirfree::{
     AuthenticatedRelease, BatchTracker, DirFreeError, DirectoryFreeWitness, EpochTree, FullRelease,
@@ -23,6 +26,11 @@ use ring::{D, Poly, Ring};
 use sha3::{
     Shake256,
     digest::{ExtendableOutput, Update, XofReader},
+};
+pub use succinct::{
+    BlockSpec, BlockStatement, OpenedTickets, ProofPolicy, SuccinctBlockProof, SuccinctError,
+    SuccinctShape, TicketVerdict, VoidEvidence, VoidProof, ct_digest, open_block,
+    verify_opening_with_admitted, verify_opening_with_columns,
 };
 use wire::{pack, unpack};
 
@@ -49,11 +57,16 @@ pub enum Mode {
     /// Adaptive-opening ROM wrap mode: 32 B wrap of a 128-bit random r_i plus
     /// 16 B ROM-masked Exact128 share w_i = H(r_i) XOR s_i (48 B/member wrap, 32 B seed tape).
     Rom48,
+    /// Compact adaptive-opening ROM wrap mode: 8 B stride-4 (B=2, C=1) unbiased Z_{8q}
+    /// Peikert reconciliation hint extracting a 128-bit r_i plus 2 B ROM-masked GF(2^16)
+    /// ramp share w_i = H_16(r_i) XOR s_i, with 14-bit c_1 at rank 5 and hashed AEAD key
+    /// (10 B/member wrap, 3,536 B ct overhead at N = 128, 32 B seed tape).
+    RomCompact,
 }
 impl Mode {
     fn width(self) -> usize {
         match self {
-            Self::Ramp => 1,
+            Self::Ramp | Self::RomCompact => 1,
             Self::Exact128 | Self::Rom48 => 8,
         }
     }
@@ -61,12 +74,14 @@ impl Mode {
         match self {
             Self::Ramp => 1,
             Self::Exact128 => 8,
+            Self::RomCompact => 10,
             Self::Rom48 => 48,
         }
     }
     pub(crate) fn wrap_bytes(self) -> usize {
         match self {
             Self::Ramp => 4,
+            Self::RomCompact => adaptive::COMPACT_WRAP_BYTES,
             Self::Exact128 => 32,
             Self::Rom48 => 48,
         }
@@ -218,6 +233,12 @@ impl Setup {
 
     pub fn release_entry_len(&self) -> usize {
         2 + self.k * D * 4 / 8
+    }
+
+    /// Bytes a ciphertext of `mode` adds to its plaintext: `c1`, every member's wrap and
+    /// the AEAD tag (`3,536` in `Mode::RomCompact` at `N = 128`).
+    pub fn ciphertext_overhead(&self, mode: Mode) -> usize {
+        cipher::header_len_for(self, mode) + 16
     }
 
     fn fits(&self, epoch: &Epoch, member: usize) -> bool {
