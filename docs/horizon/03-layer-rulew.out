@@ -1,0 +1,52 @@
+0. The patched model with the companion's rules, three of its rows (expected: termination;
+   none; termination).
+   carried k=2 m=2, R1 forks: 2646 states; violated: termination
+   excuse  k=2 m=2, R1 forks: 2725 states; violated: none
+   excuse  k=2 m=3, R1 and R3 fork: 234574 states; violated: termination
+
+1. Rule W, arbiters with two branches at a handover, no late corruption.
+   wild k=2 m=2, unsafe and forking: R1: 2725 states; violated: none
+   wild k=2 m=2, unsafe and forking: R2: 3776 states; violated: none
+   wild k=2 m=3, unsafe and forking: R1: 6753 states; violated: none
+   wild k=2 m=3, unsafe and forking: R2: 9010 states; violated: none
+   wild k=2 m=3, unsafe and forking: R3: 9548 states; violated: none
+   wild k=3 m=2, unsafe and forking: R1: 17061 states; violated: none
+   wild k=3 m=2, unsafe and forking: R2: 21992 states; violated: none
+   wild k=2 m=2, unsafe and forking: R1, P1: 29375 states; violated: none
+   wild k=2 m=2, unsafe and forking: R2, P1: 42800 states; violated: none
+   wild k=2 m=3, unsafe and forking: R1, R2: 220207 states; violated: none
+   wild k=2 m=3, unsafe and forking: R1, R3: 234574 states; violated: termination
+   wild k=2 m=3, unsafe and forking: R2, R3: 320584 states; violated: none
+   wild k=2 m=2, unsafe and forking: R1, R2: 44237 states; violated: agreement
+   The row that fails, with EXT:
+   wild k=2 m=3, unsafe and forking: R1, R3: 239552 states; violated: none
+   carried k=2 m=3, unsafe and forking: R1, R3: 227872 states; violated: termination
+
+2. Rule W with no fork at all: every assignment of unsafe and dead instances, against the
+   paper's protocol. Columns as in the companion: assignments, termination fails, validity
+   fails, agreement fails, agreement differs from the paper's characterization.
+     k,m=(2, 1)  arbiter dead       wild [5, 5, 0, 0, 0]  carried [5, 5, 0, 0, 0]
+     k,m=(2, 1)  arbiter unsafe     wild [5, 5, 0, 3, 0]  carried [5, 5, 0, 3, 0]
+     k,m=(2, 1)  nobody to block    wild [15, 0, 0, 1, 0]  carried [15, 0, 0, 1, 0]
+     k,m=(2, 1)  participant unsafe wild [2, 0, 0, 0, 0]  carried [2, 0, 0, 0, 0]
+     k,m=(2, 2)  arbiter dead       wild [13, 13, 0, 0, 0]  carried [13, 13, 0, 0, 0]
+     k,m=(2, 2)  arbiter unsafe     wild [11, 11, 0, 1, 0]  carried [11, 11, 0, 1, 0]
+     k,m=(2, 2)  nobody to block    wild [7, 0, 0, 0, 0]  carried [7, 0, 0, 0, 0]
+     k,m=(2, 2)  participant unsafe wild [2, 0, 0, 0, 0]  carried [2, 0, 0, 0, 0]
+     k,m=(3, 1)  arbiter dead       wild [7, 7, 0, 0, 0]  carried [7, 7, 0, 0, 0]
+     k,m=(3, 1)  arbiter unsafe     wild [7, 7, 0, 7, 0]  carried [7, 7, 0, 7, 0]
+     k,m=(3, 1)  nobody to block    wild [7, 0, 0, 0, 0]  carried [7, 0, 0, 0, 0]
+     k,m=(3, 1)  participant unsafe wild [12, 0, 0, 0, 0]  carried [12, 0, 0, 0, 0]
+   identical rows: True
+
+3. The control: a safe arbiter's retired validator set signs a second branch after the arbiter
+   has decided. The other arbiter is unsafe (k=2, m=2).
+   carried R2 unsafe, late corruption of R1: 26000 states; violated: termination
+   carried R1 unsafe, late corruption of R2: 16000 states; violated: termination
+   carried R2 unsafe, no late corruption: 16500 states; violated: termination
+   excuse  R2 unsafe, late corruption of R1: 31790 states; violated: agreement, termination
+   excuse  R1 unsafe, late corruption of R2: 19630 states; violated: agreement, termination
+   excuse  R2 unsafe, no late corruption: 17320 states; violated: termination
+   wild    R2 unsafe, late corruption of R1: 32650 states; violated: agreement, termination
+   wild    R1 unsafe, late corruption of R2: 20270 states; violated: agreement, termination
+   wild    R2 unsafe, no late corruption: 17320 states; violated: termination

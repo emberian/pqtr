@@ -1,0 +1,66 @@
+A. Rosters. q = n - f - c; two quorums share 2q - n; counting crashes as Byzantine needs 3(f + c) + 1.
+     f   c    n    q  2q-n  n if crashes count as Byzantine
+    10   0   31   21    11                               31
+     8   3   31   20     9                               34
+     6   6   31   19     7                               37
+     4   9   31   18     5                               40
+    20  19   99   60    21                              118
+    25  11   98   62    26                              109
+
+B. Bytes per slot per validator, inbound, good case, payload excluded.
+       n  MAC core + ML-DSA RATIFY  one-time votes + one-time RATIFY  ratio
+      31                   106.1kB                            44.4kB   0.42
+     100                   349.8kB                           146.5kB   0.42
+    1000                  3529.5kB                          1478.5kB   0.42
+   (one-time side per peer: a notarize vote 692 B, a finalize reveal 84 B, a RATIFY 704 B)
+
+   A finality certificate of one instance of 31 (q = 21), and a cut of 100 such instances:
+     one-time list      24.9 kB   cut  2.49 MB
+     ML-DSA-65 list     69.5 kB   cut  6.95 MB
+     one aggregate     107.5 kB   cut  0.11 MB (measured, 0.96 s)
+
+   What a verifier holds per validator per epoch: a 32 B root for the vote tree, and 1952 B
+   more if the instance also signs cut votes with ML-DSA-65.
+     n =  31:   1.0 kB hash-only,   61.5 kB with ML-DSA keys
+     n = 100:   3.2 kB hash-only,  198.4 kB with ML-DSA keys
+
+   Key generation: two one-time keys and two reveals per slot are 12,242 hash calls,
+   200,572,928 per epoch of 16,384 slots. The table of leaves a member gives its peers is
+   2.1 MB per epoch against 448 B of path per vote without it.
+
+C. Closed epochs. 66,205 cases (n up to 40, every threshold above n/2, every b, every split of the
+   signers): 0 in which b <= 2*kappa - n - 1 and the keys that were never erased reach kappa.
+   n = 31, kappa = 21: with b = 10 the adversary can ever hold at most 20 keys of the epoch; with b = 11, 21.
+   n = 100, kappa = 67: with b = 33 the adversary can ever hold at most 66 keys of the epoch; with b = 34, 67.
+   A verifier's threshold kappa above the quorum q with which the set hands over: the handover has q
+   signers, so the keys never erased are at most b + n - q, and the bound is b <= kappa + q - n - 1.
+     n = 100, q = 67, kappa = 67: safe while active up to b = 33, closed for ever up to b = 33
+     n = 100, q = 67, kappa = 75: safe while active up to b = 49, closed for ever up to b = 41
+     n = 100, q = 67, kappa = 80: safe while active up to b = 59, closed for ever up to b = 46
+     n = 31, q = 21, kappa = 26: safe while active up to b = 20, closed for ever up to b = 15
+
+D. Convicted arbiters as wildcards. 448 assignments (m up to 7, every l > m/2, s = 2(m - l) + 1, at most
+   m - s unsafe, all of them convicted): 0 in which both outcomes can be certified.
+   If a safe arbiter can be convicted (m = 2, l = 2, arbiter 1 unsafe, arbiter 0 safe but
+   convictable): 2 of 2 choices of its outcome admit certificates for both. This is the second world
+   of the paper's theorem on arbiters that fork.
+   Termination needs l arbiters that answer or are convicted: at s = 1, every arbiter.
+
+E. Corruptions needed to rewrite a height that was certified at threshold kappa while at most
+   2*kappa - n - 1 members were corrupt.
+      n  kappa  keys kept for ever  erased at handover  punctured per height
+     31     21                  11        11 before it   21 at once, or none
+    100     67                  34        34 before it   67 at once, or none
+    100     80                  60        60 before it   80 at once, or none
+   1000    667                 334       334 before it  667 at once, or none
+   Last column: a verifier that checks a certificate at every height cannot be shown a rewrite at
+   all; one that skips relies on one honest signer of the certificate it is shown.
+
+F. Recovery after a fork (core-v3.md section 3.3: a prefix finalized at threshold k is kept when
+   2b < 2k - n - c + m, m the members that the fork evidence exposes). n = 100, (f, c) = (20, 19), q = 61.
+      k  m = 0 (MAC core) m = 2q - n = 22 (signed votes)
+     61            b <= 1                        b <= 12
+     67            b <= 7                        b <= 18
+     75           b <= 15                        b <= 26
+     80           b <= 20                        b <= 31
+   A bound at or below f = 20 says nothing: below f the core does not fork.
