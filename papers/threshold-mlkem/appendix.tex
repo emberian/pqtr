@@ -263,13 +263,14 @@ ML-DSA-65-signed round root each; it is not the measured traffic of Table~\ref{t
 is $\approx 1.04$\kB{} per key in a 1,536-key session. Shares take 12 bits while $n + \ell \le 3{,}329$ and 24 bits
 over $\GF(3329^2)$ above. Every figure of the table is printed by \texttt{sparse\_kem.py} of the archive, which
 follows the two functions of the crate line by line; the sparse column at $n \ge 4{,}096$ is also printed by the
-crate's benchmark. \emph{Measured} on one core of an Apple M2~Max, one \texttt{BluesteinFp2Domain} evaluation
-of a degree-$f$ polynomial at all $n$ points takes 0.49\,ms at $n = 4{,}096$, 2.35\,ms at $n = 16{,}384$, 5.30\,ms at
-$n = 32{,}768$ and 23.9\,ms at $n = 100{,}000$ (a second run with other work on the machine was within 4\%). The
+crate's benchmark. \emph{Measured} on one isolated Zen~5 core of an AMD Ryzen AI~9 HX~PRO~370 pinned at 4.0\,GHz
+(one run, saved as \texttt{crates/pqtr-sparse/research/bench.out}), one \texttt{BluesteinFp2Domain} evaluation
+of a degree-$f$ polynomial at all $n$ points takes 0.44\,ms at $n = 4{,}096$, 2.32\,ms at $n = 16{,}384$, 4.98\,ms at
+$n = 32{,}768$ and 20.6\,ms at $n = 100{,}000$. The
 sessions run end to end (\emph{measured}, 40-bit sortition target, 8 data polynomials per dealer, all seats in one
-process) are $n = 64$, $\ell = 8$: 60 dealers, 39 extracted sharings per data polynomial, 312\,ms, 15,540\,B of
+process) are $n = 64$, $\ell = 8$: 60 dealers, 39 extracted sharings per data polynomial, 417.9\,ms, 15,540\,B of
 envelopes received and a 15,528\,B check posted per seat; and $n = 256$, $\ell = 32$: 196 dealers, 111 sharings,
-2,073\,ms, 63,308\,B and 16,051\,B.
+2,642.5\,ms, 63,308\,B and 16,051\,B.
 
 \begin{table}[!ht]
 \caption{Sparse dealing: expected dealers and corrupt-winner bound $t$ (\emph{computed}), and bytes per validator

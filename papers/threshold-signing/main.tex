@@ -76,7 +76,7 @@ decision rule, under which multi-slot unforgeability across $M$ slots and $f$ ad
 Isabelle/CryptHOL with loss $M$ to single-key EUF-CMA security. Second, we construct a one-post-decision-message
 Module-LWE threshold signature scheme with durable pre-sign lock quorums, an exact integer cyclotomic-trace challenge
 cap, BDLOP share attribution, and erasure-free adaptive dealer simulation; signatures are $9{,}256$~bytes at every
-committee size and verify in $0.266$~ms. For committees beyond $n = 2{,}000$, a cohort of about $390$ dealers drawn by
+committee size and verify in $0.233$~ms. For committees beyond $n = 2{,}000$, a cohort of about $390$ dealers drawn by
 anonymous sortition replaces all-validator dealing, which lowers the dealing messages a validator receives per pool at
 $n = 100{,}000$ from $1{,}198$ to $4.70$~MiB; the cohort's $2^{-128}$ survivor bound, erasure-free exchangeability, and
 number-theoretic transform share evaluation are machine-checked in Lean~4. Third, for committees avoiding distributed key generation and
@@ -125,7 +125,7 @@ unforgeability at every threshold $k \le 3f + 1$ when the external message omits
 external signature before any validator decides even when the round is included at $k = 2f + 1$. External verifiers
 without consensus state therefore force the \emph{decision rule}: honest validators sign only after deciding (or after
 an $(n - f)$ durable lock quorum on an untrusted log). Section~\ref{sec:lattice} derives a compact Module-LWE
-threshold signature scheme that signs in one post-decision message of $11{,}562$~bytes, attributes bad shares via
+threshold signature scheme that signs in one post-decision message of $17{,}706$~bytes, attributes bad shares via
 homomorphic BDLOP commitments~\cite{baum2018more}, prevents forked-board nonce reuse via durable locks, and achieves
 adaptive dealer security with zero randomness erasure; beyond a few thousand validators, where every validator dealing
 to every other costs each of them hundreds of megabytes per pool, it deals from a cohort of a few hundred validators
@@ -305,7 +305,7 @@ points on degree $f$ are wrong (Reed--Solomon unique decoding corrects $\lfloor 
 points), nor can a verifier check shortness of $\mathbf{z}_i$ directly because Shamir shares at $\alpha_i \ne 0$ are
 uniform modulo $q$. We bind each seat's non-short Shamir shares $\mathbf{s}_i, \mathbf{p}_{\pi,i} \in R_q^\ell$ using
 linearly homomorphic BDLOP commitments~\cite{baum2018more} with public matrices $B_0 \in R_q^{k_0 \times m_r}$ and
-$B_1 \in R_q^{\ell \times m_r}$ ($k_0 = 4, m_r = 8$). Summed across $j \in \mathit{Qual}$ (again publishing zero
+$B_1 \in R_q^{\ell \times m_r}$ ($k_0 = 4$, $m_r = k_0 + 2\ell = 16$). Summed across $j \in \mathit{Qual}$ (again publishing zero
 per-dealer commitments so Lemma~X holds unchanged), seat $i$ receives short randomness $\mathbf{r}_{s,i} \in R^{m_r}$
 (from $\mathrm{CBD}_2$) and wide pool randomness $\mathbf{r}_{p,\pi,i} \in R^{m_r}$, while the public headers record
 \begin{equation}\label{eq:bdlop}
@@ -315,12 +315,21 @@ per-dealer commitments so Lemma~X holds unchanged), seat $i$ receives short rand
 \end{aligned}
 \end{equation}
 Seat $i$'s partial signature is $(\mathbf{z}_i, \mathbf{r}_{z,i} = \mathbf{r}_{p,\pi,i} + c\mathbf{r}_{s,i})$
-($11{,}562$~bytes on the wire). Anyone verifies seat $i$'s share in $O(1)$ ring operations by checking that
+($17{,}706$~bytes on the wire). Anyone verifies seat $i$'s share in $O(1)$ ring operations by checking that
 $\mathbf{r}_{z,i}$ meets its short norm bound, $B_0 \mathbf{r}_{z,i} \equiv \mathbf{t}_{0,p,\pi,i} +
 c\mathbf{t}_{0,s,i} \pmod q$, and $B_1 \mathbf{r}_{z,i} + \mathbf{z}_i \equiv \mathbf{t}_{1,p,\pi,i} +
 c\mathbf{t}_{1,s,i} \pmod q$. Any altered $\tilde{\mathbf{z}}_i \ne \mathbf{z}_i$ requires a short Module-SIS kernel
 vector $B_0(\tilde{\mathbf{r}}_{z,i} - \mathbf{r}_{z,i}) \equiv \mathbf{0} \pmod q$; invalid shares produce standalone
 blame proofs and are dropped before $\mathbf{r}_{z,i}$ is discarded from the $9{,}256$-byte combined signature.
+
+The commitments are published, so their width $m_r$ is fixed by what they may reveal. A commitment is $k_0 + \ell =
+10$ equations over $R_q$ in the $m_r$ unknowns of its randomness. With fewer unknowns than equations, some
+combination of the equations cancels the randomness and leaves a linear form of the committed share, the same form at
+every seat, so that interpolating it over $f + 1$ seats gives that form of $\mathbf{s}$; at $m_r = 8$ there are two.
+At $m_r = k_0 + \ell$ no form is left, but the randomness is then a function of the share, and a commitment is
+$k_0 + \ell$ noisy equations on it. Every unknown beyond $k_0 + \ell$ adds one to the rank of a Module-LWE instance of
+which $(B_0; B_1)\,\mathbf{r}$ is a sample. At $m_r = k_0 + 2\ell$ that rank is $\ell$, the rank of the key itself, and
+a commitment is pseudorandom whatever it commits to (Section~\ref{sec:security}).
 
 \para{Sparse dealing for large committees.} Everything an external verifier touches is already independent of $n$:
 the verification key, the signature and the verification equation involve only the sums $\mathbf{b}$ and
@@ -378,7 +387,7 @@ things change in transit. Each dealer also Shamir-shares its $A\mathbf{s}^{(j)} 
 is opened only as a sum, by interpolation from the summed shares of $f + 1$ seats, so that no dealer's own value is
 published and Lemma~X applies as stated; $\mathbf{w}_\pi$ is opened the same way. And since $n$ seat commitments no
 longer fit in a header ($896$~MB at $n = 100{,}000$), they are placed under a Merkle root and a partial signature
-carries its own two commitments with their paths: $30{,}580$~bytes at $n = 100{,}000$ in place of $11{,}562$. It is
+carries its own two commitments with their paths: $36{,}724$~bytes at $n = 100{,}000$ in place of $17{,}706$. It is
 checked against them by the two equations and the norm bound above, so a wrong share is attributed exactly as in the
 dense scheme.
 
@@ -431,9 +440,9 @@ erasure, and measured sizes and single-core verification times ($S = 16$ epoch s
 Regime & Hardness & Setup & Adaptive dealer / & \multicolumn{2}{c}{Signature size} & \multicolumn{2}{c}{Verify time} \\
  & assumption & ceremony & seat erasure & $n{=}4$ & $n{=}2{,}000$ & $n{=}4$ & $n{=}2{,}000$ \\
 \midrule
-A: Module-LWE pool & MLWE, Hint-MLWE, MSIS & $(2f{+}1)$ DKG + pools & none (Lemma~X); pool spend & 9,256 B & 9,256 B & 0.268 ms & 0.266 ms \\
-B: WOTS+C ($w{=}256$) & SHAKE256 / Keccak & none ($56$ B root/seat) & Rule~P GGM slot puncture & 2,606 B & 1.15 MB & 5.22 ms & 2,351 ms \\
-B: WOTS+C ($w{=}16$) & SHAKE256 / Keccak & none ($56$ B root/seat) & Rule~P GGM slot puncture & 4,334 B & 1.91 MB & 0.64 ms & 278 ms \\
+A: Module-LWE pool & MLWE, Hint-MLWE, MSIS & $(2f{+}1)$ DKG + pools & none (Lemma~X); pool spend & 9,256 B & 9,256 B & 0.230 ms & 0.233 ms \\
+B: WOTS+C ($w{=}256$) & SHAKE256 / Keccak & none ($56$ B root/seat) & Rule~P GGM slot puncture & 2,606 B & 1.15 MB & 5.41 ms & 2,376 ms \\
+B: WOTS+C ($w{=}16$) & SHAKE256 / Keccak & none ($56$ B root/seat) & Rule~P GGM slot puncture & 4,334 B & 1.91 MB & 0.66 ms & 291 ms \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -443,8 +452,8 @@ $n = 4$ (our running bridge committee, quorum $2f + 1 = 3$), Regime~B with $w = 
 signature over an entire $224$-byte roster key with zero ceremony and hash-only assumptions—$3.5\times$ smaller than
 Regime~A's $9{,}256$-byte lattice signature. At $n = 16$ (quorum $11$), Regime~B reaches $9{,}478$~bytes, crossing
 Regime~A's constant $9{,}256$~bytes. By $n = 2{,}000$ (quorum $1{,}333$), Regime~B grows linearly to $1.15$~MB
-($2.35$~s verification) or $1.91$~MB ($278$~ms at $w = 16$), whereas Regime~A remains $9{,}256$~bytes and verifies in
-$0.266$~ms—or, when hash-only committees at large $n$ require succinct external verification without DKG, the $2f + 1$
+($2.38$~s verification) or $1.91$~MB ($291$~ms at $w = 16$), whereas Regime~A remains $9{,}256$~bytes and verifies in
+$0.233$~ms—or, when hash-only committees at large $n$ require succinct external verification without DKG, the $2f + 1$
 WOTS+C openings can be proved inside a hash-based or lattice succinct argument at the prover's offline cost.
 
 \section{Consensus-coupled unforgeability and QROM analysis}\label{sec:security}
@@ -483,16 +492,30 @@ Notice that $m_h$ cancels from the ratio of mask to secret variance: for every c
   Q_{\mathrm{epoch}} = \frac{\sigma_{p,\mathrm{deal}}^2}{\tau_{\mathrm{sq}} \sigma_{s,\mathrm{deal}}^2}
   = \frac{715{,}827{,}883}{256} = 2{,}796{,}202
 \]
-signatures per epoch maintain $\sigma_0 \ge \sqrt{m_h}/2 \ge 1/\sqrt{2}$, where primal/dual BKZ lattice reduction on
-$(k, \ell) = (6, 6)$ requires block size $\beta \ge 510$ ($\ge 148.9$ classical and $\ge 135.1$ quantum Core-SVP bits,
-rising to $\beta = 678$, $179.7$ quantum bits at $n = 100$). These estimates take $m_h \ge f + 1 \ge 2$; a sparse
-cohort is sized for $m_h \ge 1$ (Section~\ref{sec:limits}). Once masks hide the secret, a valid forgery $(\pi,
-\mathit{ctr}^*, \tilde{c}^*, \mathbf{z}^*, {\mathbf{z}'}^*)$ either collides SHAKE256 or yields via random-oracle
-forking two distinct challenges $c_1 \ne c_2$ at one reconstructed $\mathbf{w}'$ satisfying
+signatures per epoch maintain $\sigma_0 \ge \sqrt{m_h}/2 \ge 1/\sqrt{2}$. At that width the lattice
+estimator~\cite{albrecht2015concrete} finds, for $(k, \ell) = (6, 6)$, block size $\beta = 493$ for the dual hybrid
+attack and $507$ for primal uSVP ($144.0$ classical and $130.6$ quantum Core-SVP bits), rising to $\beta = 608$
+($161.1$ quantum bits) at $n = 100$. These estimates take $m_h \ge f + 1 \ge 2$; a sparse cohort is sized for
+$m_h \ge 1$, where $\beta = 462$ ($134.9$ classical, $122.4$ quantum bits). Once masks hide the secret, a valid
+forgery $(\pi, \mathit{ctr}^*, \tilde{c}^*, \mathbf{z}^*, {\mathbf{z}'}^*)$ either collides SHAKE256 or yields via
+random-oracle forking two distinct challenges $c_1 \ne c_2$ at one reconstructed $\mathbf{w}'$ satisfying
 $[\,A \mid I_k \mid -\mathbf{b}\,](\mathbf{z}_1 - \mathbf{z}_2,\; \mathbf{z}'_1 - \mathbf{z}'_2,\; c_1 - c_2)^\top
-\equiv \mathbf{0} \pmod q$ of Euclidean norm at most $2 B_2$, an inhomogeneous Module-SIS solution at block size $\beta
-= 786$ ($229.5$ classical / $208.3$ quantum Core-SVP bits). Forging a BDLOP partial-signature share requires a kernel
-vector of $B_0 \in R_q^{4 \times 8}$ at $\beta \ge 510$.
+\equiv \mathbf{0} \pmod q$ of Euclidean norm at most $2 B_2$, an inhomogeneous Module-SIS solution. Since $B_2$ grows
+as the square root of the number of dealers, its block size falls from $\beta = 928$ at $n = 4$ ($271.0$ classical,
+$245.9$ quantum Core-SVP bits) to $\beta = 571$ at $n = 2{,}000$ ($166.7$ and $151.3$).
+
+\para{Hiding and binding of the share commitments.} The share commitments rest on the same two problems. With
+$m_r = k_0 + 2\ell$, the value $(B_0; B_1)\,\mathbf{r}_{s,i}$ is a Module-LWE sample of rank $\ell$ in normal form
+with $k_0 + \ell = 10$ rows, and the openings $\mathbf{r}_{z,i} = \mathbf{r}_{p,\pi,i} + c\,\mathbf{r}_{s,i}$ that an
+honest seat publishes are hints on $\mathbf{r}_{s,i}$ with the same ratio of mask to secret variance as $\mathbf{z}$
+on $\mathbf{s}$. The residual width is therefore again $\sigma_0$, and the four rows a commitment has beyond the key's
+six do not lower the estimate: $\beta = 493$ at $n = 4$ and $608$ at $n = 100$. Binding is weaker than hiding at
+large committees. A seat that passes the share check with a wrong $\tilde{\mathbf{z}}_i$ yields a kernel vector of
+$B_0 \in R_q^{4 \times 16}$ of Euclidean norm at most twice the bound on $\mathbf{r}_{z,i}$, and that bound also grows
+as the square root of the number of dealers: $\beta = 513$ ($149.8$ classical Core-SVP bits) at $n = 4$, $459$
+($134.0$) at $n = 16$, $396$ ($115.6$) at $n = 100$ and $312$ ($91.1$) at $n = 2{,}000$ with its $1{,}333$ dealers;
+the largest sparse cut, of $674$ dealers, gives $330$ ($96.4$). Binding carries the attribution of a wrong share and
+nothing else: verification of a signature reads no commitment (Section~\ref{sec:limits}).
 
 \para{Quantum random-oracle status.} Against quantum adversaries querying the random oracle in superposition,
 Regime~B's WOTS+C chains and GGM punctures rely only on PRF, preimage, and second-preimage resistance of
@@ -673,16 +696,16 @@ the Lean module to \texttt{crates/pqtr-sign} and \texttt{crates/pqtr-sparse}:
 \para{Measured cost.} Table~\ref{tab:bench} reports single-core release-build measurements of \texttt{crates/pqtr-sign}
 (\texttt{examples/sign\_bench.rs}, saved in \texttt{crates/pqtr-sign/research/bench.out}) on an isolated AMD Zen~5
 core. In Regime~A, the verification key is $5{,}416$~bytes, a partial signature with its BDLOP share-attribution
-opening is $11{,}562$~bytes, and the combined threshold signature is $9{,}256$~bytes at every committee size. Single
-partial signing takes $89$--$143~\mu$s, combining $f + 1$ shares with BDLOP verification takes $0.255$~ms ($n = 4$) to
-$4.68$~ms ($n = 100$; pure $667$-share Lagrange interpolation at $n = 2{,}000$ takes $2.23$~ms), and standalone
-external verification takes $0.266$--$0.273$~ms independently of $n$. In Regime~B, each seat's epoch key is $56$~bytes;
-quorum signatures scale from $2{,}606$~bytes ($5.22$~ms verify at $w = 256$) or $4{,}334$~bytes ($0.64$~ms verify at
-$w = 16$) at $n = 4$ to $57.6$~kB ($118.3$~ms) at $n = 100$ and $1.15$~MB ($2.35$~s) at $n = 2{,}000$.
+opening is $17{,}706$~bytes, and the combined threshold signature is $9{,}256$~bytes at every committee size. Single
+partial signing takes $109$--$128~\mu$s, combining $f + 1$ shares with BDLOP verification takes $0.251$~ms ($n = 4$) to
+$4.36$~ms ($n = 100$; pure $667$-share Lagrange interpolation at $n = 2{,}000$ takes $2.25$~ms), and standalone
+external verification takes $0.230$--$0.240$~ms independently of $n$. In Regime~B, each seat's epoch key is $56$~bytes;
+quorum signatures scale from $2{,}606$~bytes ($5.41$~ms verify at $w = 256$) or $4{,}334$~bytes ($0.66$~ms verify at
+$w = 16$) at $n = 4$ to $57.6$~kB ($119.2$~ms) at $n = 100$ and $1.15$~MB ($2.38$~s) at $n = 2{,}000$.
 
 \begin{table*}[t]
 \caption{Single-core measurements of \texttt{pqtr-sign} (\texttt{crates/pqtr-sign/research/bench.out}). Regime~A
-combines $k = f + 1$ shares ($|\mathit{vk}| = 5{,}416$~B, $|\sigma_i| = 11{,}562$~B); Regime~B aggregates $2f + 1$
+combines $k = f + 1$ shares ($|\mathit{vk}| = 5{,}416$~B, $|\sigma_i| = 17{,}706$~B); Regime~B aggregates $2f + 1$
 WOTS+C shares ($S = 16$ slots, $56$~B \texttt{EpochRoot} per seat). At $n = 2{,}000$, Regime~A ``Combine'' measures
 $667$-share Lagrange interpolation over $R_q^6$.}\label{tab:bench}
 \centering\small
@@ -692,10 +715,10 @@ $n$ & $f$ & \multicolumn{4}{c}{Regime A (Module-LWE 1-message pool)} & \multicol
 \cmidrule(lr){3-6}\cmidrule(lr){7-9}
  & & $|\sigma|$ (B) & Sign (1 seat) & Combine & Verify & $|\sigma|$ (B) & Roster $\mathit{vk}$ (B) & Verify \\
 \midrule
-4 & 1 & 9,256 & 0.143 ms & 0.255 ms & 0.268 ms & 2,606 & 224 & 5.216 ms \\
-16 & 5 & 9,256 & 0.096 ms & 0.875 ms & 0.273 ms & 9,478 & 896 & 19.421 ms \\
-100 & 33 & 9,256 & 0.089 ms & 4.677 ms & 0.266 ms & 57,582 & 5,600 & 118.267 ms \\
-2,000 & 666 & 9,256 & --- & 2.231 ms & 0.266 ms & 1,145,076 & 112,000 & 2,351.215 ms \\
+4 & 1 & 9,256 & 0.128 ms & 0.251 ms & 0.230 ms & 2,606 & 224 & 5.409 ms \\
+16 & 5 & 9,256 & 0.109 ms & 0.747 ms & 0.232 ms & 9,478 & 896 & 19.620 ms \\
+100 & 33 & 9,256 & 0.111 ms & 4.361 ms & 0.240 ms & 57,582 & 5,600 & 119.211 ms \\
+2,000 & 666 & 9,256 & --- & 2.253 ms & 0.233 ms & 1,145,076 & 112,000 & 2,376.029 ms \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -705,19 +728,19 @@ from $n = 4{,}096$ to $n = 100{,}000$. Its byte counts are lengths of encoded me
 measured traffic. From each cohort dealer a validator receives one envelope of twelve ring elements at $28$ bits per
 coefficient with a $32$-byte seed ($10{,}784$~bytes) and reads one ticket with the root of the dealing ($1{,}836$~bytes
 at $n = 100{,}000$), so its expected total per pool is flat in $n$ but for the Merkle path of the ticket: $4.70$~MiB
-at $n = 100{,}000$ against $1{,}198.33$~MiB for the dense ceremony, a factor of $255$. Times are single-threaded
-release-build runs of \texttt{examples/sparse\_bench.rs} on a Mac with other jobs running, not on the isolated core of
-Table~\ref{tab:bench}. One degree-$f$ polynomial is evaluated at all $100{,}000$ seats in $0.579$~ms (two transforms
-of length $2^{16}$), against $23.2$~s for Horner's rule, a figure measured on $32$ seats and extrapolated linearly
-($40{,}121\times$). A second run of the benchmark reproduced the per-polynomial times within $4\%$ and gives
-$1.74$~s for the $3{,}072$ polynomials of one dealing, as $3{,}072$ times its time for one. The Lagrange coefficients
-at zero for $f + 1 = 33{,}334$ seats take $77.95$~ms by a subproduct tree. The signature and its verification are
+at $n = 100{,}000$ against $1{,}198.33$~MiB for the dense ceremony, a factor of $255$. Times are from one
+single-threaded release-build run of \texttt{examples/sparse\_bench.rs} on the isolated core of
+Table~\ref{tab:bench}, saved in \texttt{crates/pqtr-sparse/research/bench.out}. One degree-$f$ polynomial is
+evaluated at all $100{,}000$ seats in $0.62$~ms (two transforms of length $2^{16}$), against $20.8$~s for Horner's
+rule, a figure measured on $32$ seats and extrapolated linearly ($33{,}438\times$). The $3{,}072$ polynomials of one
+dealing take $1.91$~s, counted as $3{,}072$ times the time for one. The Lagrange coefficients
+at zero for $f + 1 = 33{,}334$ seats take $73.48$~ms by a subproduct tree. The signature and its verification are
 those of Table~\ref{tab:bench}: the crate's test runs a key ceremony, a pool ceremony, partial signing, blame and
 combination end to end at $n = 16$, and its $9{,}256$-byte signature is accepted by the unmodified verifier of
 \texttt{pqtr-sign}. The benchmark runs both ceremonies in one process at $n = 64$ and $n = 256$ with cohorts sized for
-$2^{-40}$: cuts of $57$ and $104$ dealers take $238$ and $1{,}753$~ms for the key and cuts of $53$ and $90$ take
-$257$ and $1{,}798$~ms for a pool, a partial signature is $29{,}876$ and $30{,}004$~bytes, signed in $0.10$ and
-$0.12$~ms and checked in $0.15$ and $0.16$~ms, and the combined signature is $9{,}256$~bytes. No ceremony was executed
+$2^{-40}$: cuts of $57$ and $104$ dealers take $360$ and $2{,}428$~ms for the key and cuts of $53$ and $90$ take
+$423$ and $2{,}685$~ms for a pool, a partial signature is $36{,}020$ and $36{,}148$~bytes, signed in $0.114$ and
+$0.115$~ms and checked in $0.169$ and $0.172$~ms, and the combined signature is $9{,}256$~bytes. No ceremony was executed
 at $n = 100{,}000$.
 
 \begin{table}[t]
@@ -730,17 +753,17 @@ encodings, for the sparse cohort and for $2f + 1$ dense dealers.}\label{tab:spar
 $n$ & $m_{\min}$ & $\mathbb{E}[M]$ & Transform & Lagrange & Sparse & Dense \\
  & & & (ms) & (ms) & (MiB) & (MiB) \\
 \midrule
-4,096 & 80 & 375.4 & 0.009 & 1.70 & 4.47 & 49.09 \\
-16,384 & 81 & 387.4 & 0.043 & 7.77 & 4.63 & 196.34 \\
-65,536 & 81 & 389.8 & 0.276 & 36.70 & 4.68 & 785.34 \\
-100,000 & 81 & 390.1 & 0.579 & 77.95 & 4.70 & 1,198.33 \\
+4,096 & 80 & 375.4 & 0.0087 & 2.24 & 4.47 & 49.09 \\
+16,384 & 81 & 387.4 & 0.0402 & 7.46 & 4.63 & 196.34 \\
+65,536 & 81 & 389.8 & 0.2894 & 33.96 & 4.68 & 785.34 \\
+100,000 & 81 & 390.1 & 0.6225 & 73.48 & 4.70 & 1,198.33 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \para{Use in custody.} Both regimes serve as the threshold schemes of a multi-chain custody wallet (crate
 \texttt{wallet-authority}, not part of this paper's code): Regime~A behind pre-sign lock certificates and durable
-pool consumption, there with $m_r = 16$ and with key and pools dealt from one seed rather than by a ceremony, and
+pool consumption, there with key and pools dealt from one seed rather than by a ceremony, and
 Regime~B under Rule~P. The wallet itself, a state machine of device tiers, per-asset caps over a
 sliding window, freezes and guardian recovery, is modelled in Lean~4 (module \texttt{PanZk.Bushel.WalletAuthority}):
 along every run the outflow of each asset in every window stays within its cap (\lean{wallet\_vault\_safe}), and
@@ -805,7 +828,7 @@ et al.~\cite{hulsing2022sphincsc}.
 
 \para{Non-standard lattice verification key.} Regime~A's $5{,}416$-byte verification key and $9{,}256$-byte signature
 verify a Module-LWE Schnorr relation rather than FIPS~204 ML-DSA~\cite{nist2024fips204}; chains whose runtime hardcodes
-only FIPS~204 precompiles require either contract verification ($0.266$~ms native CPU) or one of the multi-round MPC
+only FIPS~204 precompiles require either contract verification ($0.233$~ms native CPU) or one of the multi-round MPC
 ML-DSA protocols~\cite{bienstock2026quorus,li2026triptych}.
 
 \para{Pre-dealt pool inventory and epoch capacity.} Regime~A consumes one pre-dealt pool per signed decision (and up to
@@ -827,7 +850,7 @@ and the implementation's sizing for this case is a floor of $1{,}389$ and an exp
 $n = 100{,}000$, $7.4$ times the cohort and the traffic. The cohort is sized for one uncorrupted honest dealer where the dense ceremony leaves $f + 1$: the residual
 width of Section~\ref{sec:security} is then $\sigma_0 \ge 1/2$ instead of $1/\sqrt{2}$, for which we give no lattice
 estimate; a floor of $86$ leaves two such dealers at $n = 100{,}000$ (exact tail $2^{-128.98}$). Reconstruction still
-takes $f + 1$ partial signatures: at $n = 100{,}000$ a combiner collects and checks $33{,}334$ of them, $1.02$~GB.
+takes $f + 1$ partial signatures: at $n = 100{,}000$ a combiner collects and checks $33{,}334$ of them, $1.22$~GB.
 A dealing is bound only to its signed header: a dealer does not prove that its shares lie on one polynomial of
 degree $f$ or that its public shares open to $A\mathbf{s}^{(j)} + \mathbf{e}^{(j)}$ with short
 $\mathbf{s}^{(j)}, \mathbf{e}^{(j)}$, so a bad dealer makes signing fail on the norm check and is not identified. The
@@ -835,20 +858,21 @@ Merkle root over the seat commitments is computed in one process; a deployment n
 complaints. Evidence of two tickets excludes a slot and does not name a seat. The sparse byte counts are computed from
 encodings, and a ceremony was run only in one process and at $n \le 256$.
 
-\para{Hiding of the share commitments.} BDLOP commitments hide the committed value only when $m_r > k_0 + \ell$. At
-$(k_0, \ell, m_r) = (4, 6, 8)$ the stacked matrix of $B_0$ over $B_1$ has ten rows and eight columns, so two
-$R_q$-linear combinations of a published commitment cancel its randomness and leave two linear forms of the committed
-share, the same two at every seat; interpolated over $f + 1$ seats they are two linear forms of $\mathbf{s}$. The
-Module-LWE estimates of Section~\ref{sec:security} are for rank six and do not account for these two equations, in
-the dense ceremony and in the sparse one alike. Removing them takes $m_r \ge k_0 + 2\ell = 16$, with which a dense
-partial signature is $17{,}706$~bytes in place of $11{,}562$ and the signature is unchanged; this paper's
-implementation and measurements are at $m_r = 8$.
+\para{Binding of the share commitments.} The rank $k_0 = 4$ that binds a seat to its share was sized for small
+committees. The Module-SIS estimate of Section~\ref{sec:security} is below $128$ classical Core-SVP bits from
+$n = 100$ ($115.6$) and reaches $91.1$ at $n = 2{,}000$ and $96.4$ for the largest sparse cut. A seat that finds a
+short kernel vector of $B_0$ can send wrong shares that pass the share check in every pool of that key; combination
+then fails on the norm bound and no seat is blamed, so what is lost is attribution and liveness, not
+unforgeability. A rank of $k_0 = 6$ with $m_r = 18$ gives $162.1$ bits at $n = 2{,}000$, for a partial signature of
+$19{,}242$~bytes and commitments of twelve ring elements in place of ten; the implementation and the measurements
+are at $k_0 = 4$.
 
 \para{Scope of mechanization.} Session \isa{Threshold\_Signing} mechanizes the consensus timing lower bounds, the
 multi-slot EUF-CMA reduction against an ideal Shamir key functionality, durable lock fork prevention, Lemma~X
 exchangeability, trace power bounds, and Rule~P accountability. The Lean module mechanizes the three parts of
-Result~\ref{res:sparse} and nothing of the lattice scheme. The concrete Hint-MLWE, Module-SIS, BDLOP binding, and
-QROM reductions for Regime~A are paper proofs (Table~\ref{tab:status}).
+Result~\ref{res:sparse} and nothing of the lattice scheme: no mechanized statement mentions the share commitments.
+The concrete Hint-MLWE, Module-SIS and QROM reductions for Regime~A, and the hiding and binding of its commitments,
+are paper proofs (Table~\ref{tab:status}).
 
 \para{Reproducibility and AI disclosure.} All Rust sources, tests, benchmarks (\texttt{crates/pqtr-sign},
 \texttt{crates/pqtr-sparse}), Isabelle theories (\texttt{isabelle/signing/Threshold\_Signing.thy}), and the two Lean

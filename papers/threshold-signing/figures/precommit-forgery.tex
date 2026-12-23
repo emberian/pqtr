@@ -30,7 +30,7 @@
   \node[bx] (r04) at (10.25, 2.95) {Rounds 0--4\\locks on $u$ overridden\\0 partial sigs sent};
   \node[bx,grey] (decw) at (12.90, 2.95) {Round 5\\validators decide $w$\\(realizes batch $B$)};
   \node[bx] (ratw) at (15.55, 2.95) {1 message ($\mathbf{z}_i$)\\pool $\pi$ marked\\spent in \texttt{Durable}};
-  \node[bx,grey] (extB) at (12.85, 1.05) {Combine $f{+}1 = 2$ valid shares $\to \sigma(100, B)$ (9,256 B, 0.27 ms verify)\\Exposure on undecided $(100, A)$: corrupt share $\sigma_3$ alone ($1 < k$)};
+  \node[bx,grey] (extB) at (12.85, 1.05) {Combine $f{+}1 = 2$ valid shares $\to \sigma(100, B)$ (9,256 B, 0.23 ms verify)\\Exposure on undecided $(100, A)$: corrupt share $\sigma_3$ alone ($1 < k$)};
 
   \draw[->] (r04) -- (decw);
   \draw[->] (decw) -- (ratw);

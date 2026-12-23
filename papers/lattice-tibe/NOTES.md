@@ -104,8 +104,8 @@ with the earlier proof), `docs/c1/v2/scripts/bound_terms.out` (Table 3), `detect
 lowest estimate over the attacks, which in the Core-SVP model is the dual-hybrid one for the two RLWE rows).
 
 Committees above n = 2000. The 470.5 MiB per seat is the paper's own figure (the cost table of Section 6.1, exact
-formula). The cohort is the first table of section 5.4 of `crates/pqtr-sparse/HANDOFF-SPARSE.md`, printed by
-`crates/pqtr-sparse/examples/sparse_bench.rs` from `cohort_params` (`crates/pqtr-sparse/src/sortition.rs`): floor
+formula). The cohort is section 1 of `crates/pqtr-sparse/research/bench.out`, a saved run of
+`crates/pqtr-sparse/examples/sparse_bench.rs`, which prints it from `cohort_params` (`crates/pqtr-sparse/src/sortition.rs`): floor
 81, cap 674 and 390.1 expected at n = 100,000; floor 78, cap 598 and 357.9 expected at n = 2000; 2,888.5 expected
 at n = 100,000 when tickets may not reach the validators before the vote (`cohort_params_censored_leader`). The
 voting rule is `RankedCut` and `TicketView` of the same file. The crate's pool (`crates/pqtr-sparse/src/pool.rs`)
@@ -119,8 +119,6 @@ assumes (the ticket shuffle, delivery that hides the dealer, dissemination of ti
   it changes if the theory is restated for assignment by the chain.
 - "109 single-line mutations": the list at the crate's current commit.
 - The tests of the assignment rules "run seven validators at ring degree 256".
-- The cohort sizes are those the benchmark of `crates/pqtr-sparse` printed from the working tree of 23 December;
-  it saves no output file. To be run again at the commit archived.
 
 ## 6. References
 

@@ -3,8 +3,8 @@
   \node[font=\scriptsize\bfseries,anchor=west] at (0.0, 4.15) {Regime A: Module-LWE 1-message threshold signature};
   \node[bx] (dkg) at (1.3, 3.1) {Pre-dealt pool $\pi$\\$\mathbf{w} = A\mathbf{p}+\mathbf{p}'$\\BDLOP $C_{p,\pi,i}$};
   \node[bx] (lock) at (4.05, 3.1) {BFT decision (or\\$2f{+}1$ \texttt{Lock}s on\\untrusted log)};
-  \node[bx] (psig) at (6.75, 3.1) {Persist \texttt{Spent};\\send $(\mathbf{z}_i, \mathbf{r}_{z,i})$\\(11,562 B)};
-  \node[bx,grey] (comb) at (5.4, 1.45) {Verify BDLOP; interpolate $f{+}1$ shares\\$\sigma = (\pi,\mathit{ctr},\tilde{c},\mathbf{z},\mathbf{z}')$: 9,256 B, 0.27 ms};
+  \node[bx] (psig) at (6.75, 3.1) {Persist \texttt{Spent};\\send $(\mathbf{z}_i, \mathbf{r}_{z,i})$\\(17,706 B)};
+  \node[bx,grey] (comb) at (5.4, 1.45) {Verify BDLOP; interpolate $f{+}1$ shares\\$\sigma = (\pi,\mathit{ctr},\tilde{c},\mathbf{z},\mathbf{z}')$: 9,256 B, 0.23 ms};
 
   \draw[->] (dkg) -- (lock);
   \draw[->] (lock) -- (psig);

@@ -914,7 +914,7 @@ dealer's own work, the evaluation of each polynomial at all $n$ validator points
 has order $2^9 \cdot 3^2 \cdot 5 \cdot 13 \cdot 37$, so its largest radix-2 subgroup has only $512$ points; placing
 the validators on a geometric progression $G^{2j}$ lets Bluestein's identity~\cite{bluestein1970linear} $2jk = j^2 + k^2 - (j-k)^2$ turn the
 evaluation of a degree-$D$ polynomial into one convolution of length $n + 2D$, computed exactly modulo a 61-bit NTT
-prime (\texttt{BluesteinFp2Domain}; 23.9\,ms per polynomial at $n = 100{,}000$ on one core of an Apple M2~Max).
+prime (\texttt{BluesteinFp2Domain}; 20.6\,ms per polynomial at $n = 100{,}000$ on one isolated Zen~5 core at 4.0\,GHz).
 
 The crate runs such a session end to end: sortition and the cut of winning tickets, the dealing, each seat's
 pre-coin commitment (Section~\ref{sec:packed}) to the shares it received, one opened random combination per seat,
@@ -922,7 +922,7 @@ a public test that the opened values lie on one polynomial of degree $f + \ell -
 set of values off every such polynomial passes with probability at most $3329^{-12} < 2^{-140}$), and the
 extraction, whose outputs reconstruct from disjoint sets of seats to the same Vandermonde combination of the dealers'
 secrets. With a 40-bit sortition target, sessions at $n = 64$ ($60$ dealers) and $n = 256$ ($196$ dealers) take
-0.31\,s and 2.07\,s for all seats in one process, and a seat receives 15.5\kB{} and 63.3\kB{} of envelopes and
+0.42\,s and 2.64\,s for all seats in one process, and a seat receives 15.5\kB{} and 63.3\kB{} of envelopes and
 posts a 15.5\kB{} and 16.1\kB{} check. These runs show that \emph{Deal} can be replaced. They do not carry the
 later rounds of Section~\ref{sec:packed} to the extension field, and a rejected session does not say whether a
 dealer or a seat caused it. The cost at large $n$ is therefore \emph{modelled}, not measured
