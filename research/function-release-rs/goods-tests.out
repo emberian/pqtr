@@ -1,0 +1,24 @@
+# cargo test --release --locked --lib -- goods_tests sandwich view_around view_with_the_adversarys --nocapture, on the build box, 23 December 2026
+victim 1: the adversary decodes 1 and 1
+victim 2: the adversary decodes 1 and 1
+victim 3: the adversary decodes 1 and 1
+victim 4: the adversary decodes 1 and 1
+victim 5: the adversary decodes 1 and 1
+victim 6: the adversary decodes 1 and 0
+victim 7: the adversary decodes 1 and 0
+test frel_tests::sandwich_reads_only_its_own_fills ... ok
+4 classes of (price, own fills): 32 books agree within, 2 pairs across differ
+test frel_tests::view_around_a_victim_depends_only_on_its_own_fills ... ok
+test frel_tests::view_with_the_adversarys_own_orders ... ok
+test goods_tests::coupled_books_with_the_checked_stock ... ok
+test goods_tests::coupled_parameters_are_checked ... ok
+sets minted (1), none (0), merged (-1): {-1: 13, 0: 37, 1: 70}; 77 of 120 raise a price; 44 leave units unsold at price 0
+test goods_tests::coupled_books_match_the_reference ... ok
+test goods_tests::coupled_prices_add_up_under_crooked_preprocessing has been running for over 60 seconds
+12 classes of (prices, sets): 173 books agree with their class, 132 pairs across differ
+test goods_tests::coupled_view_depends_only_on_the_outputs has been running for over 60 seconds
+crooked level vectors: {"ok": 400}
+test goods_tests::coupled_prices_add_up_under_crooked_preprocessing ... ok
+14 classes of (prices, sets, own fill): 512 books agree with their class, 4 pairs across differ
+test goods_tests::coupled_view_depends_only_on_the_outputs ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 210.45s

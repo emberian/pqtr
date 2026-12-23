@@ -548,6 +548,14 @@ of these is about the old fill computation or the old output:
 - `Function_Release_Openings`: `opens`, `simout_opens`, and the export `Conf_Frel`;
 - the two instances.
 None is wrong about what it models; what it models is no longer the code. I did not restate them.
+What I did machine-check are the two clear lemmas the restatement needs, in a new theory
+`function_release/Function_Release_Clamp.thy` of the Isabelle tree (checked in a session of its own on
+the `Function_Release` heap, 4 s, no `sorry`; in the tree but not yet in its `ROOT`, which the worker
+who builds the tree will add): `fills_telescoped` (the tie rule's `fills` of `Function_Release` equals
+the units above the price plus `max(R_o, 0) − max(R_{o+1}, 0)`, for every price and starting supply),
+`nothing_left_at_equilibrium` (at an equilibrium price the last maximum is 0), and `falling.clip` (the
+block search gives `max(x_o, 0)` for every non-increasing integer sequence and block size; instance
+`ex_falling`). The count of positive entries that the coupled books use is not mechanized.
 Until they are, `openings_are_the_models` in `tests/conformance.rs`, run against a built runner, stops
 at the first clamp opening ("an opening the model does not have: block"); without a runner it passes
 by not comparing, as before. I left that test as it was rather than narrow it.
@@ -576,8 +584,8 @@ vector and every `y`:
    for a book whose total demand is below its supply plus the sets minted: no price clears it. The
    note's script assumes free disposal at price 0 (units nobody bids for stay with the venue) and its
    prose does not say so. I adopted that rule and say it (PROOF.md §13): with it the interval statement
-   is exactly right (Lemma 15(a)). In 53 to 63 of 120 random books units were left unsold at price 0, so
-   it is not an edge case. It also breaks one step of the one-good clamp, "nothing is left after the
+   is exactly right (Lemma 15(a)). In 44 of the test's 120 random books units are left unsold at price 0,
+   so it is not an edge case. It also breaks one step of the one-good clamp, "nothing is left after the
    last order": for coupled books the clamp computes the leftover from one more place in each book's
    sequence instead of assuming 0.
 2. *A secret bound.* The script searches `y` from `−min_i S_i`, which is secret. The protocol searches
@@ -606,11 +614,11 @@ Most of it is the preprocessing of the comparison tables: 3,169 tables of 192 en
 grows with `K·√T` per step of the search over `y` and does not grow with the number of orders beyond the
 clamp's `√B` per book.
 
-**Tests.** `coupled_books_match_the_reference`: 120 books, 2 to 4 goods, 4 to 16 levels, units and
+**Tests** (counts printed in `goods-tests.out`). `coupled_books_match_the_reference`: 120 books, 2 to 4 goods, 4 to 16 levels, units and
 blocks, both modes, 2-, 4- and 8-way search, each against the brute-force solver (the least `y` with an
 equilibrium, the lexicographically greatest equilibrium price vector at it, the tie rule's fills), and
-every opened bit of the search equal to `[y < y*]`; sets minted, none and merged each at least ten
-times. `coupled_books_with_the_checked_stock`: the real preprocessing, all orders in one book and
+every opened bit of the search equal to `[y < y*]`; sets minted 70 times, none 37, merged 13; 77
+raise a price above its book's least clearing price, and 44 leave units unsold at price 0. `coupled_books_with_the_checked_stock`: the real preprocessing, all orders in one book and
 spread, so that the stock's count for the worst split is exercised. `coupled_view_depends_only_on_the_outputs`:
 the exact view, two books, four levels, three unit orders with public books (0, 1, 1), every limit and
 side: 12 classes of (prices, y*), every sampled book agrees with its class and every pair of classes
@@ -667,7 +675,8 @@ non-monotone in `y`.
 
 ### 8. What is still open
 
-- **The mechanization lags the code** (§4 above, PROOF.md §11.6), and the conformance test of the
+- **The mechanization lags the code** (§4 above, PROOF.md §11.6): the clear Lemmas 13 and 14 are
+  checked, the programs and the view theorems are not restated, and the conformance test of the
   openings fails against the current model when a runner is built.
 - **The coupled books are on paper only** (PROOF.md §13), and their tie rule is per book; rationing
   across books is not a question here, since each order is in one book.
