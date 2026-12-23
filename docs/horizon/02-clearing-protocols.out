@@ -1,0 +1,48 @@
+== A. multi-unit fills ==
+books 3000: telescoped fill equals the paper's fill in 3000; block search returns every sign in 3000
+victim quantities 1..15 at the price, adversary in the two neighbouring slots:
+  residual mode: 15 distinct adversary views (rem_before - rem_after - 1 is the victim's quantity)
+  fill computed inside (clamp): 2 distinct views: view (1, 0) <- q in [12, 13, 14, 15]; view (1, 1) <- q in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  B = 1000: one comparison per order = 1000; block search = 64 comparisons and 2000 products (two levels), or 32 comparisons and 4000 products (three levels)
+  B = 4096: one comparison per order = 4096; block search = 129 comparisons and 8192 products (two levels), or 50 comparisons and 16384 products (three levels)
+
+== B. the projection test and the nested search ==
+L-natural, sums of convex terms in p_i and p_i - p_j, K=2, T=9: 300 functions; a least minimiser exists in 300; nested search returns it in 300; every opened bit equals [m < p*_i] in 300
+    from the pegged equilibrium alone: 'good i still short' gives every bit in 260; 'some set containing good i over-demanded' gives every bit in 300
+L-natural, sums of convex terms in p_i and p_i - p_j, K=3, T=6: 200 functions; a least minimiser exists in 200; nested search returns it in 200; every opened bit equals [m < p*_i] in 200
+    from the pegged equilibrium alone: 'good i still short' gives every bit in 172; 'some set containing good i over-demanded' gives every bit in 200
+positive-dot books, K=2, T=9: 300 functions; a least minimiser exists in 300; nested search returns it in 300; every opened bit equals [m < p*_i] in 300
+    from the pegged equilibrium alone: 'good i still short' gives every bit in 186; 'some set containing good i over-demanded' gives every bit in 300
+positive-dot books, K=3, T=6: 200 functions; a least minimiser exists in 200; nested search returns it in 200; every opened bit equals [m < p*_i] in 200
+    from the pegged equilibrium alone: 'good i still short' gives every bit in 96; 'some set containing good i over-demanded' gives every bit in 200
+  pair of 2.2: p* = (5, 1); projected bits on coordinate 2 at m = 0, 1: [1, 0]
+  pair of 2.2: p* = (4, 0); projected bits on coordinate 2 at m = 0, 1: [0, 0]
+  1 price coordinate(s) free together: opened sign tests 12; hidden sign tests 0 for the first coordinate, 0 for all
+  2 price coordinate(s) free together: opened sign tests 24; hidden sign tests 168 for the first coordinate, 168 for all
+  3 price coordinate(s) free together: opened sign tests 36; hidden sign tests 2,064 for the first coordinate, 2,232 for all
+  4 price coordinate(s) free together: opened sign tests 48; hidden sign tests 24,864 for the first coordinate, 27,096 for all
+  5 price coordinate(s) free together: opened sign tests 60; hidden sign tests 298,560 for the first coordinate, 325,656 for all
+
+== C. what a price is: the least price of good i is W(s + e_i) - W(s) ==
+K=2, T=9: least price = marginal welfare of one more unit in 300 of 300 books; greatest price = welfare lost with one unit fewer in 326 of 326 coordinates
+K=3, T=6: least price = marginal welfare of one more unit in 200 of 200 books; greatest price = welfare lost with one unit fewer in 186 of 186 coordinates
+
+== D. one-good books on a tree of capacity-limited links ==
+Z=2 zones, T=8: 400 networks; elimination gives the least minimiser in 400; all 2*8 opened bits equal [m < p*_z] in 400; child price = clamp(parent price, band) in 400; clamp allocation is an equilibrium in 400; its value equals min g in 400
+Z=3 zones, T=7: 400 networks; elimination gives the least minimiser in 400; all 3*7 opened bits equal [m < p*_z] in 400; child price = clamp(parent price, band) in 400; clamp allocation is an equilibrium in 400; its value equals min g in 400
+Z=4 zones, T=6: 300 networks; elimination gives the least minimiser in 300; all 4*6 opened bits equal [m < p*_z] in 300; child price = clamp(parent price, band) in 300; clamp allocation is an equilibrium in 300; its value equals min g in 300
+Z=5 zones, T=5: 200 networks; elimination gives the least minimiser in 200; all 5*5 opened bits equal [m < p*_z] in 200; child price = clamp(parent price, band) in 200; clamp allocation is an equilibrium in 200; its value equals min g in 200
+worked example (zone 0 - zone 1 - zone 2, capacities 2 and 1):
+  zone 0: own excess E = [5, 5, 4, 4, 2, 2, -1, -1]  subtree staircase F = [6, 3, 2, 2, 0, 0, -3, -3]  price 4  import 0  fills [3, 0, 0]
+  zone 1: own excess E = [2, -2, -2, -2, -2, -4, -4, -4]  subtree staircase F = [1, -3, -3, -3, -3, -5, -5, -5]  price 1  import -2  fills [2, 1]
+  zone 2: own excess E = [-4, -4, -4, -4, -4, -4, -4, -5]  subtree staircase F = [-4, -4, -4, -4, -4, -4, -4, -5]  price 0  import -1  fills [1, 3]
+  7 links, 256 levels: 3,584 hidden sign tests if every level is clamped, or 168 with two digit searches per link and about 8,750 products
+  23 links, 256 levels: 11,776 hidden sign tests if every level is clamped, or 552 with two digit searches per link and about 28,750 products
+  99 links, 256 levels: 50,688 hidden sign tests if every level is clamped, or 2,376 with two digit searches per link and about 123,750 products
+
+== E. clamp-affine maps ==
+20000 random triples: composition formula agrees with applying in turn in 20000; associative in 20000
+
+== F. slot-priority tie rule for dots at the least price ==
+K=2: rule completes with value = min g in 300 of 300 books; tied orders per book 2.6, distinct tie classes per book 2.1 (at most 4)
+K=3: rule completes with value = min g in 200 of 200 books; tied orders per book 3.3, distinct tie classes per book 2.9 (at most 11)
