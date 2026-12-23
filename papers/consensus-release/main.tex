@@ -268,7 +268,7 @@ consequences. First, a sender who encrypts to $(h, a)$ before consensus runs can
 decide height $h$; C1 therefore fails for a single pre-consensus slot key, and such slots must either follow the
 decision rule—costing one post-decision message—or wrap each validator's $(h, a)$ share inside a second, per-round key
 layer indexed by $(h, r)$, whose construction, proofs and sizes are given in a companion
-paper~\cite{arlynx2026tske}. Without that second layer, the vote rule applies to keys whose indices the validators
+paper~\cite{arlynx2026keygen}. Without that second layer, the vote rule applies to keys whose indices the validators
 fix once a block is proposed, such as the per-block decryption contexts of encrypted
 mempools~\cite{boneh2025context,fernando2025trx}. Second, as Figure~\ref{fig:rules}(b) illustrates, $f+1$ honest
 precommits for $(h, r, v)$ together with $f$ corrupt shares allow the adversary to reconstruct $(h, r, v)$ before any

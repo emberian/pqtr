@@ -16,9 +16,8 @@ threshold decryption; BFT consensus; Tendermint; CometBFT; key release; adaptive
 
 ## Companion papers cited
 
-- Stock ML-KEM Keys Without a Dealer (doi:10.5281/zenodo.25568610; key generation without a dealer)
+- Stock ML-KEM Keys Without a Dealer (doi:10.5281/zenodo.25568610; key generation without a dealer, release at threshold 2f + 1, and the per-round layer)
 - Threshold Release Without a Ceremony (doi:10.5281/zenodo.25568605; release with no shared key)
-- Slot Keys That 2f Validators Cannot Read (doi:10.5281/zenodo.25568610; release at threshold 2f + 1, and the per-round layer)
 
 ## Licence
 
