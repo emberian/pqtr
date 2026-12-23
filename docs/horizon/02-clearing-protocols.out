@@ -28,6 +28,7 @@ K=2, T=9: least price = marginal welfare of one more unit in 300 of 300 books; g
 K=3, T=6: least price = marginal welfare of one more unit in 200 of 200 books; greatest price = welfare lost with one unit fewer in 186 of 186 coordinates
 
 == D. one-good books on a tree of capacity-limited links ==
+(half the links have different capacities in the two directions, some of them zero in one)
 Z=2 zones, T=8: 400 networks; elimination gives the least minimiser in 400; all 2*8 opened bits equal [m < p*_z] in 400; child price = clamp(parent price, band) in 400; clamp allocation is an equilibrium in 400; its value equals min g in 400
 Z=3 zones, T=7: 400 networks; elimination gives the least minimiser in 400; all 3*7 opened bits equal [m < p*_z] in 400; child price = clamp(parent price, band) in 400; clamp allocation is an equilibrium in 400; its value equals min g in 400
 Z=4 zones, T=6: 300 networks; elimination gives the least minimiser in 300; all 4*6 opened bits equal [m < p*_z] in 300; child price = clamp(parent price, band) in 300; clamp allocation is an equilibrium in 300; its value equals min g in 300
@@ -44,5 +45,5 @@ worked example (zone 0 - zone 1 - zone 2, capacities 2 and 1):
 20000 random triples: composition formula agrees with applying in turn in 20000; associative in 20000
 
 == F. slot-priority tie rule for dots at the least price ==
-K=2: rule completes with value = min g in 300 of 300 books; tied orders per book 2.6, distinct tie classes per book 2.1 (at most 4)
-K=3: rule completes with value = min g in 200 of 200 books; tied orders per book 3.3, distinct tie classes per book 2.9 (at most 11)
+K=2: rule completes with value = min g in 300 of 300 books; tied orders per book 2.5, distinct tie classes per book 2.0 (at most 4)
+K=3: rule completes with value = min g in 200 of 200 books; tied orders per book 3.5, distinct tie classes per book 3.1 (at most 11)

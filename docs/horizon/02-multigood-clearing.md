@@ -829,8 +829,9 @@ level, against two digit searches per link), and it applies to chains, which is 
 
 **A store.** One storage facility of capacity C offered by the venue, lossless, is a chain of links between
 consecutive periods, each carrying between 0 and C units forward in time. The clamp is then to [0, C] instead of
-[−c, c]; Lemma C's proof does not use symmetry, but I ran only symmetric capacities. A battery that belongs to one
-trader is a different thing, an either-or between two periods held in an order, and falls under 2.13.
+[−c, c]. Lemma C's proof does not use symmetry, and the checks above were run with half of the links given different
+capacities in the two directions, some of them zero in one direction [ran II, part D]. A battery that belongs to one
+trader is a different thing, an either-or between two periods held in an order, and falls under 2.14.
 
 **What a meshed grid does to this.** The first pass's determinant 3 for three buses stands: with loop flows the
 directions are not unit swaps, whole-unit equilibria are not guaranteed, and the links are no longer clamps on one
@@ -1111,8 +1112,9 @@ cheapest improvement available.
 6. **The cycle and the three-outcome interval language on the same gadgets.** These reuse step 4's hidden search.
 7. **The two-good either-or order, gadget by gadget**, to replace my count by a design; and the tree-of-edges
    language of 2.14.
-8. **Asymmetric capacities and a store**, run in the clear first (an afternoon), since I claimed the lemma without
-   running it.
+8. **Losses.** A link or a store that loses a fraction of what it carries is no longer a unit swap; with whole
+   units it leaves the guaranteed types, and with divisible ones the clamp becomes a clamp after a rescaling of the
+   price axis. Not examined.
 
 The cheapest decisive experiment is step 1: it is a repair the paper needs regardless, it exercises the one new idea
 that everything else reuses (a search whose answers stay shared), and its predicted figure can simply be wrong.

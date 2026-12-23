@@ -299,7 +299,9 @@ def clamp(x, lo, hi):
 
 def make_tree(Z, T):
     parent = [None] + [rng.randrange(z) for z in range(1, Z)]
-    cap = [None] + [rng.randint(0, 4) for _ in range(1, Z)]
+    # (a, b): the child's subtree may export up to a and import up to b; a store has a = 0 or b = 0
+    cap = [None] + [(rng.randint(0, 4), rng.randint(0, 4)) if rng.random() < 0.5
+                    else (lambda c: (c, c))(rng.randint(0, 4)) for _ in range(1, Z)]
     books = [[(rng.randrange(T), rng.randint(1, 4), rng.random() < 0.5)
               for _ in range(rng.randint(1, 5))] for _ in range(Z)]
     return parent, cap, books
@@ -314,7 +316,7 @@ def tree_clear(parent, cap, books, T):
     F = [None] * Z
     hidden = 0
     for z in reversed(range(Z)):
-        F[z] = [E[z][t] + sum(clamp(F[c][t], -cap[c], cap[c]) for c in kids[z]) for t in range(T)]
+        F[z] = [E[z][t] + sum(clamp(F[c][t], -cap[c][0], cap[c][1]) for c in kids[z]) for t in range(T)]
         hidden += 2 * T * len(kids[z])
     # prices, root first; every opened bit is recorded with the level it tests
     price, bits = [None] * Z, []
@@ -323,7 +325,7 @@ def tree_clear(parent, cap, books, T):
             test = lambda t: F[z][t] > 0
         else:
             pa, c = price[parent[z]], cap[z]
-            test = lambda t, z=z, pa=pa, c=c: F[z][t] > (-c if t < pa else c)
+            test = lambda t, z=z, pa=pa, c=c: F[z][t] > (-c[0] if t < pa else c[1])
         price[z] = min(t for t in range(T) if not test(t))
         bits += [(z, t, test(t)) for t in range(T)]
     return price, bits, F, E, kids, hidden
@@ -335,7 +337,8 @@ def tree_g(parent, cap, books):
 
     def g(p):
         tot = sum(p[z] * S[z] + sum(q * max(L - p[z], 0) for L, q, s in books[z]) for z in range(Z))
-        return tot + sum(cap[z] * abs(p[z] - p[parent[z]]) for z in range(1, Z))
+        return tot + sum(cap[z][1] * max(p[z] - p[parent[z]], 0) + cap[z][0] * max(p[parent[z]] - p[z], 0)
+                         for z in range(1, Z))
     return g
 
 
@@ -354,11 +357,11 @@ def tree_fill(parent, cap, books, price, kids):
         if parent[z] is not None:
             pa = price[parent[z]]
             if price[z] > pa:
-                l, h = max(l, cap[z]), min(h, cap[z])
+                l, h = max(l, cap[z][1]), min(h, cap[z][1])
             elif price[z] < pa:
-                l, h = max(l, -cap[z]), min(h, -cap[z])
+                l, h = max(l, -cap[z][0]), min(h, -cap[z][0])
             else:
-                l, h = max(l, -cap[z]), min(h, cap[z])
+                l, h = max(l, -cap[z][0]), min(h, cap[z][1])
             if l > h:
                 return None
         lo[z], hi[z] = l, h
@@ -394,6 +397,7 @@ def tree_fill(parent, cap, books, price, kids):
 
 def part_d():
     print("\n== D. one-good books on a tree of capacity-limited links ==")
+    print("(half the links have different capacities in the two directions, some of them zero in one)")
     for Z, T, trials in ((2, 8, 400), (3, 7, 400), (4, 6, 300), (5, 5, 200)):
         least = bits_ok = eq = welf = bands = 0
         for _ in range(trials):
@@ -406,8 +410,8 @@ def part_d():
             # clamped to the band [theta_hi, theta_lo] of the child's subtree
             band = True
             for z in range(1, Z):
-                th_hi = min(t for t in range(T) if F[z][t] <= cap[z])
-                th_lo = min([t for t in range(T) if F[z][t] <= -cap[z]] + [T - 1])
+                th_hi = min(t for t in range(T) if F[z][t] <= cap[z][1])
+                th_lo = min([t for t in range(T) if F[z][t] <= -cap[z][0]] + [T - 1])
                 band &= price[z] == clamp(price[parent[z]], th_hi, th_lo)
             bands += band
             bits_ok += all(b == (t < pstar[z]) for z, t, b in bits)
@@ -421,9 +425,9 @@ def part_d():
                 net = imp[z] - sum(imp[c] for c in kids[z])
                 ok &= sum(fills[z]) == S[z] + net
                 if z:
-                    ok &= abs(imp[z]) <= cap[z]
+                    ok &= -cap[z][0] <= imp[z] <= cap[z][1]
                     d = price[z] - price[parent[z]]
-                    ok &= (d == 0) or (imp[z] == (cap[z] if d > 0 else -cap[z]))
+                    ok &= (d == 0) or (imp[z] == (cap[z][1] if d > 0 else -cap[z][0]))
                 for (L, q, s), x in zip(books[z], fills[z]):
                     ok &= (x == q) if L > price[z] else (x == 0 if L < price[z] else 0 <= x <= q)
             eq += ok
@@ -434,7 +438,7 @@ def part_d():
               f"child price = clamp(parent price, band) in {bands}; "
               f"clamp allocation is an equilibrium in {eq}; its value equals min g in {welf}")
     # a worked example, three zones in a line
-    parent, cap = [None, 0, 1], [None, 2, 1]
+    parent, cap = [None, 0, 1], [None, (2, 2), (1, 1)]
     books = [[(6, 3, False), (4, 2, False), (2, 1, True)],
              [(5, 2, False), (1, 4, True)],
              [(7, 1, False), (0, 5, True)]]
