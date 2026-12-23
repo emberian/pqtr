@@ -21,6 +21,7 @@ fn cfg(p: u32, f: usize, levels: usize, bits: usize, mode: Mode) -> Config {
         tickets: 4,
         fan: 1,
         digit: 4,
+        coupling: None,
     }
 }
 fn dot(l: usize, s: bool) -> Order {
@@ -92,7 +93,7 @@ fn check(e: &Engine, b: &[Order], r: &Outcome, bad: Option<usize>) {
     let got: Row = b
         .iter()
         .enumerate()
-        .filter_map(|(i, o)| Some(o.read(e.k, e.cfg.mode, p, r.padded[i]?, e.pads[i])))
+        .filter_map(|(i, _)| Some(Order::read(e.k, r.padded[i]?, e.pads[i])))
         .collect();
     assert_eq!(got, fills);
     assert_eq!(r.certificate, (e.cfg.mode == Bit).then_some(0))
@@ -381,7 +382,14 @@ fn counts() {
             let mut e = Engine::new(c, 2);
             let r = e.run(&b).unwrap();
             check(&e, &b, &r, None);
-            assert_eq!(r.comparisons, 4 + if mode == Bit { n } else { 0 });
+            assert_eq!(r.comparisons, 4 + Clamp::of(n).comparisons());
+            let clamp = e
+                .view
+                .posts
+                .iter()
+                .filter(|p| ["select", "keep", "clip"].contains(&p.label))
+                .count();
+            assert_eq!(clamp, 2 * Clamp::of(n).products());
             assert_eq!(r.entries, 192 * r.comparisons);
             assert_eq!(
                 e.view.posts.len(),
@@ -405,8 +413,10 @@ fn checked_stock_end_to_end() {
         let mut e = Engine::new(c, 3);
         e.pads = sim.pads;
         check(&e, &b, &sim.public, None);
-        // Three rounds per step, then the fills.
-        assert_eq!(sim.public.rounds(), 9 + if mode == Bit { 6 } else { 2 });
+        // Three rounds per step; the clamp's two comparisons of two rounds
+        // and its two rounds of products; the fills; and the certificate's
+        // products and its opening.
+        assert_eq!(sim.public.rounds(), 9 + 7 + if mode == Bit { 2 } else { 0 });
         assert_eq!(sim.online.roots, sim.public.rounds());
         assert!(sim.public.faulty.is_empty());
     }
@@ -563,13 +573,8 @@ fn view_with_the_adversarys_own_orders() {
         let mut groups = BTreeMap::new();
         for mut b in books(4, 2, 0) {
             b.insert(0, mine.clone());
-            let (p, f, t) = reference(&b);
-            let told = if mode == Bit {
-                Some(f[0])
-            } else {
-                (p == 2).then_some(t)
-            };
-            groups.entry((p, told)).or_insert_with(Vec::new).push(b)
+            let (p, f, _) = reference(&b);
+            groups.entry((p, f[0])).or_insert_with(Vec::new).push(b)
         }
         let mut count = 0;
         let mut split = 0;
@@ -1321,9 +1326,17 @@ fn weights_follow_the_opened_coins() {
         let of = |label| e.view.posts.iter().filter(move |p| p.label == label);
         let coins: Row = of("coin").map(|p| p.value.unwrap()).collect();
         assert_eq!(coins.len(), 22);
+        // The coins open with the certificate's products, after every
+        // product that fixes the fills.
         let round = of("coin").next().unwrap().round;
-        assert!(of("coin").chain(of("take")).all(|p| p.round == round));
-        assert!(of("argmax").all(|p| p.round == round + 1));
+        assert!(of("coin").chain(of("argmax")).all(|p| p.round == round));
+        assert!(
+            of("select")
+                .chain(of("keep"))
+                .chain(of("clip"))
+                .all(|p| p.round < round)
+        );
+        assert!(of("certificate").all(|p| p.round == round + 1));
         weights.push(e.weights_from(&coins).next(c.field));
         let mut other = coins.clone();
         other[0] = (other[0] + 1) % 127;
@@ -1426,8 +1439,11 @@ fn wide_search_matches_and_opens_only_the_price() {
                 let b = random(c, 6, i);
                 let mut e = Engine::new(c, i);
                 checked(&mut e, &b);
+                // `rounds` counts the search and two for the fills as they
+                // were; the clamp has six and the results one, and the
+                // certificate two more.
                 let last = e.view.posts.iter().map(|p| p.round).max().unwrap();
-                assert_eq!(last, rounds + if mode == Bit { 4 } else { 0 });
+                assert_eq!(last, rounds + 5 + if mode == Bit { 2 } else { 0 });
             }
         }
     }
@@ -1640,8 +1656,8 @@ fn same_view_beyond_toy_size() {
                         let fills: Row = book
                             .iter()
                             .enumerate()
-                            .map(|(i, o)| {
-                                o.read(c.field, mode, want, t.public.padded[i].unwrap(), t.pads[i])
+                            .map(|(i, _)| {
+                                Order::read(c.field, t.public.padded[i].unwrap(), t.pads[i])
                             })
                             .collect();
                         assert_eq!(fills, reference(book).1);
@@ -1654,4 +1670,106 @@ fn same_view_beyond_toy_size() {
             }
         }
     }
+}
+
+/// The audit's sandwich (finding 13): tickets are reserved in public before
+/// orders exist, so an adversary can hold the tickets on either side of a
+/// victim's and put a one-unit buy order at the price in each. Returns what
+/// its two owners decode from their padded posts, `z - pad`. Seven units
+/// are for sale; fillers after the adversary's second ticket keep the price
+/// at 5 whatever the victim's quantity.
+fn sandwich(victim: u32, seed: u64) -> (u32, u32) {
+    let c = cfg(8191, 1, 16, 3, Value);
+    let mut own = Order::new(5, false, 1);
+    own.mine = true;
+    let book = vec![
+        Order::new(0, true, 7),
+        own.clone(),
+        Order::new(5, false, victim),
+        own,
+        Order::new(5, false, 7),
+        Order::new(5, false, 7),
+    ];
+    let mut e = Engine::new(c, seed);
+    let r = e.run(&book).unwrap();
+    assert_eq!(r.price, 5);
+    check(&e, &book, &r, None);
+    let k = e.k;
+    let decoded = |i: usize| k.sub(r.padded[i].unwrap(), e.pads[i]);
+    (decoded(1), decoded(3))
+}
+
+/// Before the clamp moved inside, the two owners decoded 7 and 6 − q, the
+/// units left at their turns, and 7 − (6 − q) − 1 is the victim's quantity
+/// (`sandwich.out`). Now each decodes its fill: 1, and 1 exactly while the
+/// victim leaves a unit for the second order, which any rule that serves
+/// tickets in order tells the owner of the later one.
+#[test]
+fn sandwich_reads_only_its_own_fills() {
+    for q in 1..=7 {
+        let (before, after) = sandwich(q, 40 + q as u64);
+        println!("victim {q}: the adversary decodes {before} and {after}");
+        assert_eq!((before, after), (1, u32::from(q <= 5)));
+    }
+}
+
+/// The exact view of the sandwich in the multi-unit mode: a corrupt
+/// validator's whole view together with the secrets of the adversary's two
+/// owners, on either side of a victim's ticket, for every victim order of
+/// four levels, both sides and quantities 0 to 3. Books with the same price
+/// and the same two fills give the same view; books with the same price and
+/// other fills do not. Before the clamp moved inside, books such as a victim
+/// bidding 2 or 3 units at the price (the second fill 0 in both, the units
+/// left at its turn 0 and −1) were told apart.
+#[test]
+fn view_around_a_victim_depends_only_on_its_own_fills() {
+    let mut own = Order::new(2, false, 1);
+    own.mine = true;
+    let mut groups = BTreeMap::new();
+    for l in 0..4 {
+        for s in [false, true] {
+            for q in 0..4 {
+                let b = vec![
+                    Order::new(0, true, 3),
+                    own.clone(),
+                    Order::new(l, s, q),
+                    own.clone(),
+                ];
+                let (p, f, _) = reference(&b);
+                groups
+                    .entry((p, f[1], f[3]))
+                    .or_insert_with(Vec::new)
+                    .push(b)
+            }
+        }
+    }
+    let (mut count, mut split) = (0, 0);
+    for (key, g) in &groups {
+        first(
+            small(Value, 2),
+            &g[0],
+            5,
+            4,
+            "",
+            &Adversary::default(),
+            &mut |f| {
+                for b in g {
+                    again(f, b).unwrap();
+                    count += 1
+                }
+                for (k, h) in &groups {
+                    if k != key && k.0 == key.0 {
+                        assert_eq!(again(f, &h[0]), Err(Error::Forcing));
+                        split += 1
+                    }
+                }
+            },
+        )
+    }
+    println!(
+        "{} classes of (price, own fills): {count} books agree within, {split} pairs across differ",
+        groups.len()
+    );
+    assert_eq!(count, 32);
+    assert!(split > 0)
 }

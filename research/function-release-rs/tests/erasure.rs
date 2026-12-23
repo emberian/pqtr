@@ -2,7 +2,7 @@
 //! wiping allocator over a probe that keeps every live block in a list and
 //! looks at every block it gets back.
 #![allow(unsafe_code)] // the allocator
-use function_release::{Adversary, Config, Faults, Field, Mode, Order, Stock, Wiping};
+use function_release::{Adversary, Config, Coupling, Faults, Field, Mode, Order, Stock, Wiping};
 use pqtr_sched::{Kind, Slot, Tag};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -153,7 +153,13 @@ fn nothing_of_a_batch_outlives_it() {
         round: 1,
         outcome: 0,
     };
-    for (p, bits, mode) in [(8191, 0, Mode::Bit), (524287, 3, Mode::Value)] {
+    // One good in both modes, and two coupled books (one digit, as they need).
+    let coupled = Some(Coupling { goods: 2, set: 9 });
+    for (p, bits, mode, digit, coupling) in [
+        (8191, 0, Mode::Bit, 2, None),
+        (524287, 3, Mode::Value, 2, None),
+        (8191, 0, Mode::Value, 4, coupled),
+    ] {
         let cfg = Config {
             tag: Tag::new(Kind::Sealed, slot),
             field: Field::new(p),
@@ -163,9 +169,14 @@ fn nothing_of_a_batch_outlives_it() {
             mode,
             tickets: 3,
             fan: 1,
-            digit: 2,
+            digit,
+            coupling,
         };
-        let orders: Vec<_> = (0..5).map(|i| Order::new(3 * i, i % 2 == 0, 1)).collect();
+        let orders: Vec<_> = (0..5)
+            .map(|i| {
+                Order::new(3 * i, i % 2 == 0, 1).in_good(i % 2 * usize::from(coupling.is_some()))
+            })
+            .collect();
         // Preprocessing: the first run tells the size of a deal.
         let stock = cfg.prepare(5, 1, &Adversary::default()).unwrap();
         let deal = 4 * stock.traffic.private / 6;

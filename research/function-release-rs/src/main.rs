@@ -1,4 +1,4 @@
-use function_release::{Config, Field, Mode, Order, Wiping};
+use function_release::{Config, Coupling, Field, Mode, Order, Simulation, Wiping};
 use pqtr_sched::{Kind, Slot, Tag};
 use std::alloc::System;
 use std::time::Instant;
@@ -56,6 +56,7 @@ fn main() {
             tickets,
             fan,
             digit,
+            coupling: None,
         };
         let orders: Vec<_> = (0..orders_n)
             .map(|i| {
@@ -73,7 +74,7 @@ fn main() {
         let start = Instant::now();
         let sim = cfg.simulate(&orders, 20261221).unwrap();
         let elapsed = start.elapsed();
-        let out = sim.public;
+        let out = &sim.public;
         assert!(out.rejected.is_empty() && out.faulty.is_empty());
         let mut supply: u32 = orders.iter().filter(|o| o.sell).map(|o| o.quantity).sum();
         let above = |j: usize| {
@@ -96,28 +97,12 @@ fn main() {
                 0
             };
             assert_eq!(
-                o.read(
-                    cfg.field,
-                    mode,
-                    out.price,
-                    out.padded[i].unwrap(),
-                    sim.pads[i]
-                ),
+                Order::read(cfg.field, out.padded[i].unwrap(), sim.pads[i]),
                 fill
             );
         }
         assert_eq!(supply, 0);
-        let width = p.ilog2() as usize + 1;
-        let t = sim.traffic;
-        let on = sim.online;
-        let kb = |x: usize| x as f64 / 1000.0;
-        let values = (on.elements * width).div_ceil(8);
-        // The rounds of openings and the round of the answers.
-        let rounds = on.roots + 1;
-        let offline_values = ((t.private + t.broadcasts) * width).div_ceil(8);
-        let values_all = kb(values + offline_values + t.path_bytes);
-        let all_rounds = rounds + t.rounds;
-        println!(
+        let headline = format!(
             "{mode:?} b={bits} fan={fan} digit={digit} n={} B={} p*={} rounds={} cmp={} mul={}",
             3 * f + 1,
             orders_n,
@@ -126,51 +111,139 @@ fn main() {
             out.comparisons,
             out.products
         );
-        println!(
-            "  online per validator: values {:.3} kB, {} rounds and the answers', signed {:.3} kB, in votes {:.3} kB; openings if every post carried one {:.3} kB",
-            kb(values),
-            on.roots,
-            kb(rounds * SIGNED),
-            kb(rounds * ROOT),
-            kb(on.path_bytes)
-        );
-        println!(
-            "  offline per validator: values {:.3} kB (products' check {:.3}), {} rounds, signed {:.3} kB, in votes {:.3} kB, deal paths {:.3} kB; {offline_traffic:?}",
-            kb(offline_values),
-            kb((t.check_broadcasts * width).div_ceil(8)),
-            t.rounds,
-            kb(t.rounds * SIGNED),
-            kb(t.rounds * ROOT),
-            kb(t.path_bytes),
-            offline_traffic = t
-        );
-        println!(
-            "  total per validator: signed {:.1} kB, in votes {:.1} kB",
-            values_all + kb(all_rounds * SIGNED),
-            values_all + kb(all_rounds * ROOT)
-        );
-        println!(
-            "  chain, bytes per order: order {}, cell {}, request {}, receipt {} ({} in all for one block of requests)",
-            on.order_bytes / orders_n,
-            on.cell_bytes / orders_n,
-            on.request_bytes / orders_n,
-            on.receipt_bytes / orders_n,
-            on.receipt_bytes
-        );
-        println!(
-            "  owner's channel, bytes per order: sends {}, gets {}; per validator per batch: gets {:.3} kB, sends {:.3} kB",
-            on.owner_sends,
-            on.owner_gets,
-            kb(on.owner_sends / (3 * f + 1) * orders_n),
-            kb(on.owner_gets / (3 * f + 1) * orders_n)
-        );
-        println!("  acknowledgments: {}", on.acknowledgments);
-        println!(
-            "  signatures: {} statements online (all validators), offline {} per validator; time offline {:?}, rest {:?}",
-            on.signatures,
-            t.rounds,
-            sim.offline,
-            elapsed - sim.offline
-        );
+        report(&cfg, p, orders_n, &sim, elapsed, &headline);
     }
+    coupled(tag, orders_n, f, tickets, only);
+}
+
+/// Several books tied by one conversion: K goods, T levels, a set worth
+/// `set`; one digit for all levels. Checked against the equilibrium
+/// conditions and the tie rule in every book.
+fn coupled(tag: Tag, orders_n: usize, f: usize, tickets: u8, only: Option<usize>) {
+    for (c, (goods, levels, set, fan)) in [
+        (3, 64, 50, 1),
+        (3, 64, 50, 2),
+        (8, 256, 200, 1),
+        (8, 256, 200, 2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if only.is_some_and(|o| o != 12 + c) {
+            continue;
+        }
+        let cfg = Config {
+            tag,
+            field: Field::new(8191),
+            f,
+            levels,
+            bits: 0,
+            mode: Mode::Value,
+            tickets,
+            fan,
+            digit: levels.ilog2(),
+            coupling: Some(Coupling { goods, set }),
+        };
+        let orders: Vec<_> = (0..orders_n)
+            .map(|i| Order::new((137 * i + 73) % levels, i % 5 < 2, 1).in_good(i % goods))
+            .collect();
+        let start = Instant::now();
+        let sim = cfg.simulate(&orders, 20261221).unwrap();
+        let elapsed = start.elapsed();
+        let out = &sim.public;
+        assert!(out.rejected.is_empty() && out.faulty.is_empty());
+        let y = out.minted.unwrap();
+        assert_eq!(out.prices.iter().sum::<usize>(), set as usize);
+        let mut sold = vec![0i64; goods];
+        for (i, o) in orders.iter().enumerate() {
+            sold[o.good()] += Order::read(cfg.field, out.padded[i].unwrap(), sim.pads[i]) as i64;
+        }
+        for g in 0..goods {
+            let book = || orders.iter().filter(move |o| o.good() == g);
+            let s = book().filter(|o| o.sell).count() as i64 + y;
+            let p = out.prices[g];
+            let above = book().filter(|o| o.limit > p).count() as i64;
+            let at_least = book().filter(|o| o.limit >= p).count() as i64;
+            assert!(above <= s && (p == 0 || s <= at_least), "book {g} clears");
+            assert_eq!(sold[g], s.min(at_least), "book {g} sells what it can");
+        }
+        let headline = format!(
+            "Coupled goods={goods} levels={levels} set={set} fan={fan} n={} B={} prices={:?} sets={y} rounds={} cmp={} mul={}",
+            3 * f + 1,
+            orders_n,
+            out.prices,
+            out.rounds(),
+            out.comparisons,
+            out.products
+        );
+        report(&cfg, 8191, orders_n, &sim, elapsed, &headline);
+    }
+}
+
+fn report(
+    cfg: &Config,
+    p: u32,
+    orders_n: usize,
+    sim: &Simulation,
+    elapsed: std::time::Duration,
+    headline: &str,
+) {
+    let f = cfg.f;
+    let width = p.ilog2() as usize + 1;
+    let t = sim.traffic;
+    let on = sim.online;
+    let kb = |x: usize| x as f64 / 1000.0;
+    let values = (on.elements * width).div_ceil(8);
+    // The rounds of openings and the round of the answers.
+    let rounds = on.roots + 1;
+    let offline_values = ((t.private + t.broadcasts) * width).div_ceil(8);
+    let values_all = kb(values + offline_values + t.path_bytes);
+    let all_rounds = rounds + t.rounds;
+    println!("{headline}");
+    println!(
+        "  online per validator: values {:.3} kB, {} rounds and the answers', signed {:.3} kB, in votes {:.3} kB; openings if every post carried one {:.3} kB",
+        kb(values),
+        on.roots,
+        kb(rounds * SIGNED),
+        kb(rounds * ROOT),
+        kb(on.path_bytes)
+    );
+    println!(
+        "  offline per validator: values {:.3} kB (products' check {:.3}), {} rounds, signed {:.3} kB, in votes {:.3} kB, deal paths {:.3} kB; {offline_traffic:?}",
+        kb(offline_values),
+        kb((t.check_broadcasts * width).div_ceil(8)),
+        t.rounds,
+        kb(t.rounds * SIGNED),
+        kb(t.rounds * ROOT),
+        kb(t.path_bytes),
+        offline_traffic = t
+    );
+    println!(
+        "  total per validator: signed {:.1} kB, in votes {:.1} kB",
+        values_all + kb(all_rounds * SIGNED),
+        values_all + kb(all_rounds * ROOT)
+    );
+    println!(
+        "  chain, bytes per order: order {}, cell {}, request {}, receipt {} ({} in all for one block of requests)",
+        on.order_bytes / orders_n,
+        on.cell_bytes / orders_n,
+        on.request_bytes / orders_n,
+        on.receipt_bytes / orders_n,
+        on.receipt_bytes
+    );
+    println!(
+        "  owner's channel, bytes per order: sends {}, gets {}; per validator per batch: gets {:.3} kB, sends {:.3} kB",
+        on.owner_sends,
+        on.owner_gets,
+        kb(on.owner_sends / (3 * f + 1) * orders_n),
+        kb(on.owner_gets / (3 * f + 1) * orders_n)
+    );
+    println!("  acknowledgments: {}", on.acknowledgments);
+    println!(
+        "  signatures: {} statements online (all validators), offline {} per validator; time offline {:?}, rest {:?}",
+        on.signatures,
+        t.rounds,
+        sim.offline,
+        elapsed - sim.offline
+    );
 }

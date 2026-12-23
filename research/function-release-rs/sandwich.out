@@ -1,0 +1,20 @@
+# sandwich_reads_the_victims_quantity, on the code before the clamp (commit 84f4fd0 plus the test)
+victim 1: the adversary decodes 7 and 5
+victim 2: the adversary decodes 7 and 4
+victim 3: the adversary decodes 7 and 3
+victim 4: the adversary decodes 7 and 2
+victim 5: the adversary decodes 7 and 1
+victim 6: the adversary decodes 7 and 0
+victim 7: the adversary decodes 7 and 8190
+test frel_tests::sandwich_reads_the_victims_quantity ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.76s
+
+# sandwich_reads_only_its_own_fills, with the clamp inside
+victim 1: the adversary decodes 1 and 1
+victim 2: the adversary decodes 1 and 1
+victim 3: the adversary decodes 1 and 1
+victim 4: the adversary decodes 1 and 1
+victim 5: the adversary decodes 1 and 1
+victim 6: the adversary decodes 1 and 0
+victim 7: the adversary decodes 1 and 0
+test frel_tests::sandwich_reads_only_its_own_fills ... ok

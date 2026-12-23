@@ -1,0 +1,17 @@
+# python3 scripts/mutate.py --prefix clamp:,certificate:,coupled:   (on the build box, in a copy of the tree, 23 December 2026)
+ok  killed   clamp: block signs opened: frel_tests::view_around_a_victim_depends_only_on_its_own_fills, frel_tests::view_depends_only_on_the_price
+ok  killed   clamp: last block never marked: frel_tests::blocks_match_reference, frel_tests::matches_reference_exhaustive, frel_tests::matches_reference_random
+ok  killed   clamp: signs inside the marked block ignored: frel_tests::blocks_match_reference, frel_tests::matches_reference_random, frel_tests::sandwich_reads_only_its_own_fills
+ok  killed   clamp: blocks before the marked one dropped: frel_tests::blocks_match_reference, frel_tests::matches_reference_exhaustive, frel_tests::matches_reference_random
+ok  killed   clamp: first place of the marked block dropped: frel_tests::blocks_match_reference, frel_tests::matches_reference_exhaustive, frel_tests::matches_reference_random
+ok  killed   clamp: one comparison short in the stock: frel_tests::checked_stock_end_to_end, goods_tests::coupled_books_with_the_checked_stock
+ok  killed   certificate: not compared: frel_tests::crooked_preprocessing_and_the_certificate
+ok  killed   coupled: units left unsold assumed sold: goods_tests::coupled_books_match_the_reference
+ok  killed   coupled: the raise not clamped: goods_tests::coupled_books_match_the_reference
+ok  killed   coupled: a counterfactual price opened: goods_tests::coupled_view_depends_only_on_the_outputs
+ok  killed   coupled: book index unchecked: goods_tests::coupled_parameters_are_checked
+ok  killed   coupled: one digit not required: goods_tests::coupled_parameters_are_checked
+ok  killed   coupled: stock for the kindest split: goods_tests::coupled_books_with_the_checked_stock
+ok  survived coupled: signs not checked: a guard: no crooked level vector tried made the hidden counts non-monotone in y (coupled_prices_add_up_under_crooked_preprocessing)
+ok  survived coupled: price off the grid kept: a guard: the prices telescope to the set's price, below T, whatever the counts
+15 mutations, 0 not as expected

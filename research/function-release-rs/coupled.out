@@ -1,0 +1,33 @@
+# cargo run --release -- 1000 33 S for S = 12..15 (the coupled settings), on the build box, 23 December 2026; pqtr-sched at its commit before caab329, which does not touch the clearing
+Coupled goods=3 levels=64 set=50 fan=1 n=100 B=1000 prices=[16, 17, 17] sets=111 rounds=104 cmp=706 mul=6824
+  online per validator: values 24.973 kB, 104 rounds and the answers', signed 355.425 kB, in votes 3.360 kB; openings if every post carried one 4864.040 kB
+  offline per validator: values 1452.677 kB (products' check 2.558), 24 rounds, signed 81.240 kB, in votes 0.768 kB, deal paths 34.547 kB; Traffic { private: 665082, broadcasts: 228873, rounds: 24, pairs: 208370, singles: 31155, products: 206886, candidates: 712, path_bytes: 34547, check_pairs: 1469, check_broadcasts: 1574, check_rounds: 11, check_degree: 13 }
+  total per validator: signed 1948.9 kB, in votes 1516.3 kB
+  chain, bytes per order: order 93, cell 779, request 142, receipt 278 (278875 in all for one block of requests)
+  owner's channel, bytes per order: sends 131200, gets 45300; per validator per batch: gets 1312.000 kB, sends 453.000 kB
+  acknowledgments: 51
+  signatures: 10500 statements online (all validators), offline 24 per validator; time offline 47.847673441s, rest 96.695073589s
+Coupled goods=3 levels=64 set=50 fan=2 n=100 B=1000 prices=[16, 17, 17] sets=111 rounds=64 cmp=936 mul=8234
+  online per validator: values 29.938 kB, 64 rounds and the answers', signed 220.025 kB, in votes 2.080 kB; openings if every post carried one 6217.423 kB
+  offline per validator: values 1887.869 kB (products' check 2.600), 24 rounds, signed 81.240 kB, in votes 0.768 kB, deal paths 34.547 kB; Traffic { private: 864864, broadcasts: 296901, rounds: 24, pairs: 271886, singles: 39329, products: 270378, candidates: 1034, path_bytes: 34547, check_pairs: 1495, check_broadcasts: 1600, check_rounds: 11, check_degree: 13 }
+  total per validator: signed 2253.6 kB, in votes 1955.2 kB
+  chain, bytes per order: order 93, cell 779, request 142, receipt 278 (278875 in all for one block of requests)
+  owner's channel, bytes per order: sends 131200, gets 45300; per validator per batch: gets 1312.000 kB, sends 453.000 kB
+  acknowledgments: 51
+  signatures: 6500 statements online (all validators), offline 24 per validator; time offline 51.478828489s, rest 69.143871923s
+Coupled goods=8 levels=256 set=200 fan=1 n=100 B=1000 prices=[25, 26, 27, 28, 29, 26, 23, 16] sets=63 rounds=96 cmp=3169 mul=33745
+  online per validator: values 116.476 kB, 96 rounds and the answers', signed 328.345 kB, in votes 3.104 kB; openings if every post carried one 26644.293 kB
+  offline per validator: values 6508.065 kB (products' check 3.023), 25 rounds, signed 84.625 kB, in votes 0.800 kB, deal paths 34.547 kB; Traffic { private: 2995641, broadcasts: 1009322, rounds: 25, pairs: 948787, singles: 127568, products: 947027, candidates: 3427, path_bytes: 34547, check_pairs: 1755, check_broadcasts: 1860, check_rounds: 11, check_degree: 13 }
+  total per validator: signed 7072.1 kB, in votes 6663.0 kB
+  chain, bytes per order: order 94, cell 780, request 142, receipt 278 (278875 in all for one block of requests)
+  owner's channel, bytes per order: sends 131200, gets 45300; per validator per batch: gets 1312.000 kB, sends 453.000 kB
+  acknowledgments: 51
+  signatures: 9700 statements online (all validators), offline 25 per validator; time offline 124.091106137s, rest 88.063701035s
+Coupled goods=8 levels=256 set=200 fan=2 n=100 B=1000 prices=[25, 26, 27, 28, 29, 26, 23, 16] sets=63 rounds=64 cmp=4663 mul=49015
+  online per validator: values 168.541 kB, 64 rounds and the answers', signed 220.025 kB, in votes 2.080 kB; openings if every post carried one 43537.133 kB
+  offline per validator: values 8943.885 kB (products' check 3.125), 27 rounds, signed 91.395 kB, in votes 0.864 kB, deal paths 34.547 kB; Traffic { private: 4119192, broadcasts: 1384737, rounds: 27, pairs: 1299800, singles: 185925, products: 1297958, candidates: 5171, path_bytes: 34547, check_pairs: 1807, check_broadcasts: 1923, check_rounds: 13, check_degree: 13 }
+  total per validator: signed 9458.4 kB, in votes 9149.9 kB
+  chain, bytes per order: order 94, cell 780, request 142, receipt 278 (278875 in all for one block of requests)
+  owner's channel, bytes per order: sends 131200, gets 45300; per validator per batch: gets 1312.000 kB, sends 453.000 kB
+  acknowledgments: 51
+  signatures: 6500 statements online (all validators), offline 27 per validator; time offline 202.469960619s, rest 80.631070817s

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mutation runs: undo one check or rule at a time and see which tests notice.
 
-    python3 scripts/mutate.py [--check] [--only NAME[,NAME...]]
+    python3 scripts/mutate.py [--check] [--only NAME[,NAME...]] [--prefix WORD[,WORD...]]
 
 Run it in a copy of the repository (sources are edited in place and restored after each
 mutation), from this crate's directory. --check only verifies that every mutation still
@@ -69,6 +69,23 @@ M = [
     ("evidence: one validator twice", "src/mask.rs", "!e.others.iter().all(|o| seen.insert(o.validator))", "false", "wrong_answers"),
     ("evidence: others on no polynomial", "src/mask.rs", "            code.checked(&column)?;\n", "", "wrong_answers"),
     ("evidence: convicts on the polynomial", "src/mask.rs", "off.then_some(j)", "Some(j)", "wrong_answers"),
+    # The fills, computed inside (clear.rs `clamp`), and the certificate.
+    ("clamp: block signs opened", "src/turning.rs", "        .into_iter();\n        let mut out = vec![];", "        .into_iter();\n        let leak: Vec<Row> = u.clone().collect();\n        self.open_all(leak.into_iter().map(|x| open(\"leak\", 0, x)).collect())?;\n        let mut out = vec![];", "view_around_a_victim view_depends_only_on_the_price"),
+    ("clamp: last block never marked", "src/turning.rs", "                    None => us[j].clone(),", "                    None => self.constant(0),", "matches_reference blocks_match"),
+    ("clamp: signs inside the marked block ignored", "src/clear.rs", "reqs.push((\"clip\", reqs.len(), t.v[q - 1].clone(), t.picked[o].clone()))", "reqs.push((\"clip\", reqs.len(), self.constant(1), t.picked[o].clone()))", "matches_reference blocks_match sandwich"),
+    ("clamp: blocks before the marked one dropped", "src/clear.rs", "reqs.push((\"keep\", reqs.len(), t.u[j + 1].clone(), r[o].clone()))", "reqs.push((\"keep\", reqs.len(), self.constant(0), r[o].clone()))", "matches_reference blocks_match"),
+    ("clamp: first place of the marked block dropped", "src/clear.rs", "                    t.picked[o].clone()\n                };", "                    self.constant(0)\n                };", "matches_reference blocks_match"),
+    ("clamp: one comparison short in the stock", "src/lib.rs", "            self.count + self.size - 1\n", "            self.count + self.size - 2\n", "checked_stock"),
+    ("certificate: not compared", "src/clear.rs", "            if cert != 0 {", "            if false {", "crooked_preprocessing"),
+    # Coupled books (goods.rs).
+    ("coupled: units left unsold assumed sold", "src/clear.rs", "                    unsold: true,", "                    unsold: false,", "coupled_books_match"),
+    ("coupled: the raise not clamped", "src/goods.rs", ".map(|(g, (s, x))| (\"raise\", g, s, x))", ".map(|(g, (_, x))| (\"raise\", g, self.constant(1), x))", "coupled_books_match"),
+    ("coupled: a counterfactual price opened", "src/goods.rs", "        let (low, high) = counts.split_at(c.goods);\n", "        let (low, high) = counts.split_at(c.goods);\n        self.open_all(low.iter().map(|x| open(\"leak\", 0, x.clone())).collect())?;\n", "coupled_view"),
+    ("coupled: book index unchecked", "src/clear.rs", "            || orders.iter().any(|o| o.good >= goods)\n", "\n", "coupled_parameters"),
+    ("coupled: one digit not required", "src/lib.rs", "                    || self.shape().digits().len() != 1\n", "", "coupled_parameters"),
+    ("coupled: stock for the kindest split", "src/goods.rs", ".map(|m| row[n - m] + f(Clamp::of(m + 1)))\n                        .max()", ".map(|m| row[n - m] + f(Clamp::of(m + 1)))\n                        .min()", "coupled_books_with_the_checked_stock"),
+    ("coupled: signs not checked", "src/goods.rs", "            if signs[above..].iter().any(|&b| b != 0) {", "            if false {", "coupled_prices_add_up", "a guard: no crooked level vector tried made the hidden counts non-monotone in y (coupled_prices_add_up_under_crooked_preprocessing)"),
+    ("coupled: price off the grid kept", "src/goods.rs", "        if prices.iter().any(|&p| p as usize >= t) {", "        if false {", "coupled_prices_add_up", "a guard: the prices telescope to the set's price, below T, whatever the counts"),
     # Erasure.
     ("erasure: stock kept", "src/clear.rs", "        self.stock = None;\n", "", "the_stock_goes"),
     ("erasure: freed blocks not wiped", "src/wipe.rs", "            std::ptr::write_bytes(ptr, 0, layout.size());\n", "", "nothing_of_a_batch"),
@@ -91,8 +108,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--only")
+    ap.add_argument("--prefix", help="entries whose name starts with one of these")
     a = ap.parse_args()
     todo = [m for m in M if not a.only or m[0] in a.only.split(",")]
+    todo = [m for m in todo if not a.prefix or any(m[0].startswith(w) for w in a.prefix.split(","))]
     bad = [f"{n}: {open(f).read().count(old)} places" for n, f, old, *_ in todo if open(f).read().count(old) != 1]
     if bad or a.check:
         print("\n".join(bad) or f"{len(todo)} mutations match")

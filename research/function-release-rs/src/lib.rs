@@ -19,10 +19,12 @@
 mod clear;
 mod draw;
 mod field;
+mod goods;
 mod mask;
 mod net;
 pub mod prep;
 mod trial;
+mod turning;
 mod view;
 #[allow(unsafe_code)]
 mod wipe;
@@ -32,6 +34,7 @@ use clear::Placed;
 use draw::Draw;
 pub use field::Field;
 use field::*;
+pub use goods::Coupling;
 use mask::{Fields, Shape, split};
 use net::{Board, Item};
 use pqtr_core::{Hash, auth::Evidence, sha3_256};
@@ -58,6 +61,9 @@ pub struct Order {
     mine: bool,
     /// Fixture: the owner posts one byte too many.
     malformed: bool,
+    /// The book the order is in, when books are coupled (`Coupling`). Public:
+    /// the slot names it.
+    good: usize,
 }
 impl Order {
     /// Unit orders have quantity 1.
@@ -68,31 +74,26 @@ impl Order {
             quantity,
             mine: false,
             malformed: false,
+            good: 0,
         }
+    }
+    /// This order, in the book of good `g`.
+    pub fn in_good(mut self, g: usize) -> Self {
+        self.good = g;
+        self
+    }
+    pub fn good(&self) -> usize {
+        self.good
     }
     /// This order, posted as bytes that are no order.
     pub fn malformed(mut self) -> Self {
         self.malformed = true;
         self
     }
-    // Owner computation, using its private pad and public result.
-    pub fn read(&self, k: Field, mode: Mode, price: usize, z: u32, pad: u32) -> u32 {
-        let v = k.sub(z, pad);
-        if mode == Mode::Bit {
-            return v;
-        }
-        let q = self.quantity;
-        if q == 0 {
-            return 0;
-        }
-        match self.limit.cmp(&price) {
-            std::cmp::Ordering::Greater => q,
-            std::cmp::Ordering::Equal => {
-                let turn = k.mul(v, k.inv(q));
-                if turn > k.p / 2 { 0 } else { turn.min(q) }
-            }
-            std::cmp::Ordering::Less => 0,
-        }
+    /// What the owner reads from its padded post with its private pad: its
+    /// fill, in every mode.
+    pub fn read(k: Field, z: u32, pad: u32) -> u32 {
+        k.sub(z, pad)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,12 +127,17 @@ struct View {
     held: Row,
     corrupt: Vec<Row>,
     owner: Row,
-    /// What the owners published.
+    /// What the owners published, and the book of each live order.
     orders: Vec<Vec<u8>>,
+    goods: Vec<usize>,
 }
 #[derive(Default, Debug)]
 pub struct Outcome {
     pub price: usize,
+    /// Coupled books: every book's price, and the sets the venue minted
+    /// (negative: merged).
+    pub prices: Vec<usize>,
+    pub minted: Option<i64>,
     pub padded: Vec<Option<u32>>,
     pub rejected: Vec<(usize, Error)>,
     /// Members shown faulty: two readable posts for one slot, or a post off
@@ -193,7 +199,57 @@ pub struct Config {
     /// smaller digits, less preprocessing, and one more round and one more
     /// post per order for each further digit.
     pub digit: u32,
+    /// Several books tied by one conversion; None for one good.
+    pub coupling: Option<Coupling>,
 }
+
+/// How the clamp of `clear.rs` cuts b slots: blocks of `size` slots, `count`
+/// of them, the last possibly short.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Clamp {
+    pub slots: usize,
+    pub size: usize,
+    pub count: usize,
+}
+impl Clamp {
+    pub fn of(slots: usize) -> Self {
+        let size = if slots <= 1 {
+            1
+        } else {
+            (slots - 1).isqrt() + 1
+        };
+        Self {
+            slots,
+            size,
+            count: slots.div_ceil(size),
+        }
+    }
+    /// The first slot of every block, and every place but the first of the
+    /// marked block.
+    pub fn comparisons(&self) -> usize {
+        if self.slots == 0 {
+            0
+        } else {
+            self.count + self.size - 1
+        }
+    }
+    /// Selecting the marked block, then u·R outside the last block and v·P
+    /// off the first place of every block.
+    pub fn products(&self) -> usize {
+        if self.slots == 0 {
+            return 0;
+        }
+        self.slots + (self.count - 1) * self.size + (self.slots - self.count)
+    }
+}
+
+/// Labels of a comparison's openings: the masked value, and the two products
+/// of its table lookup.
+pub(crate) type Labels = [&'static str; 3];
+const SEARCH: Labels = ["masked", "high", "low"];
+/// The clamp's comparisons: first slots of blocks, places in the marked one.
+pub(crate) const BLOCK: Labels = ["block", "block-high", "block-low"];
+pub(crate) const SLOT: Labels = ["slot", "slot-high", "slot-low"];
 
 /// Field elements opened as the certificate's coins: at least 128 bits.
 pub fn coins(k: Field) -> usize {
@@ -223,7 +279,23 @@ impl Config {
             || self.bits >= 20
             || (self.bits > 0 && self.mode == Mode::Bit)
             || orders > 1 << self.tickets
-            || orders.max(1) > (p / 2) / ((1usize << self.bits) - 1).max(1))
+            || orders.max(1) > (p / 2) / ((1usize << self.bits) - 1).max(1)
+            || self.coupling.is_some_and(|c| {
+                // One digit, so that every level's excess is a sum of shares.
+                c.goods == 0
+                    || c.goods > 16
+                    || c.set as usize >= self.levels
+                    || self.shape().digits().len() != 1
+                    || 2 * c.bound(orders * self.max_units(), self.levels) + 1 > p
+            }))
+    }
+    /// The most units an order can have.
+    fn max_units(&self) -> usize {
+        if self.bits == 0 {
+            1
+        } else {
+            (1 << self.bits) - 1
+        }
     }
     fn shape(&self) -> Shape {
         Shape {
@@ -245,12 +317,23 @@ impl Config {
         digits.into_iter().map(|w| split(w, self.fan)).collect()
     }
     fn comparisons(&self, b: usize) -> usize {
-        let search: usize = self.steps().iter().flatten().map(|s| (1 << s) - 1).sum();
-        search + if self.mode == Mode::Bit { b } else { 0 }
+        match self.coupling {
+            Some(c) => c.counts(b, self.max_units(), self.levels, self.fan).0,
+            None => {
+                let search: usize = self.steps().iter().flatten().map(|s| (1 << s) - 1).sum();
+                search + Clamp::of(b).comparisons()
+            }
+        }
     }
+    /// Two products for each table lookup, the clamp's (and the coupled
+    /// search's), and the certificate's one per order.
     fn triples(&self, b: usize) -> usize {
         let c = self.comparisons(b);
-        2 * c + if self.mode == Mode::Bit { 2 * b } else { b }
+        let products = match self.coupling {
+            Some(c) => c.counts(b, self.max_units(), self.levels, self.fan).1,
+            None => Clamp::of(b).products(),
+        };
+        2 * c + products + if self.mode == Mode::Bit { b } else { 0 }
     }
     fn params(&self, b: usize) -> prep::Params {
         prep::Params {
@@ -975,6 +1058,9 @@ impl Engine {
 
     /// Comparisons [x > 0] for |x| <= bound, two rounds for any number.
     fn gts(&mut self, reqs: Vec<(usize, Row)>, bound: u32) -> Result<Vec<Row>> {
+        self.gts_as(SEARCH, reqs, bound)
+    }
+    fn gts_as(&mut self, labels: Labels, reqs: Vec<(usize, Row)>, bound: u32) -> Result<Vec<Row>> {
         let k = self.k;
         assert!(bound <= k.p / 2);
         let mut tables = Vec::with_capacity(reqs.len());
@@ -1004,7 +1090,7 @@ impl Engine {
         let items = reqs
             .iter()
             .zip(&tables)
-            .map(|((i, x), t)| open("masked", *i, self.add(x, &t.mask)))
+            .map(|((i, x), t)| open(labels[0], *i, self.add(x, &t.mask)))
             .collect();
         let cs = self.open_all(items)?;
         let mut parts = vec![];
@@ -1014,7 +1100,7 @@ impl Engine {
             let hi = k.sub(c, 1);
             let a = self.below(t, hi as usize + 1);
             let b = self.below(t, lo as usize);
-            for (label, (_, prod)) in [("high", &a), ("low", &b)] {
+            for (label, (_, prod)) in [(labels[1], &a), (labels[2], &b)] {
                 if let Some((x, y)) = prod {
                     wanted.push((label, *i, x.clone(), y.clone()));
                 }
@@ -1073,3 +1159,5 @@ impl Engine {
 
 #[cfg(test)]
 mod frel_tests;
+#[cfg(test)]
+mod goods_tests;

@@ -194,6 +194,7 @@ impl Batch {
             tickets: (i.orders.len().max(2) - 1).ilog2() as u8 + 1,
             fan: i.fan,
             digit: 4,
+            coupling: None,
         };
         if i.orders.is_empty() || !cfg.accepts(i.orders.len()) {
             return Err("the protocol does not accept these parameters".into());
@@ -308,9 +309,10 @@ impl Batch {
         let fills = orders
             .iter()
             .enumerate()
-            .map(|(i, o)| {
+            .map(|(i, _)| {
                 let z = p.padded.get(i).copied().flatten()?;
-                Some(o.read(c.field, c.mode, price?, z, t.pads[i]))
+                price?;
+                Some(Order::read(c.field, z, t.pads[i]))
             })
             .collect();
         let out = Output {

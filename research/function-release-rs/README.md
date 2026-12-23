@@ -17,7 +17,13 @@ stayed blank, and nothing else about the book.
    nothing to prove about it.
 4. **Clearing.** The validators erase the ticket keys, rotate their shares by the posted difference,
    and search the price by opening signs that depend on the price alone.
-5. **Fills.** Each fill is opened under a pad that only its owner knows.
+5. **Fills.** Each fill is computed under the shares (a hidden block search finds where the units
+   run out, so no sign of it is opened) and opened under a pad that only its owner knows. An owner
+   learns its fill and nothing else, in both modes.
+
+Several books can be tied by one conversion (`Config::coupling`): K goods, and a venue that converts a
+set price of money into one unit of every good and back. The validators find the number of sets the
+venue mints, the K prices and each fill, and open only the number of sets and the prices.
 
 The crate is a workspace of its own. It uses `pqtr-core` (round transcripts, ML-DSA-65, hashes),
 `pqtr-sched` (tickets, reservations, admission, the sealed lane) and libcrux's ML-KEM-768.
@@ -25,7 +31,9 @@ The crate is a workspace of its own. It uses `pqtr-core` (round transcripts, ML-
 | File | Holds |
 |---|---|
 | `src/lib.rs` | configuration, rounds of openings, comparisons, Beaver products |
-| `src/clear.rs` | one batch: tickets, answers, orders, price search, fills, certificate |
+| `src/clear.rs` | one batch: tickets, answers, orders, price search, fills (`clamp`), certificate |
+| `src/turning.rs` | the hidden search for where a falling sequence of shared values stops being positive |
+| `src/goods.rs` | several books tied by one conversion: the search over the sets minted, the prices |
 | `src/mask.rs` | what a ticket holds, the owner's channel, evidence of a wrong answer |
 | `src/prep.rs` | preprocessing with identifiable abort and the check of its products |
 | `src/prep/couple.rs`, `src/view.rs` | private coins under which a second book gives the same view |
@@ -39,11 +47,12 @@ The crate is a workspace of its own. It uses `pqtr-core` (round transcripts, ML-
 
 - Paper: `papers/clearing-price`. Design and cost model: `research/function-release/REPORT.md`.
 - Proof: `research/function-release/PROOF.md`, about the protocol of this crate.
-- Machine-checked in Isabelle, in theories outside this repository: `clearing_view`. For the mode in
-  which owners compute their own fill (`Mode::Value`), what fewer than f + 1 validators that follow
-  the protocol hold and see depends only on the number of orders, the price, and the corrupted
-  owners' orders and results. Deviating validators, the certificate mode (`Mode::Bit`), the
-  preprocessing, the owner's channel and adaptive corruption are proved on paper only (PROOF.md §11).
+- Machine-checked in Isabelle, in theories outside this repository, for the fill computation this
+  crate had before 23 December 2026 (owners clamped a residual in `Mode::Value`; one comparison per
+  order in `Mode::Bit`): `malicious_private`, `malicious_correct`, `clearing_view`. They have to be
+  restated for the fill computed inside (PROOF.md §11.6 lists which); until then the code as built
+  rests on PROOF.md §§5, 6 and 13 on paper and on the exact view tests. Coupled books are on paper
+  only (PROOF.md §13).
 - `REPORT.md` beside this file has dated measurements and test accounts.
 - `demo/clearing-price` runs this crate in a browser.
 
@@ -89,16 +98,18 @@ cargo test --release                # everything
 cargo test --release --lib prep::   # preprocessing alone
 ```
 
-There are 57 library tests, `tests/erasure.rs` with one, and `tests/conformance.rs` with three. None is
+There are 66 library tests, `tests/erasure.rs` with one, and `tests/conformance.rs` with three. None is
 ignored and `scripts/check-all.sh` skips none. The exact view tests (`view_*`,
 `mutations_change_the_view`) take most of the time; `hundred_validator_faults` prepares at n = 100.
 
 **`tests/conformance.rs` compares batches with code exported from the Isabelle model, and passes
-without comparing anything when that runner is not built.** `PQTR_CONFORMANCE_REQUIRE=1` makes it
+without comparing anything when that runner is not built.** Against the model as it is,
+`openings_are_the_models` fails at the first opening of the fills' block search, which the model does
+not have yet (PROOF.md §11.6). `PQTR_CONFORMANCE_REQUIRE=1` makes it
 fail instead; `crates/pqtr-conformance/README.md` says how to build the runner. There are no
 examples and no benches.
 
-Mutation list: `scripts/mutate.py`, 49 entries, five of them expected to survive for the reason
+Mutation list: `scripts/mutate.py`, 68 entries, six of them expected to survive for the reason
 written there. **It edits the sources in place** and restores each file afterwards, so run it from this
 directory in a copy of the repository:
 

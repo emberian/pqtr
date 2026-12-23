@@ -35,6 +35,7 @@ fn config(p: u32, bits: usize, mode: Mode, fan: u32, digit: u32) -> Config {
         tickets: 3,
         fan,
         digit,
+        coupling: None,
     }
 }
 
@@ -76,18 +77,8 @@ fn run(cfg: Config, orders: &[Order], seed: u64) -> Run {
     let sim = cfg.simulate(orders, seed).unwrap();
     let out = sim.public;
     assert!(out.rejected.is_empty() && out.faulty.is_empty());
-    let fills = orders
-        .iter()
-        .enumerate()
-        .map(|(i, o)| {
-            o.read(
-                cfg.field,
-                cfg.mode,
-                out.price,
-                out.padded[i].unwrap(),
-                sim.pads[i],
-            )
-        })
+    let fills = (0..orders.len())
+        .map(|i| Order::read(cfg.field, out.padded[i].unwrap(), sim.pads[i]))
         .collect();
     let signs = out
         .posts
