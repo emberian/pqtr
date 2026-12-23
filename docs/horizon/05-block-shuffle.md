@@ -461,7 +461,8 @@ Masks v are random sharings, as today. Each coordinate of w_i is an inner produc
 sharings. The local sum of products is one degree-2t share, so it costs what one product costs in the build: a
 random pair at degrees t and 2t and one value opened at degree 2t (`papers/shuffle/main.tex` lines 421–426).
 Since the columns of Q sum to one, Σ_i w_i = Σ_k v_k and the last w_i is free: (B − 1)ℓ products per block, which
-is the count of opened elements. RPM's second variant computes [PR] the same way (its Algorithm 4).
+is the count of opened elements. RPM's second variant also computes [PR] by inner products offline (its
+Algorithm 4), and notes that a dearer inner-product protocol would do there.
 
 What is new to preprocessing is [Q]. Three samplers, in order of how much is established.
 
