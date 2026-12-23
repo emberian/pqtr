@@ -2,10 +2,14 @@
 //! board: identifiable abort with at most t retries, each of which excludes
 //! at least one corrupt validator and never an honest one.
 //!
-//! Output, as sharings of degree t among the active validators:
-//! - uniform values: input masks, one v per switch and element, the beacon;
-//! - per switch a uniform bit s;
-//! - per switch and element the product s v.
+//! Output, as sharings of degree t among the active validators, for blocks
+//! of B = 2 or B = 4 positions (`pq-shuffle/PROOF.md` section 10.6):
+//! - uniform values: input masks, the beacon, and per block, element and
+//!   k = 1..B-1 a mask v_k;
+//! - per block the entries Q_ik (rows i < B - 1, columns k >= 1) of a
+//!   uniform B x B permutation matrix; the last row and column 0 follow
+//!   from the row and column sums. For B = 2 this is one uniform bit s;
+//! - per block, element and row i < B - 1 the product w_i = sum_k Q_ik v_k.
 //!
 //! One attempt:
 //! 1. **Deal.** Each dealer deals uniform *singles* (degree t) and *pairs*
@@ -23,16 +27,30 @@
 //!    uniform given a, and r is one of the two roots rho, rho + 1 of
 //!    X^2 + X = a with equal probability, so s = r + rho(a) is a uniform
 //!    bit independent of everything opened. No product is spent on it.
-//! 4. **Products** (rounds 4, 5). For a pair of w, open z = s v + w as a
-//!    degree-2t word; [s v] = z - [w]_t.
-//!    In both, 2t + 1 parties send their shares to one of the parties (its
-//!    turn), which interpolates and publishes the value. It can lie; so:
-//! 5. **Check** (rounds 6, 7). Coins are revealed and hashed into a
-//!    challenge. Four random combinations are opened, repeated until the
-//!    error is below 2^-133: the singles, the pairs at both degrees (each
-//!    with one sacrificed sharing per dealer) and the opened words. Degrees
-//!    are exact, a pair's constants agree, and the words open to the same
-//!    combination of the published values.
+//! 4. **The sampler** (B = 4 only, rounds 4, 5). A permutation of four
+//!    points is an affine map x -> Ax + c of GF(2)^2 (AGL(2,2) = S_4). A
+//!    candidate is six coins, A and c. Its determinant a11 a22 + a12 a21 is
+//!    opened as the word [a11][a22] + [a12][a21] + [w]_2t + [w]_t of a pair,
+//!    a uniform degree-2t sharing of the determinant, and in the same round
+//!    the three products p_x = u_x w_x of the image y(x) = (u_x, w_x) of
+//!    x = 0, 1, 2 as words p_x + [w]_2t. The first candidates with
+//!    determinant 1, one per block, are kept; row x of Q is the indicator
+//!    of y(x), linear in y(x) and p_x. Opened: whether each candidate is
+//!    invertible, which says nothing about a kept one but that it is.
+//!    Enough candidates are drawn that too few are kept with probability
+//!    at most 2^-40; then the attempt is repeated, blaming nobody.
+//! 5. **Products** (rounds 4, 5, or 6, 7). For a pair of w, open
+//!    z = sum_k Q_ik v_k + w as a degree-2t word; [sum_k Q_ik v_k] = z - [w]_t.
+//!    In every opening, 2t + 1 parties send their shares to one of the
+//!    parties (its turn), which interpolates and publishes the value. It can
+//!    lie; so:
+//! 6. **Check** (the last two rounds). Coins are revealed and hashed into a
+//!    challenge. Random combinations are opened, repeated until the error is
+//!    below 2^-133: the singles, the pairs at both degrees (each with one
+//!    sacrificed sharing per dealer) and the opened words of every round.
+//!    Degrees are exact, a pair's constants agree, and the words open to the
+//!    same combination of the published values. Nothing computed from a
+//!    published value is used before this check.
 //!
 //! **Missing messages.** A recipient without a well-formed message that
 //! opens under the sender's root complains on the board, and the sender
@@ -57,35 +75,57 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Params {
     pub n: usize,
     pub t: usize,
-    pub switches: usize,
+    /// Positions per block: 2 or 4.
+    pub block: usize,
+    /// Layers in this part, and blocks per layer.
+    pub layers: usize,
+    pub width: usize,
     /// Field elements per item.
     pub limbs: usize,
     /// Further uniform sharings: input masks and the beacon.
     pub extra: usize,
+    /// B = 4: an attempt draws too few invertible candidates with
+    /// probability at most 2^-short (40 in the protocol).
+    pub short: u32,
 }
 
-/// Per validator.
+/// Per validator. With kappa = B - 1, L layers and W blocks per layer:
+/// - `q[(layer * kappa^2 + i * kappa + k) * W + b]`: Q_{i, k+1} of block b;
+/// - `v[((limb * L + layer) * kappa + k) * W + b]`: the mask v_{k+1};
+/// - `w[((limb * L + layer) * kappa + i) * W + b]`: sum_k Q_ik v_k.
+///
+/// For B = 2, `q` is the coin s of each switch and `w` is s v.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stock<F: Gf> {
-    pub s: Vec<F::E>,
-    /// limb by limb: `v[limb * switches + switch]`.
+    pub q: Vec<F::E>,
     pub v: Vec<F::E>,
-    pub sv: Vec<F::E>,
+    pub w: Vec<F::E>,
     pub extra: Vec<F::E>,
 }
 
 pub const DEAL: u32 = 1;
 pub const COIN_SHARES: u32 = 2;
 pub const COIN_VALUES: u32 = 3;
-pub const PRODUCT_SHARES: u32 = 4;
-pub const PRODUCT_VALUES: u32 = 5;
-pub const REVEAL: u32 = 6;
-pub const CHECK: u32 = 7;
-/// Rounds of an attempt without a complaint: one per constant above.
-pub const ROUNDS: usize = 7;
-/// One ML-DSA signature per party and attempt, on the deal; the roots of
-/// the later rounds are signed with one-time keys that it lists.
-const CHAIN: Chain = Chain { first: DEAL, rounds: ROUNDS as u32 };
+/// B = 4 only: the determinants and the products of the sampler.
+pub const SAMPLER_SHARES: u32 = 4;
+pub const SAMPLER_VALUES: u32 = 5;
+
+/// The rounds after the coins, which move by two when there is a sampler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rounds {
+    pub product_shares: u32,
+    pub product_values: u32,
+    pub reveal: u32,
+    pub check: u32,
+    /// Rounds of an attempt without a complaint.
+    pub total: usize,
+}
+impl Rounds {
+    pub const fn of(block: usize) -> Self {
+        let s = if block == 2 { 0 } else { 2 };
+        Self { product_shares: 4 + s, product_values: 5 + s, reveal: 6 + s, check: 7 + s, total: 7 + s as usize }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deviation {
@@ -143,6 +183,8 @@ pub struct Attempt {
     /// (complainer, sender, round).
     pub complaints: Vec<(Pid, Pid, u32)>,
     pub disputed: bool,
+    /// Too few invertible candidates: repeated, nobody blamed.
+    pub short: bool,
 }
 
 pub struct Prepared<F: Gf> {
@@ -159,6 +201,9 @@ pub enum Stop {
     Named(BTreeSet<Pid>),
     /// A check failed: replay.
     Dispute,
+    /// Too few invertible candidates for the sampler, which happens with
+    /// probability at most 2^-40 and blames nobody: the attempt is repeated.
+    Short,
 }
 
 /// One dealer's evaluations at one party.
@@ -250,11 +295,57 @@ impl<F: Gf> Combine<F> {
 }
 
 impl Params {
-    fn singles(&self) -> usize {
-        self.switches * self.limbs + self.extra
+    pub fn kappa(&self) -> usize {
+        self.block - 1
     }
+    pub fn blocks(&self) -> usize {
+        self.layers * self.width
+    }
+    /// Masks v, and as many products w.
+    pub fn masks(&self) -> usize {
+        self.blocks() * self.kappa() * self.limbs
+    }
+    /// Sampled permutations: one per block for B = 2, and for B = 4 enough
+    /// candidates that fewer than one invertible A per block are drawn with
+    /// probability at most 2^-short. With p = 3/8 (6 of the 16 matrices are
+    /// invertible) and mu = pK, P[X < n] <= exp(-(mu - n)^2 / (2 mu))
+    /// (Chernoff), which is at most 2^-short when
+    /// (3K - 8n)^2 >= 48 ln 2 short K. Integers only (ln 2 rounded up), so
+    /// every validator gets the same K.
+    pub fn candidates(&self) -> usize {
+        let n = self.blocks() as u128;
+        if self.block == 2 {
+            return n as usize;
+        }
+        let coeff = (48 * self.short as u128 * 6_931_472).div_ceil(10_000_000);
+        let ok = |k: u128| 3 * k > 8 * n && (3 * k - 8 * n).pow(2) >= coeff * k;
+        let (mut lo, mut hi) = (n, 4 * n + 64 * coeff + 64);
+        assert!(ok(hi));
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if ok(mid) { hi = mid } else { lo = mid + 1 }
+        }
+        lo as usize
+    }
+    /// Coins and sampler words per candidate.
+    fn coins_per(&self) -> usize {
+        if self.block == 2 { 1 } else { 6 }
+    }
+    fn sampler_per(&self) -> usize {
+        if self.block == 2 { 0 } else { 4 }
+    }
+    pub(crate) fn coins(&self) -> usize {
+        self.candidates() * self.coins_per()
+    }
+    pub(crate) fn sampler_words(&self) -> usize {
+        self.candidates() * self.sampler_per()
+    }
+    fn singles(&self) -> usize {
+        self.masks() + self.extra
+    }
+    /// Coins, then sampler words, then products.
     fn pairs(&self) -> usize {
-        self.switches * (1 + self.limbs)
+        self.coins() + self.sampler_words() + self.masks()
     }
     /// Outputs per column of deals: as many as dealers that are honest for
     /// certain.
@@ -263,6 +354,9 @@ impl Params {
     }
     fn per_dealer(&self, needed: usize) -> usize {
         needed.div_ceil(self.outputs())
+    }
+    pub fn rounds(&self) -> Rounds {
+        Rounds::of(self.block)
     }
 }
 
@@ -301,6 +395,11 @@ struct Dealt<F: Gf> {
 impl Ctx<'_> {
     fn na(&self) -> usize {
         self.active.len()
+    }
+    /// One ML-DSA signature per party and attempt, on the deal; the roots of
+    /// the later rounds are signed with one-time keys that it lists.
+    fn chain(&self) -> Chain {
+        Chain { first: DEAL, rounds: self.p.rounds().total as u32 }
     }
     /// Sizes of a deal: the low vector's four parts.
     pub(crate) fn parts<F: Gf>(&self) -> [usize; 4] {
@@ -433,7 +532,7 @@ impl Ctx<'_> {
                     if run.does(me, Deviation::Silent(DEAL)) {
                         return (None, vec![], vec![], Sent::default(), vec![]);
                     }
-                    board.post(self.pki, &self.session, sheaf.sign(self.pki, &self.session, CHAIN));
+                    board.post(self.pki, &self.session, sheaf.sign(self.pki, &self.session, self.chain()));
                 }
                 let mut shares = vec![];
                 let mut unread = vec![];
@@ -580,7 +679,7 @@ impl Ctx<'_> {
             par::map(na, |i| {
                 let me = self.active[i];
                 let sheaf = Sheaf::new(&self.session, round, me, std::mem::take(&mut *outs[i].lock().unwrap()));
-                let root = (run.live && !run.does(me, Deviation::Silent(round))).then(|| sheaf.sign(self.pki, &self.session, CHAIN));
+                let root = (run.live && !run.does(me, Deviation::Silent(round))).then(|| sheaf.sign(self.pki, &self.session, self.chain()));
                 (sheaf, root)
             })
         };
@@ -721,10 +820,11 @@ impl Ctx<'_> {
         Ok((0..na).flat_map(|k| F::unpack(&got[k][0].body, slice(k).len()).unwrap()).collect())
     }
 
-    /// Rounds 2 to 7, for every party at once, from the deals.
+    /// Rounds 2 to the check, for every party at once, from the deals.
     pub fn compute<F: Gf>(&self, run: &mut Run, inbox: &[Vec<Share<F>>], coins: &[Hash], commits: &[Vec<u8>]) -> Result<Vec<Stock<F>>, Stop> {
         let p = self.p;
         let na = self.na();
+        let rounds = p.rounds();
         let [s, r, d, _] = self.parts::<F>();
         let keep = p.outputs();
         // Mix the dealers' sharings.
@@ -749,10 +849,10 @@ impl Ctx<'_> {
             high: mix(inbox.iter().map(|x| &x[i].high[..d]).collect(), d, p.pairs()),
         });
         // Coins.
-        let k = p.switches;
+        let (kc, ks) = (p.coins(), p.sampler_words());
         let q1 = par::map(na, |i| {
-            let mut q = mixed[i].high[..k].to_vec();
-            let r = &mixed[i].low[..k];
+            let mut q = mixed[i].high[..kc].to_vec();
+            let r = &mixed[i].low[..kc];
             F::hadamard(&mut q, r, r);
             q
         });
@@ -761,21 +861,41 @@ impl Ctx<'_> {
         let roots: Vec<F::E> = a.iter().map(|&a| F::artin_schreier(a).unwrap_or_default()).collect();
         let bits = par::map(na, |i| {
             let mut s = roots.clone();
-            F::add_assign(&mut s, &mixed[i].low[..k]);
+            F::add_assign(&mut s, &mixed[i].low[..kc]);
             s
         });
-        // Products.
-        let q2 = par::map(na, |i| {
-            let mut q = mixed[i].high[k..].to_vec();
+        // The permutation matrices: a coin per switch, or the sampler.
+        let (qs, zs, q, short) = if p.block == 2 {
+            (vec![vec![]; na], vec![], bits, false)
+        } else {
+            let low: Vec<&[F::E]> = mixed.iter().map(|m| &m.low[kc..kc + ks]).collect();
+            let high: Vec<&[F::E]> = mixed.iter().map(|m| &m.high[kc..kc + ks]).collect();
+            self.sample::<F>(run, &low, &high, &bits)?
+        };
+        // Products: w_i = sum_k Q_ik v_k, opened masked.
+        let (kappa, lw) = (p.kappa(), p.layers * p.width);
+        let qv = par::map(na, |i| {
+            let mut out = mixed[i].high[kc + ks..].to_vec();
             for l in 0..p.limbs {
-                F::hadamard(&mut q[l * k..(l + 1) * k], &bits[i], &mixed[i].singles[l * k..(l + 1) * k]);
+                for layer in 0..p.layers {
+                    for x in 0..kappa {
+                        let at = ((l * p.layers + layer) * kappa + x) * p.width;
+                        let dst = &mut out[at..at + p.width];
+                        for k in 0..kappa {
+                            let qa = (layer * kappa * kappa + x * kappa + k) * p.width;
+                            let va = ((l * p.layers + layer) * kappa + k) * p.width;
+                            F::hadamard(dst, &q[i][qa..qa + p.width], &mixed[i].singles[va..va + p.width]);
+                        }
+                    }
+                }
             }
-            q
+            out
         });
-        let z = self.open_words::<F>(run, PRODUCT_SHARES, &q2)?;
+        debug_assert_eq!(qv[0].len(), p.limbs * lw * kappa);
+        let z = self.open_words::<F>(run, rounds.product_shares, &qv)?;
         // Challenge.
         let outs = coins.iter().map(|c| vec![Item { to: None, body: c.to_vec() }]).collect();
-        let shown = self.exchange::<F>(run, REVEAL, outs, &|_, _| usize::MAX)?;
+        let shown = self.exchange::<F>(run, rounds.reveal, outs, &|_, _| usize::MAX)?;
         let mut all = vec![];
         let mut named = BTreeSet::new();
         for (i, items) in shown.iter().enumerate() {
@@ -791,8 +911,16 @@ impl Ctx<'_> {
         let challenge = challenge(&self.session, &all);
         let singles = Combine::<F>::new(&challenge, b"singles", r, na, s);
         let pairs = Combine::<F>::new(&challenge, b"pairs", r, na, d);
-        let coin_words = Combine::<F>::new(&challenge, b"coin-words", r, 1, k);
-        let product_words = Combine::<F>::new(&challenge, b"product-words", r, 1, k * p.limbs);
+        let coin_words = Combine::<F>::new(&challenge, b"coin-words", r, 1, kc);
+        let product_words = Combine::<F>::new(&challenge, b"product-words", r, 1, p.masks());
+        let sampler_words = (ks > 0).then(|| Combine::<F>::new(&challenge, b"sampler-words", r, 1, ks));
+        let opened = |j: usize, coin: &[F::E], sampler: &[F::E], product: &[F::E]| {
+            let mut x = F::add(coin_words.apply(j, &[coin]), product_words.apply(j, &[product]));
+            if let Some(c) = &sampler_words {
+                x = F::add(x, c.apply(j, &[sampler]));
+            }
+            x
+        };
         let outs = par::map(na, |i| {
             let get = |f: &dyn Fn(&Share<F>) -> F::E| inbox.iter().fold(F::E::default(), |x, y| F::add(x, f(&y[i])));
             let mine: Vec<Vec<&[F::E]>> = vec![
@@ -805,14 +933,14 @@ impl Ctx<'_> {
                 words.push(F::add(singles.apply(j, &mine[0]), get(&|x| x.low[s + j])));
                 words.push(F::add(pairs.apply(j, &mine[1]), get(&|x| x.low[s + r + d + j])));
                 words.push(F::add(pairs.apply(j, &mine[2]), get(&|x| x.high[d + j])));
-                words.push(F::add(coin_words.apply(j, &[&q1[i]]), product_words.apply(j, &[&q2[i]])));
+                words.push(opened(j, &q1[i], &qs[i], &qv[i]));
             }
             vec![Item {
                 to: None,
                 body: F::pack(&words),
             }]
         });
-        let got = self.exchange::<F>(run, CHECK, outs, &|_, _| 4 * r)?;
+        let got = self.exchange::<F>(run, rounds.check, outs, &|_, _| 4 * r)?;
         let words: Vec<Vec<F::E>> = got.iter().map(|x| F::unpack(&x[0].body, 4 * r).unwrap()).collect();
         let pts: Vec<F::E> = self.active.iter().map(|&q| point::<F>(q)).collect();
         let exact = |j: usize, c: usize, dim: usize| {
@@ -820,7 +948,7 @@ impl Ctx<'_> {
             exact::<F>(&pts, &w, dim)
         };
         let good = (0..r).all(|j| {
-            let public = F::add(coin_words.apply(j, &[&a]), product_words.apply(j, &[&z]));
+            let public = opened(j, &a, &zs, &z);
             let low = exact(j, 1, p.t + 1);
             exact(j, 0, p.t + 1).is_some()
                 && low.is_some()
@@ -830,19 +958,87 @@ impl Ctx<'_> {
         if !good {
             return Err(Stop::Dispute);
         }
-        let vlen = k * p.limbs;
-        let stocks = mixed.into_iter().zip(bits).map(|(mut m, s)| {
-            let extra = m.singles.split_off(vlen);
-            let mut sv = z.clone();
-            F::add_assign(&mut sv, &m.low[k..]);
-            Stock {
-                s,
-                v: m.singles,
-                sv,
-                extra,
-            }
+        if short {
+            return Err(Stop::Short);
+        }
+        let stocks = mixed.into_iter().zip(q).map(|(mut m, q)| {
+            let extra = m.singles.split_off(p.masks());
+            let mut w = z.clone();
+            F::add_assign(&mut w, &m.low[kc + ks..]);
+            Stock { q, v: m.singles, w, extra }
         });
         Ok(stocks.collect())
+    }
+
+    /// B = 4: open every candidate's determinant and its three products
+    /// (rounds 4, 5), keep the first invertible candidate for each block,
+    /// and give every party its shares of the kept matrices' entries.
+    /// `low` and `high` are each party's sampler pairs, four per candidate;
+    /// `bits` its coins, six per candidate: c1, c2, a11, a12, a21, a22, with
+    /// A = (a1 a2) by columns. Returns each party's sampler words, the
+    /// opened values, each party's `q`, and whether there were too few
+    /// invertible candidates.
+    #[allow(clippy::type_complexity)]
+    fn sample<F: Gf>(&self, run: &mut Run, low: &[&[F::E]], high: &[&[F::E]], bits: &[Vec<F::E>]) -> Result<(Vec<Vec<F::E>>, Vec<F::E>, Vec<Vec<F::E>>, bool), Stop> {
+        let p = self.p;
+        let na = self.na();
+        let cands = p.candidates();
+        // The images y(x) = A x + c of x = 0, 1, 2 (x = x1 + 2 x2): u_x and w_x
+        // are sums of coins, so linear in the shares.
+        let images = |b: &[F::E]| -> [Vec<F::E>; 6] {
+            let col = |j: usize| -> Vec<F::E> { (0..cands).map(|c| b[6 * c + j]).collect() };
+            let (c1, c2, a11, a12, a21, a22) = (col(0), col(1), col(2), col(3), col(4), col(5));
+            let plus = |x: &[F::E], y: &[F::E]| -> Vec<F::E> { x.iter().zip(y).map(|(&x, &y)| F::add(x, y)).collect() };
+            [plus(&a11, &c1), plus(&a12, &c2), plus(&a21, &c1), plus(&a22, &c2), c1, c2]
+        };
+        let words = par::map(na, |i| {
+            let b = &bits[i];
+            let col = |j: usize| -> Vec<F::E> { (0..cands).map(|c| b[6 * c + j]).collect() };
+            let [u1, w1, u2, w2, u0, w0] = images(b);
+            let mut det = vec![F::E::default(); cands];
+            F::hadamard(&mut det, &col(2), &col(5));
+            F::hadamard(&mut det, &col(3), &col(4));
+            let mut prods = vec![vec![F::E::default(); cands]; 3];
+            for (x, (u, w)) in [(u0, w0), (u1, w1), (u2, w2)].iter().enumerate() {
+                F::hadamard(&mut prods[x], u, w);
+            }
+            let mut out = Vec::with_capacity(4 * cands);
+            for c in 0..cands {
+                // The determinant's word is masked by a sharing of zero.
+                out.push(F::add(det[c], F::add(high[i][4 * c], low[i][4 * c])));
+                for x in 0..3 {
+                    out.push(F::add(prods[x][c], high[i][4 * c + 1 + x]));
+                }
+            }
+            out
+        });
+        let z = self.open_words::<F>(run, SAMPLER_SHARES, &words)?;
+        let mut kept: Vec<usize> = (0..cands).filter(|&c| z[4 * c] == F::one()).take(p.blocks()).collect();
+        let short = kept.len() < p.blocks();
+        // Too few: fill with others so that the rounds keep their lengths;
+        // the stock is then thrown away after the check.
+        let others: Vec<usize> = (0..cands).filter(|c| !kept.contains(c)).collect();
+        kept.extend(others.into_iter().take(p.blocks() - kept.len()));
+        let (kappa, wd) = (3, p.width);
+        let q = par::map(na, |i| {
+            let [u1, w1, u2, w2, u0, w0] = images(&bits[i]);
+            let y = [(u0, w0), (u1, w1), (u2, w2)];
+            let mut q = vec![F::E::default(); p.blocks() * kappa * kappa];
+            for (bi, &c) in kept.iter().enumerate() {
+                let (layer, b) = (bi / wd, bi % wd);
+                for x in 0..3 {
+                    let px = F::add(z[4 * c + 1 + x], low[i][4 * c + 1 + x]);
+                    let (u, w) = (y[x].0[c], y[x].1[c]);
+                    // Row x is the indicator of y(x): [y = (1,0)] = u + uw,
+                    // [y = (0,1)] = w + uw, [y = (1,1)] = uw.
+                    for (k, e) in [F::add(u, px), F::add(w, px), px].into_iter().enumerate() {
+                        q[(layer * kappa * kappa + x * kappa + k) * wd + b] = e;
+                    }
+                }
+            }
+            q
+        });
+        Ok((words, z, q, short))
     }
 
     /// For a test that enters after the deal: every party's first root of
@@ -851,7 +1047,7 @@ impl Ctx<'_> {
     pub(crate) fn dealt(&self, run: &mut Run) {
         for &me in &self.active {
             let sheaf = Sheaf::new(&self.session, DEAL, me, vec![Item { to: None, body: vec![] }]);
-            run.board.post(self.pki, &self.session, sheaf.sign(self.pki, &self.session, CHAIN));
+            run.board.post(self.pki, &self.session, sheaf.sign(self.pki, &self.session, self.chain()));
         }
     }
 
@@ -921,17 +1117,22 @@ fn exact<F: Gf>(pts: &[F::E], word: &[F::E], dim: usize) -> Option<F::E> {
 /// Run attempts until one succeeds. `secrets` are the validators' private
 /// seeds; an attempt's seed is derived from one and the attempt's session.
 /// `active` are the validators not yet excluded. None if more than t would
-/// have to be excluded, which t corrupt validators cannot cause.
+/// have to be excluded, which t corrupt validators cannot cause. An attempt
+/// with too few invertible candidates (`Stop::Short`, probability at most
+/// 2^-40) blames nobody and is followed by another.
 pub fn prepare<F: Gf>(p: Params, pki: &Pki, tag: &[u8], secrets: &[Hash], active: &[Pid], adv: &Adversary) -> Option<Prepared<F>> {
     assert!(p.n > 3 * p.t && p.t > 0 && p.n < 1 << F::W && pki.len() == p.n);
-    assert!(active.is_sorted() && p.switches > 0 && p.limbs > 0);
+    assert!(active.is_sorted() && p.blocks() > 0 && p.limbs > 0 && matches!(p.block, 2 | 4));
     let mut active = active.to_vec();
     let mut attempts = vec![];
     let mut sent = vec![Sent::default(); p.n];
     let committee = pki.identity();
     while active.len() >= p.n - p.t {
-        let shape: Vec<u8> = [p.n, p.t, p.switches, p.limbs, p.extra, F::W, attempts.len()]
+        // B = 2 keeps the session it had before blocks of four existed.
+        let four: &[usize] = if p.block == 2 { &[] } else { &[p.block, p.width] };
+        let shape: Vec<u8> = [p.n, p.t, p.blocks(), p.limbs, p.extra, F::W, attempts.len()]
             .iter()
+            .chain(four)
             .chain(&active)
             .flat_map(|&x| (x as u64).to_le_bytes())
             .collect();
@@ -950,6 +1151,7 @@ pub fn prepare<F: Gf>(p: Params, pki: &Pki, tag: &[u8], secrets: &[Hash], active
             Ok(_) => BTreeSet::new(),
             Err(Stop::Named(who)) => who.clone(),
             Err(Stop::Dispute) => ctx.dispute::<F>(&seeds, &mut run),
+            Err(Stop::Short) => BTreeSet::new(),
         };
         for (a, b) in sent.iter_mut().zip(&run.sent) {
             *a += *b
@@ -960,6 +1162,7 @@ pub fn prepare<F: Gf>(p: Params, pki: &Pki, tag: &[u8], secrets: &[Hash], active
             blamed: blamed.iter().copied().collect(),
             complaints: run.complaints,
             disputed,
+            short: matches!(result, Err(Stop::Short)),
         });
         if let Ok(stocks) = result {
             let mut stock: Vec<Option<Stock<F>>> = (0..p.n).map(|_| None).collect();
@@ -998,23 +1201,72 @@ pub(crate) mod tests {
             })
             .collect()
     }
-    fn check<F: Gf>(p: Params, got: &Prepared<F>) -> Vec<bool> {
-        let s = read(&got.stock, p.t, |x| &x.s);
-        let v = read(&got.stock, p.t, |x| &x.v);
-        let sv = read(&got.stock, p.t, |x| &x.sv);
-        let extra = read(&got.stock, p.t, |x| &x.extra);
-        assert_eq!((s.len(), v.len(), extra.len()), (p.switches, p.switches * p.limbs, p.extra));
-        for i in 0..v.len() {
-            assert_eq!(sv[i], F::mul(s[i % p.switches], v[i]));
+    /// The permutation of every block, layer by layer, from the opened
+    /// entries of `q`: each block's matrix, completed by its row and column
+    /// sums, must be a permutation matrix. Row i of a block's matrix is the
+    /// indicator of sigma(i).
+    pub fn perms<F: Gf>(block: usize, width: usize, q: &[F::E]) -> Vec<Vec<u8>> {
+        let kappa = block - 1;
+        let layers = q.len() / (kappa * kappa * width);
+        assert_eq!(q.len(), layers * kappa * kappa * width);
+        let mut out = vec![];
+        for layer in 0..layers {
+            for b in 0..width {
+                let mut m = vec![vec![F::E::default(); block]; block];
+                for i in 0..kappa {
+                    for k in 0..kappa {
+                        m[i][k + 1] = q[(layer * kappa * kappa + i * kappa + k) * width + b];
+                    }
+                    m[i][0] = (1..block).fold(F::one(), |x, k| F::add(x, m[i][k]));
+                }
+                for k in 0..block {
+                    m[kappa][k] = (0..kappa).fold(F::one(), |x, i| F::add(x, m[i][k]));
+                }
+                let sigma: Vec<u8> = m
+                    .iter()
+                    .map(|row| {
+                        assert!(row.iter().all(|&e| F::val(e) < 2), "entries are bits");
+                        let ones: Vec<usize> = (0..block).filter(|&k| F::val(row[k]) == 1).collect();
+                        assert_eq!(ones.len(), 1, "one 1 per row");
+                        ones[0] as u8
+                    })
+                    .collect();
+                let mut seen = sigma.clone();
+                seen.sort_unstable();
+                assert_eq!(seen, (0..block as u8).collect::<Vec<_>>(), "a permutation matrix");
+                out.push(sigma);
+            }
         }
-        s.iter()
-            .map(|&s| {
-                assert!(F::val(s) < 2, "a coin is a bit");
-                F::val(s) == 1
-            })
-            .collect()
+        out
     }
-    const P: Params = Params { n: 7, t: 2, switches: 40, limbs: 3, extra: 11 };
+    /// The stock's permutations, after checking that every product is
+    /// sum_k Q_ik v_k.
+    fn check<F: Gf>(p: Params, got: &Prepared<F>) -> Vec<Vec<u8>> {
+        let q = read(&got.stock, p.t, |x| &x.q);
+        let v = read(&got.stock, p.t, |x| &x.v);
+        let w = read(&got.stock, p.t, |x| &x.w);
+        let extra = read(&got.stock, p.t, |x| &x.extra);
+        let kappa = p.kappa();
+        assert_eq!((q.len(), v.len(), w.len(), extra.len()), (p.blocks() * kappa * kappa, p.masks(), p.masks(), p.extra));
+        for l in 0..p.limbs {
+            for layer in 0..p.layers {
+                for i in 0..kappa {
+                    for b in 0..p.width {
+                        let want = (0..kappa).fold(F::E::default(), |x, k| {
+                            let qe = q[(layer * kappa * kappa + i * kappa + k) * p.width + b];
+                            F::add(x, F::mul(qe, v[((l * p.layers + layer) * kappa + k) * p.width + b]))
+                        });
+                        assert_eq!(w[((l * p.layers + layer) * kappa + i) * p.width + b], want);
+                    }
+                }
+            }
+        }
+        perms::<F>(p.block, p.width, &q)
+    }
+    const P: Params = Params { n: 7, t: 2, block: 2, layers: 5, width: 8, limbs: 3, extra: 11, short: 40 };
+    const P4: Params = Params { n: 7, t: 2, block: 4, layers: 3, width: 4, limbs: 3, extra: 11, short: 40 };
+    const R2: Rounds = Rounds::of(2);
+    const R4: Rounds = Rounds::of(4);
     fn run(p: Params, acts: &[(Pid, Deviation)]) -> Prepared<G8> {
         let pki = Pki::new(&[3; 32], p.n);
         let all: Vec<Pid> = (0..p.n).collect();
@@ -1023,10 +1275,11 @@ pub(crate) mod tests {
         // Whatever happened, only corrupt parties were named, and every
         // failed attempt named one.
         let (last, failed) = got.attempts.split_last().unwrap();
-        assert!(last.blamed.is_empty() && failed.len() <= p.t);
+        assert!(last.blamed.is_empty() && failed.iter().filter(|a| !a.short).count() <= p.t);
+        assert!(failed.iter().all(|a| !a.short || a.blamed.is_empty()));
         let sessions: BTreeSet<Hash> = got.attempts.iter().map(|a| a.session).collect();
         assert_eq!(sessions.len(), got.attempts.len());
-        for a in failed {
+        for a in failed.iter().filter(|a| !a.short) {
             assert!(!a.blamed.is_empty());
             assert!(a.blamed.iter().all(|b| acts.iter().any(|x| x.0 == *b)), "{acts:?} blamed {:?}", a.blamed);
         }
@@ -1041,15 +1294,97 @@ pub(crate) mod tests {
         // n = 3t + 2: one more validator than t needs.
         let p = Params { n: 8, ..P };
         assert_eq!(run(p, &[]).attempts.len(), 1);
-        for dev in [Deal, Link, Wrong(COIN_VALUES), Wrong(PRODUCT_SHARES), Wrong(CHECK), Silent(REVEAL)] {
+        for dev in [Deal, Link, Wrong(COIN_VALUES), Wrong(R2.product_shares), Wrong(R2.check), Silent(R2.reveal)] {
             assert_eq!(run(p, &[(7, dev)]).attempts[0].blamed, vec![7], "{dev:?}");
         }
         // Larger, and in the other field: about half the coins are ones.
-        let p = Params { n: 10, t: 3, switches: 4000, limbs: 1, extra: 1 };
+        let p = Params { n: 10, t: 3, layers: 1, width: 4000, limbs: 1, extra: 1, ..P };
+        assert_eq!(p.short, 40);
         let pki = Pki::new(&[3; 32], p.n);
         let got = prepare::<G10>(p, &pki, b"test", &secrets(p.n), &(0..10).collect::<Vec<_>>(), &Adversary::default()).unwrap();
-        let ones = check(p, &got).into_iter().filter(|&b| b).count();
+        let ones = check(p, &got).into_iter().filter(|s| s[0] == 1).count();
         assert!((1800..2200).contains(&ones), "{ones}");
+    }
+
+    /// Blocks of four: every block gets a permutation matrix and its
+    /// products, at n = 3t + 1 and 3t + 2, and a deviation in the sampler's
+    /// rounds names its author. Validator 0 publishes the first slice of the
+    /// sampler's values, which begins with a determinant: `Wrong` turns a
+    /// singular candidate into an invertible one or back, and the check
+    /// catches it.
+    #[test]
+    fn prep_samples_permutation_matrices_of_four() {
+        for n in [7, 8] {
+            let p = Params { n, ..P4 };
+            let got = run(p, &[]);
+            assert_eq!(got.attempts.len(), 1);
+            assert!(p.candidates() > p.blocks());
+            for (who, dev) in [(0, Wrong(SAMPLER_VALUES)), (1, Wrong(SAMPLER_SHARES)), (2, Silent(SAMPLER_SHARES)), (3, Silent(SAMPLER_VALUES)), (4, Short(SAMPLER_VALUES)), (5, Wrong(R4.product_values)), (6, Silent(R4.check))] {
+                let got = run(p, &[(who, dev)]);
+                assert_eq!(got.attempts.len(), 2, "{dev:?}");
+                assert_eq!(got.attempts[0].blamed, vec![who], "{dev:?}");
+            }
+        }
+        assert_eq!(R4.total, 9);
+    }
+
+    /// The sampler is uniform on S_4: 2,400 blocks over the 24
+    /// permutations, chi-square below its 1 - 10^-6 point (23 degrees of
+    /// freedom: 70.5).
+    #[test]
+    fn prep_permutations_of_four_are_uniform() {
+        let p = Params { n: 4, t: 1, layers: 2, width: 1200, limbs: 1, extra: 1, ..P4 };
+        let pki = Pki::new(&[3; 32], p.n);
+        let got = prepare::<G8>(p, &pki, b"test", &secrets(p.n), &(0..4).collect::<Vec<_>>(), &Adversary::default()).unwrap();
+        let mut count: BTreeMap<Vec<u8>, f64> = BTreeMap::new();
+        for s in check(p, &got) {
+            *count.entry(s).or_default() += 1.0;
+        }
+        assert_eq!(count.len(), 24);
+        let stat: f64 = count.values().map(|c| (c - 100.0).powi(2) / 100.0).sum();
+        assert!(stat < 70.5, "{stat}");
+    }
+
+    /// The number of candidates: P[Binomial(K, 3/8) < blocks] <= 2^-short,
+    /// computed here by summing the binomial lower tail in logarithms.
+    #[test]
+    fn prep_draws_enough_candidates() {
+        let tail = |k: usize, n: usize| -> f64 {
+            let lp = (0.375f64).ln();
+            let lq = (0.625f64).ln();
+            let mut lf = vec![0.0f64; k + 1];
+            for i in 1..=k {
+                lf[i] = lf[i - 1] + (i as f64).ln();
+            }
+            (0..n).map(|x| (lf[k] - lf[x] - lf[k - x] + x as f64 * lp + (k - x) as f64 * lq).exp()).sum::<f64>()
+        };
+        for (blocks, short) in [(1, 40), (12, 40), (500, 40), (30720, 40), (12, 1), (100, 10)] {
+            let p = Params { layers: 1, width: blocks, short, ..P4 };
+            let k = p.candidates();
+            assert!(tail(k, blocks) <= 2f64.powi(-(short as i32)), "{blocks} {short}: {k}");
+            assert!(k as f64 >= blocks as f64 * 8.0 / 3.0);
+        }
+        assert_eq!(Params { layers: 1, width: 7, ..P }.candidates(), 7);
+    }
+
+    /// With too few invertible candidates the attempt is repeated and nobody
+    /// is blamed. At short = 0 nothing is promised and K = floor(8n/3) + 1,
+    /// so about every other attempt is short.
+    #[test]
+    fn prep_short_attempts_blame_nobody() {
+        let p = Params { short: 0, ..P4 };
+        assert_eq!(p.candidates(), 33);
+        let mut shorts = 0;
+        for i in 0..8u8 {
+            let pki = Pki::new(&[3; 32], p.n);
+            let got = prepare::<G8>(p, &pki, &[b'x', i], &secrets(p.n), &(0..7).collect::<Vec<_>>(), &Adversary::default()).unwrap();
+            check(p, &got);
+            let (last, failed) = got.attempts.split_last().unwrap();
+            assert!(!last.short && last.blamed.is_empty());
+            assert!(failed.iter().all(|a| a.short && a.blamed.is_empty() && !a.disputed));
+            shorts += failed.len();
+        }
+        assert!(shorts > 0);
     }
 
     /// Every deviation that breaks an attempt names exactly its author in
@@ -1063,21 +1398,21 @@ pub(crate) mod tests {
             (3, Bluff, false),
             (1, Wrong(COIN_SHARES), true),
             (2, Wrong(COIN_VALUES), true),
-            (4, Wrong(PRODUCT_SHARES), true),
-            (5, Wrong(PRODUCT_VALUES), true),
-            (3, Wrong(REVEAL), false),
-            (0, Wrong(CHECK), true),
+            (4, Wrong(R2.product_shares), true),
+            (5, Wrong(R2.product_values), true),
+            (3, Wrong(R2.reveal), false),
+            (0, Wrong(R2.check), true),
             (0, Short(COIN_SHARES), false),
-            (1, Short(PRODUCT_VALUES), false),
-            (2, Short(REVEAL), false),
-            (3, Short(CHECK), false),
+            (1, Short(R2.product_values), false),
+            (2, Short(R2.reveal), false),
+            (3, Short(R2.check), false),
             (0, Silent(DEAL), false),
             (1, Silent(COIN_SHARES), false),
             (2, Silent(COIN_VALUES), false),
-            (3, Silent(PRODUCT_SHARES), false),
-            (4, Silent(PRODUCT_VALUES), false),
-            (5, Silent(REVEAL), false),
-            (6, Silent(CHECK), false),
+            (3, Silent(R2.product_shares), false),
+            (4, Silent(R2.product_values), false),
+            (5, Silent(R2.reveal), false),
+            (6, Silent(R2.check), false),
         ] {
             let got = run(P, &[(who, dev)]);
             assert_eq!(got.attempts.len(), 2, "{dev:?}");
@@ -1092,30 +1427,32 @@ pub(crate) mod tests {
     /// costs its victims an answer and nothing else, and stops at t.
     #[test]
     fn prep_complaints_are_settled_on_the_board() {
-        for round in 1..=7 {
-            for dev in [Hide(round), Swap(round)] {
-                let got = run(P, &[(4, dev)]);
-                assert_eq!(got.attempts.len(), 1, "{dev:?}");
-                assert_eq!(got.attempts[0].complaints, vec![(0, 4, round)], "{dev:?}");
-                let got = run(P, &[(4, dev), (4, Mute)]);
-                assert_eq!(got.attempts[0].blamed, vec![4], "{dev:?}");
-                assert!(!got.attempts[0].disputed);
+        for p in [P, P4] {
+            for round in 1..=p.rounds().total as u32 {
+                for dev in [Hide(round), Swap(round)] {
+                    let got = run(p, &[(4, dev)]);
+                    assert_eq!(got.attempts.len(), 1, "{dev:?}");
+                    assert_eq!(got.attempts[0].complaints, vec![(0, 4, round)], "{dev:?}");
+                    let got = run(p, &[(4, dev), (4, Mute)]);
+                    assert_eq!(got.attempts[0].blamed, vec![4], "{dev:?}");
+                    assert!(!got.attempts[0].disputed);
+                }
+                let quiet = run(p, &[]);
+                let got = run(p, &[(4, Complain(round))]);
+                assert_eq!(got.attempts.len(), 1);
+                assert_eq!(got.attempts[0].complaints, vec![(4, 0, round), (4, 1, round)]);
+                assert!(got.sent[0].board_values > quiet.sent[0].board_values);
+                assert_eq!(got.sent[2], quiet.sent[2]);
+                assert_eq!(got.stock, quiet.stock);
             }
-            let quiet = run(P, &[]);
-            let got = run(P, &[(4, Complain(round))]);
-            assert_eq!(got.attempts.len(), 1);
-            assert_eq!(got.attempts[0].complaints, vec![(4, 0, round), (4, 1, round)]);
-            assert!(got.sent[0].board_values > quiet.sent[0].board_values);
-            assert_eq!(got.sent[2], quiet.sent[2]);
-            assert_eq!(got.stock, quiet.stock);
         }
     }
 
     #[test]
     fn prep_disputes_name_liars_and_the_silent() {
         // A false seed does not regenerate the deal root.
-        assert_eq!(run(P, &[(1, Wrong(CHECK)), (1, Lie)]).attempts[0].blamed, vec![1]);
-        assert_eq!(run(P, &[(1, Wrong(CHECK)), (1, Hush)]).attempts[0].blamed, vec![1]);
+        assert_eq!(run(P, &[(1, Wrong(R2.check)), (1, Lie)]).attempts[0].blamed, vec![1]);
+        assert_eq!(run(P, &[(1, Wrong(R2.check)), (1, Hush)]).attempts[0].blamed, vec![1]);
         // Nothing can be recomputed without a seed, so whoever keeps it back
         // is named, whether or not it broke the check.
         assert_eq!(run(P, &[(1, Wrong(COIN_VALUES)), (5, Hush)]).attempts[0].blamed, vec![5]);
@@ -1127,7 +1464,7 @@ pub(crate) mod tests {
         assert_eq!(got.attempts.len(), 3);
         // Two at once, in one round and in two.
         assert_eq!(run(P, &[(0, Deal), (3, Link)]).attempts[0].blamed, vec![0, 3]);
-        let got = run(P, &[(0, Deal), (3, Wrong(PRODUCT_VALUES))]);
+        let got = run(P, &[(0, Deal), (3, Wrong(R2.product_values))]);
         assert_eq!(got.attempts[0].blamed, vec![0]);
         assert_eq!(got.attempts[1].blamed, vec![3]);
     }
@@ -1137,7 +1474,7 @@ pub(crate) mod tests {
     /// attempts fail and that the output is right.
     #[test]
     fn prep_random_deviations_never_name_an_honest_party() {
-        let p = Params { switches: 9, limbs: 1, extra: 2, ..P };
+        let p = Params { layers: 1, width: 9, limbs: 1, extra: 2, ..P };
         let mut rng = Stream::new(b"fuzz", &[]);
         let mut retried = 0;
         for _ in 0..150 {
@@ -1174,7 +1511,7 @@ pub(crate) mod tests {
     fn prep_seeds_and_deals_are_bound_to_their_attempt() {
         assert_ne!(attempt_seed(&[1; 32], &[2; 32]), attempt_seed(&[1; 32], &[3; 32]));
         let pki = Pki::new(&[3; 32], 7);
-        let ctx = Ctx { p: P, pki: &pki, active: (0..7).collect(), session: [0; 32] };
+        let ctx = Ctx { p: P4, pki: &pki, active: (0..7).collect(), session: [0; 32] };
         let run = Run::new(7, true, None);
         let deal = ctx.dealing::<G8>(2, &[5; 32], &run);
         for ri in (0..7).filter(|&r| r != 2) {

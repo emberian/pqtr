@@ -1,4 +1,4 @@
-//! The coin-matching mix online (`pq-shuffle/PROOF.md`, section 7).
+//! The block mix online (`pq-shuffle/PROOF.md`, sections 7 and 10).
 //!
 //! 1. **Masks.** A sender encapsulates to every validator's long-term
 //!    ML-KEM key and asks for a slot on the chain with the Merkle root of
@@ -13,9 +13,13 @@
 //!    one-time key. A slot takes the first input its holder signed. An
 //!    empty slot enters the mix as a public zero.
 //! 3. **Mix.** Only after the inputs are closed is there a beacon, hence
-//!    matchings. Per layer and switch (a, b), with d = x_a + x_b, the
-//!    validators open e = d + v and add e [s] + [s v] = [s d] to both x_a
-//!    and x_b.
+//!    the layers' public partitions into blocks of B = 2 or 4 positions.
+//!    Per layer and block (x_0, ..., x_{B-1}) the validators open
+//!    e_k = x_k - x_0 - v_k for k = 1..B-1 and set
+//!    [y_i] = [x_0] + sum_k e_k [Q_ik] + [w_i] for the rows i < B - 1, and
+//!    the last row to the block's sum minus the others: y = Q x, with
+//!    nothing multiplied online (section 10.6). For B = 2 this is the
+//!    switch: e = x_a + x_b + v, and [s d] = e [s] + [s v] added to both.
 //! 4. **Output.** Every position is opened.
 //!
 //! **Openings** (Beerliova-Trubiniova and Hirt 2008, ReconsPubl). n - 2t
@@ -403,7 +407,10 @@ impl<F: Gf> Committee<F> {
             let p = prep::Params {
                 n,
                 t: cfg.t,
-                switches: layers * cfg.schedule.m / 2,
+                block: cfg.schedule.block,
+                layers,
+                width: cfg.schedule.width(),
+                short: 40,
                 limbs: cfg.limbs::<F>(),
                 extra: if i == 0 {
                     cfg.schedule.m * cfg.limbs::<F>() + Config::beacon_len::<F>()
@@ -945,21 +952,24 @@ impl<F: Gf> Closed<F> {
             }
             Some(x)
         });
-        let half = m / 2;
-        let matchings = cfg.schedule.matchings(&seed);
+        let (block, width) = (cfg.schedule.block, cfg.schedule.width());
+        let kappa = block - 1;
+        let all = cfg.schedule.layers(&seed);
         let mut layer = 0;
         for part in 0..self.c.stock.len() {
             let (layers, stock) = std::mem::take(&mut self.c.stock[part]);
-            let switches = layers * half;
             for i in 0..layers {
-                let pairs = &matchings[layer];
-                let at = i * half..(i + 1) * half;
+                let pos = &all[layer];
+                // Per element and k = 1..B-1, block by block: e_k = x_k - x_0 - v_k.
                 let shares = par::map(cfg.n, |p| {
                     let (x, s) = (x[p].as_ref()?, stock[p].as_ref()?);
-                    let mut e = Vec::with_capacity(half * l);
-                    for k in 0..l {
-                        let (x, v) = (&x[k * m..(k + 1) * m], &s.v[k * switches..][at.clone()]);
-                        e.extend(pairs.iter().zip(v).map(|(&(a, b), &v)| F::add(F::add(x[a as usize], x[b as usize]), v)));
+                    let mut e = Vec::with_capacity(kappa * width * l);
+                    for el in 0..l {
+                        let x = &x[el * m..(el + 1) * m];
+                        for k in 0..kappa {
+                            let v = &s.v[((el * layers + i) * kappa + k) * width..][..width];
+                            e.extend(pos.chunks_exact(block).zip(v).map(|(b, &v)| F::add(F::add(x[b[k + 1] as usize], x[b[0] as usize]), v)));
+                        }
                     }
                     Some(e)
                 });
@@ -969,13 +979,28 @@ impl<F: Gf> Closed<F> {
                 x = par::map(cfg.n, |p| {
                     let mut x = next[p].lock().unwrap().take()?;
                     let (e, s) = (opened[p].as_ref()?, stock[p].as_ref()?);
-                    for k in 0..l {
-                        let mut sd = s.sv[k * switches..][at.clone()].to_vec();
-                        F::hadamard(&mut sd, &e[k * half..(k + 1) * half], &s.s[at.clone()]);
-                        let x = &mut x[k * m..(k + 1) * m];
-                        for (&(a, b), &d) in pairs.iter().zip(&sd) {
-                            x[a as usize] = F::add(x[a as usize], d);
-                            x[b as usize] = F::add(x[b as usize], d);
+                    for el in 0..l {
+                        let x = &mut x[el * m..(el + 1) * m];
+                        let e = &e[el * kappa * width..][..kappa * width];
+                        // Row i < B - 1: y_i = x_0 + w_i + sum_k e_k Q_ik; the
+                        // last row keeps the block's sum.
+                        let mut rows = vec![vec![F::E::default(); width]; kappa];
+                        for (r, row) in rows.iter_mut().enumerate() {
+                            row.copy_from_slice(&s.w[((el * layers + i) * kappa + r) * width..][..width]);
+                            for k in 0..kappa {
+                                let q = &s.q[(i * kappa * kappa + r * kappa + k) * width..][..width];
+                                F::hadamard(row, &e[k * width..(k + 1) * width], q);
+                            }
+                        }
+                        for (bi, b) in pos.chunks_exact(block).enumerate() {
+                            let x0 = x[b[0] as usize];
+                            let mut last = b.iter().fold(F::E::default(), |a, &p| F::add(a, x[p as usize]));
+                            for r in 0..kappa {
+                                let y = F::add(x0, rows[r][bi]);
+                                last = F::add(last, y);
+                                x[b[r] as usize] = y;
+                            }
+                            x[b[kappa] as usize] = last;
                         }
                     }
                     Some(x)
@@ -999,7 +1024,7 @@ fn one<'a, E: PartialEq>(got: &'a [Option<Vec<E>>], out: &[Pid]) -> Option<&'a V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prep::{self, Deviation, tests::read};
+    use crate::prep::{self, Deviation, tests::{perms, read}};
     type F = G8;
 
     fn cfg(auth: Auth) -> Config {
@@ -1007,7 +1032,7 @@ mod tests {
             n: 7,
             t: 2,
             item_bits: 24,
-            schedule: Schedule::custom(16, 9),
+            schedule: Schedule::custom(16, 2, 9),
             auth,
             opening: Opening::Full,
             parts: 2,
@@ -1016,9 +1041,10 @@ mod tests {
     fn items(m: usize) -> Vec<Vec<u8>> {
         (0..m).map(|i| vec![i as u8, 255 - i as u8, 7 * i as u8]).collect()
     }
-    /// Every coin of the network, layer by layer, read from the stock.
-    fn coins(c: &Committee<F>) -> Vec<bool> {
-        c.stock.iter().flat_map(|(_, s)| read(s, c.cfg.t, |x| &x.s)).map(|b| b == 1).collect()
+    /// Every block's permutation, layer by layer, read from the stock.
+    fn coins(c: &Committee<F>) -> Vec<Vec<u8>> {
+        let s = c.cfg.schedule;
+        c.stock.iter().flat_map(|(_, st)| perms::<F>(s.block, s.width(), &read(st, c.cfg.t, |x| &x.q))).collect()
     }
     fn send(c: &mut Committee<F>, list: &[(u32, Vec<u8>)], adv: &Corrupt) -> Vec<Input> {
         let all: Vec<(Sender, Request)> = list.iter().map(|(i, _)| Sender::new(*i, &sha3_256(&[b"s", &i.to_le_bytes()]), &c.session, c.pki())).collect();
@@ -1044,7 +1070,7 @@ mod tests {
         let out = c.close(&inputs).mix(beacon, adv).ok().expect("an output");
         assert_eq!(out.empty, [14, 15]);
         if let Beacon::Given(b) = beacon {
-            let at = network(cfg.schedule.m, &cfg.schedule.matchings(&b), &bits);
+            let at = network(cfg.schedule.m, cfg.schedule.block, &cfg.schedule.layers(&b), &bits);
             for (pos, &from) in at.iter().enumerate() {
                 let want = x.get(from as usize).cloned().unwrap_or(vec![0; 3]);
                 assert_eq!(out.items[pos], want, "position {pos}");
@@ -1153,6 +1179,42 @@ mod tests {
         }
     }
 
+    /// Blocks of four: the output is the permutation that the stock's
+    /// matrices give, and nothing that two of seven or eight validators post
+    /// or withhold changes it, with every way of opening.
+    #[test]
+    fn blocks_of_four_give_their_permutation_whatever_t_validators_do() {
+        use Opening::*;
+        let quiet = prep::Adversary::default();
+        let garbage: &Tamper = &|r, p, q, b| {
+            for (i, x) in b.as_mut().unwrap().iter_mut().enumerate() {
+                *x = (r as usize * 29 + p * 5 + q * 3 + i) as u8
+            }
+        };
+        let withhold: &Tamper = &|_, _, _, b| *b = None;
+        let one_bit: &Tamper = &|_, _, _, b| b.as_mut().unwrap()[0] ^= 1;
+        let mut lists = vec![];
+        for (auth, n, opening) in [(Auth::Signed, 7, Full), (Auth::Mac, 8, Full), (Auth::Mac, 7, Systematic), (Auth::Signed, 8, Majority)] {
+            let cfg = Config { n, opening, schedule: Schedule::custom(16, 4, 9), ..cfg(auth) };
+            let (want, r) = run(cfg, &quiet, &HONEST, B);
+            assert!(r.evidence.is_empty());
+            assert_eq!(r.steps, if opening == Systematic { 30 } else { 20 });
+            for (name, tamper) in [("garbage", garbage), ("withhold", withhold), ("bit", one_bit)] {
+                for who in [[0, 1], [2, 6]] {
+                    let (got, r) = run(cfg, &quiet, &Corrupt { who: &who, tamper }, B);
+                    assert_eq!(got, want, "{name} {opening:?}");
+                    if auth == Auth::Signed && opening == Full && name != "withhold" {
+                        let named: BTreeSet<Pid> = r.evidence.iter().map(|e| e.wrong.0.from).collect();
+                        assert_eq!(named, who.into(), "{name}");
+                    }
+                }
+            }
+            lists.push((n, want));
+        }
+        assert_eq!(lists[0].1, lists[2].1);
+        assert_eq!(lists[1].1, lists[3].1);
+    }
+
     /// One validator that carries values gives one reader, or everybody,
     /// another symbol in the first layer, and posts what it likes in the
     /// check. Nobody accepts a wrong vector: the reader, or everybody,
@@ -1211,7 +1273,7 @@ mod tests {
     /// other corrupt one may still lie.
     #[test]
     fn excluded_validators_are_absent_online() {
-        for part_fault in [Deviation::Deal, Deviation::Silent(prep::CHECK)] {
+        for part_fault in [Deviation::Deal, Deviation::Silent(prep::Rounds::of(2).check)] {
             let faulty = prep::Adversary { acts: vec![(1, part_fault)] };
             let lie: &Tamper = &|_, _, _, b| b.as_mut().unwrap()[0] ^= 1;
             let (_, r) = run(cfg(Auth::Signed), &faulty, &Corrupt { who: &[4], tamper: lie }, B);
@@ -1622,33 +1684,43 @@ mod tests {
     }
 
     /// Exact privacy at toy size, over the protocol's own code, in GF(2^8),
-    /// for four items: n = 4, t = 1 with three layers (six coins), again
-    /// with one pass and items of two elements, and n = 7, t = 2 with one
-    /// pass (four coins). The beacon is the opened one.
+    /// for four items. Switches (B = 2): n = 4, t = 1 with three layers (six
+    /// coins), again with one pass and items of two elements, and n = 7,
+    /// t = 2 with one pass (four coins). One block of four (B = 4): n = 4,
+    /// t = 1 with one layer (24 permutations) and with two (576), with items
+    /// of two elements, and n = 7, t = 2 with one layer. The beacon is the
+    /// opened one.
     ///
-    /// For every set of t corrupt validators and every coin vector there is
-    /// a shift of the honest dealers' polynomials, and a matching change of
-    /// the inputs, under which the joint view of the t stays the same: what
-    /// every dealer dealt to them, every message of preprocessing after the
-    /// deals, every message of every opening (so all n shares of each
-    /// opened polynomial, not just its value), the masked inputs and the
-    /// output list. The coins read back from the shifted stock are the
-    /// chosen ones. A shift is a bijection of the honest randomness, so
-    /// given the output list every coin vector gives every view with the
-    /// same probability. As a control, leaving out the shift of the masks v
-    /// changes the view.
+    /// For every set of t corrupt validators and every choice of the blocks'
+    /// permutations there is a shift of the honest dealers' polynomials, and
+    /// a matching change of the inputs, under which the joint view of the t
+    /// stays the same: what every dealer dealt to them, every message of
+    /// preprocessing after the deals (for B = 4 the opened determinants and
+    /// the sampler's masked products among them), every message of every
+    /// opening (so all n shares of each opened polynomial, not just its
+    /// value), the masked inputs and the output list. The permutations read
+    /// back from the shifted stock are the chosen ones. A shift is a
+    /// bijection of the honest randomness, so given the output list every
+    /// choice gives every view with the same probability. As a control,
+    /// leaving out the shift of the masks v changes the view.
     ///
     /// Two things are replaced here. Deals enter as uniform polynomials
     /// (the seeds that compress them are SHAKE256 outputs), and the sealed
     /// deals between honest parties are not part of the view (ML-KEM).
     #[test]
     fn t_validators_view_is_the_same_for_every_coin_vector() {
-        assert_eq!(views(4, 1, 3, 1, Opening::Full), 4 * 64);
-        assert_eq!(views(4, 1, 2, 2, Opening::Full), 4 * 16);
-        assert_eq!(views(7, 2, 2, 1, Opening::Full), 21 * 16);
+        assert_eq!(views(4, 1, 2, 3, 1, Opening::Full), 4 * 64);
+        assert_eq!(views(4, 1, 2, 2, 2, Opening::Full), 4 * 16);
+        assert_eq!(views(7, 2, 2, 2, 1, Opening::Full), 21 * 16);
         // The check's posts are in the view too.
-        assert_eq!(views(4, 1, 2, 1, Opening::Systematic), 4 * 16);
-        assert_eq!(views(4, 1, 2, 1, Opening::Majority), 4 * 16);
+        assert_eq!(views(4, 1, 2, 2, 1, Opening::Systematic), 4 * 16);
+        assert_eq!(views(4, 1, 2, 2, 1, Opening::Majority), 4 * 16);
+        // A block of four: all 24 permutations, and all 576 pairs of them.
+        assert_eq!(views(4, 1, 4, 1, 1, Opening::Full), 4 * 24);
+        assert_eq!(views(4, 1, 4, 2, 1, Opening::Full), 4 * 576);
+        assert_eq!(views(4, 1, 4, 1, 2, Opening::Full), 4 * 24);
+        assert_eq!(views(7, 2, 4, 1, 1, Opening::Full), 21 * 24);
+        assert_eq!(views(4, 1, 4, 1, 1, Opening::Systematic), 4 * 24);
     }
 
     /// Coefficient vectors, low first.
@@ -1672,19 +1744,42 @@ mod tests {
         out
     }
 
-    fn views(n: usize, t: usize, depth: usize, l: usize, opening: Opening) -> usize {
+    /// The affine map's coins (c1, c2, a11, a12, a21, a22) of a permutation
+    /// of four: sigma(x) = A x + c, x = x1 + 2 x2.
+    fn affine_coins(sigma: &[u8]) -> [u8; 6] {
+        for bits in 0u8..64 {
+            let c: Vec<u8> = (0..6).map(|i| bits >> i & 1).collect();
+            if (c[2] & c[5]) ^ (c[3] & c[4]) != 1 {
+                continue;
+            }
+            let image = |x: u8| -> u8 {
+                let (x1, x2) = (x & 1, x >> 1);
+                let y1 = c[0] ^ (x1 & c[2]) ^ (x2 & c[4]);
+                let y2 = c[1] ^ (x1 & c[3]) ^ (x2 & c[5]);
+                y1 | y2 << 1
+            };
+            if (0..4).all(|x| image(x) == sigma[x as usize]) {
+                return [c[0], c[1], c[2], c[3], c[4], c[5]];
+            }
+        }
+        unreachable!("every permutation of four is affine")
+    }
+
+    fn views(n: usize, t: usize, block: usize, depth: usize, l: usize, opening: Opening) -> usize {
         let m = 4usize;
-        let k = depth * m / 2;
         let cfg = Config {
             n,
             t,
             item_bits: 8 * l,
-            schedule: Schedule::custom(m, depth),
+            schedule: Schedule::custom(m, block, depth),
             auth: Auth::Mac,
             opening,
             parts: 1,
         };
-        let ps = prep::Params { n, t, switches: k, limbs: l, extra: m * l + Config::beacon_len::<F>() };
+        let (width, kappa) = (m / block, block - 1);
+        let ps = prep::Params { n, t, block, layers: depth, width, limbs: l, extra: m * l + Config::beacon_len::<F>(), short: 40 };
+        let blocks = ps.blocks();
+        let (kc, ks) = (ps.coins(), ps.sampler_words());
         let pki = Pki::new(&[1; 32], n);
         let ctx = prep::Ctx { p: ps, pki: &pki, active: (0..n).collect(), session: [2; 32] };
         let [s, r, d, _] = ctx.parts::<F>();
@@ -1698,7 +1793,7 @@ mod tests {
             }
             out
         };
-        // The whole run: joint view of `bad`, coins, v, masks, output.
+        // The whole run: joint view of `bad`, the permutations, v, masks, output.
         let play = |deals: &Deals, masked: &[u8], bad: &[usize]| {
             let inbox: Vec<Vec<prep::Share<F>>> = (0..n)
                 .map(|d| (0..n).map(|q| prep::Share { low: eval(&deals.low[d], q), high: eval(&deals.high[d], q) }).collect())
@@ -1713,7 +1808,7 @@ mod tests {
                 .collect();
             view.extend(run.log.unwrap().into_iter().map(|x| x.2.body));
             let stock: Vec<Option<prep::Stock<F>>> = stock.into_iter().map(Some).collect();
-            let bits = read(&stock, t, |x| &x.s);
+            let sigma = perms::<F>(block, width, &read(&stock, t, |x| &x.q));
             let v = read(&stock, t, |x| &x.v);
             let extra = read(&stock, t, |x| &x.extra);
             let (macs, _) = MacKeys::agree(&pki, &[3; 32], &secrets);
@@ -1734,7 +1829,7 @@ mod tests {
             view.push(masked.to_vec());
             let out = closed.run(Beacon::Opened, &HONEST).expect("an output");
             view.extend(closed.c.log.take().unwrap());
-            (view, bits, v, extra, out.concat())
+            (view, sigma, v, extra, out.concat())
         };
         let mut rng = Stream::new(b"toy", &[]);
         let mut poly = |deg: usize, len: usize| -> Poly { (0..=deg).map(|_| rng.elements::<F>(len)).collect() };
@@ -1753,18 +1848,24 @@ mod tests {
         let ch = prep::challenge(&ctx.session, &coin_seeds.concat());
         let sc = prep::Combine::<F>::new(&ch, b"singles", r, n, s);
         let pc = prep::Combine::<F>::new(&ch, b"pairs", r, n, d);
-        // Differences at each switch, element by element, and the list,
-        // given inputs and coins.
-        let clear = |layers: &[Matching], x: &[u8], bits: &[u8]| {
+        // The differences x_k - x_0 at each block, element by element, in the
+        // stock's layout of v, and the list, given inputs and permutations.
+        let clear = |layers: &[Layer], x: &[u8], sigma: &[Vec<u8>]| {
             let mut x: Vec<Vec<u8>> = x.chunks(l).map(<[u8]>::to_vec).collect();
-            let mut diffs = vec![0; k * l];
-            for (i, &(a, b)) in layers.iter().flatten().enumerate() {
-                let (a, b) = (a as usize, b as usize);
-                for e in 0..l {
-                    diffs[e * k + i] = x[a][e] ^ x[b][e]
-                }
-                if bits[i] == 1 {
-                    x.swap(a, b)
+            let mut diffs = vec![0; ps.masks()];
+            let mut perms = sigma.iter();
+            for (layer, pos) in layers.iter().enumerate() {
+                for (b, blk) in pos.chunks(block).enumerate() {
+                    for k in 0..kappa {
+                        for e in 0..l {
+                            diffs[((e * depth + layer) * kappa + k) * width + b] = x[blk[k + 1] as usize][e] ^ x[blk[0] as usize][e];
+                        }
+                    }
+                    let sg = perms.next().unwrap();
+                    let old: Vec<Vec<u8>> = blk.iter().map(|&p| x[p as usize].clone()).collect();
+                    for (i, &p) in blk.iter().enumerate() {
+                        x[p as usize] = old[sg[i] as usize].clone();
+                    }
                 }
             }
             (diffs, x.concat())
@@ -1776,17 +1877,33 @@ mod tests {
                 .map(|c| (0..n).fold(0, |a, q| a ^ F::mul(F::pow(point::<F>(q), e), deals.low[q][c][from + pos])))
                 .collect()
         };
+        // The coins, as the protocol finds them: r, then the root of r^2 + r.
+        let coin_poly = |j: usize| -> Vec<u8> {
+            let mut c = mixed_low(s + r, d, j);
+            let rv = c[0];
+            c[0] = rv ^ F::artin_schreier(F::mul(rv, rv) ^ rv).unwrap();
+            c
+        };
+        let coins: Vec<Vec<u8>> = (0..kc).map(coin_poly).collect();
+        // The kept candidate of each block (B = 4): the first invertible ones.
+        let kept: Vec<usize> = if block == 2 {
+            (0..blocks).collect()
+        } else {
+            let det = |c: usize| (coins[6 * c + 2][0] & coins[6 * c + 5][0]) ^ (coins[6 * c + 3][0] & coins[6 * c + 4][0]);
+            (0..ps.candidates()).filter(|&c| det(c) == 1).take(blocks).collect()
+        };
+        assert_eq!(kept.len(), blocks);
         let mut done = 0;
         for set in 0u32..1 << n {
             if set.count_ones() as usize != t {
                 continue;
             }
             let (bad, honest): (Vec<usize>, Vec<usize>) = (0..n).partition(|&i| set >> i & 1 == 1);
-            let (view, bits, v, extra, out) = play(&deals, &masked, &bad);
+            let (view, sigma, v, extra, out) = play(&deals, &masked, &bad);
             let beacon = sha3_256(&[b"pqtr/shuffle/v1/beacon", &[3; 32], &extra[m * l..]]);
-            let layers = cfg.schedule.matchings(&beacon);
+            let layers = cfg.schedule.layers(&beacon);
             let x: Vec<u8> = (0..m * l).map(|i| masked[i] ^ extra[i]).collect();
-            let (diffs, y) = clear(&layers, &x, &bits);
+            let (diffs, y) = clear(&layers, &x, &sigma);
             assert_eq!(y, out);
             // Z is 1 at zero and 0 at the corrupt points.
             let z = bad.iter().fold(vec![1u8], |z, &c| times(&z, &[1, F::inv(point::<F>(c))]));
@@ -1805,37 +1922,131 @@ mod tests {
                 })
                 .collect();
             let solve = |want: &[u8]| -> Vec<u8> { basis.iter().map(|b| F::dot(b, want)).collect() };
-            for target in 0u32..1 << k {
-                let goal: Vec<u8> = (0..k).map(|i| (target >> i & 1) as u8).collect();
-                // Inputs that the new coins take to the same list.
-                let at = network(m, &layers, &goal.iter().map(|&b| b == 1).collect::<Vec<_>>());
+            let choices = if block == 2 { 2usize } else { 24 };
+            let all24: Vec<Vec<u8>> = {
+                let mut out = vec![];
+                for a in 0..4u8 {
+                    for b in 0..4u8 {
+                        for c in 0..4u8 {
+                            for e in 0..4u8 {
+                                let v = vec![a, b, c, e];
+                                let mut w = v.clone();
+                                w.sort();
+                                if w == [0, 1, 2, 3] {
+                                    out.push(v)
+                                }
+                            }
+                        }
+                    }
+                }
+                out
+            };
+            for target in 0..choices.pow(blocks as u32) {
+                let goal: Vec<Vec<u8>> = (0..blocks)
+                    .map(|i| {
+                        let c = target / choices.pow(i as u32) % choices;
+                        if block == 2 { swap(c == 1) } else { all24[c].clone() }
+                    })
+                    .collect();
+                // Inputs that the new permutations take to the same list.
+                let at = network(m, block, &layers, &goal);
                 let mut x2 = vec![0; m * l];
                 for (pos, &from) in at.iter().enumerate() {
                     x2[from as usize * l..][..l].copy_from_slice(&y[pos * l..][..l])
                 }
                 let (diffs2, y2) = clear(&layers, &x2, &goal);
                 assert_eq!(y2, y);
+                // The coins that give the chosen permutations.
+                let mut want_coins: Vec<u8> = coins.iter().map(|c| c[0]).collect();
+                for (bi, &c) in kept.iter().enumerate() {
+                    if block == 2 {
+                        want_coins[c] = goal[bi][0];
+                    } else {
+                        want_coins[6 * c..6 * c + 6].copy_from_slice(&affine_coins(&goal[bi]));
+                    }
+                }
                 let shifted = |move_v: bool| {
-                    let g: Vec<u8> = (0..k * l).map(|i| if move_v { diffs[i] ^ diffs2[i] } else { 0 }).collect();
+                    let g: Vec<u8> = (0..ps.masks()).map(|i| if move_v { diffs[i] ^ diffs2[i] } else { 0 }).collect();
                     // Shift polynomials of the mixed sharings: singles are v
-                    // then masks; pairs are coins then products.
+                    // then masks; pairs are coins, the sampler's words, then
+                    // the products.
                     let mut singles: Vec<Vec<u8>> = g.iter().map(|&g| scale(g)).collect();
                     singles.extend((0..m * l).map(|i| scale(x[i] ^ x2[i])));
-                    let f: Vec<Vec<u8>> = (0..k).map(|i| scale(bits[i] ^ goal[i])).collect();
+                    let f: Vec<Vec<u8>> = (0..kc).map(|j| scale(coins[j][0] ^ want_coins[j])).collect();
+                    let new_coin = |j: usize| plus(&coins[j], &f[j]);
                     let mut low: Vec<Vec<u8>> = f.clone();
                     // [r]^2 + [r]_2t stays, and Z^2 is 1 at zero.
                     let mut high: Vec<Vec<u8>> = f.iter().map(|f| times(f, f)).collect();
-                    for i in 0..k * l {
-                        // s(X) = r(X) + root, s(0) = the coin.
-                        let c = i % k;
-                        let mut sp = mixed_low(s + r, d, c);
-                        sp[0] = bits[c];
-                        let vp = mixed_low(0, s, i);
-                        assert_eq!(vp[0], v[i]);
-                        let h = plus(&times(&sp, &vp), &times(&plus(&sp, &f[c]), &plus(&vp, &singles[i])));
-                        low.push(scale(h[0]));
-                        high.push(h);
+                    // Q's polynomials per block, old and new: [i][k] for
+                    // rows i < B - 1 and columns k >= 1.
+                    let mut q_old: Vec<Vec<Vec<Vec<u8>>>> = vec![];
+                    let mut q_new: Vec<Vec<Vec<Vec<u8>>>> = vec![];
+                    if block == 2 {
+                        for bi in 0..blocks {
+                            q_old.push(vec![vec![coins[bi].clone()]]);
+                            q_new.push(vec![vec![new_coin(bi)]]);
+                        }
+                    } else {
+                        let mut sl = vec![vec![0u8]; ks];
+                        let mut sh = vec![vec![0u8]; ks];
+                        for &c in &kept {
+                            let old = |j: usize| coins[6 * c + j].clone();
+                            let new = |j: usize| new_coin(6 * c + j);
+                            // y(0) = c, y(1) = a1 + c, y(2) = a2 + c.
+                            let images = |p: &dyn Fn(usize) -> Vec<u8>| -> [(Vec<u8>, Vec<u8>); 3] {
+                                [(p(0), p(1)), (plus(&p(2), &p(0)), plus(&p(3), &p(1))), (plus(&p(4), &p(0)), plus(&p(5), &p(1)))]
+                            };
+                            let (yo, yn) = (images(&old), images(&new));
+                            let det = |p: &dyn Fn(usize) -> Vec<u8>| plus(&times(&p(2), &p(5)), &times(&p(3), &p(4)));
+                            // The determinant's word stays with [w]_2t moved by the change of the products.
+                            sh[4 * c] = plus(&det(&old), &det(&new));
+                            let mut qo = vec![];
+                            let mut qn = vec![];
+                            for xx in 0..3 {
+                                let (po, pn) = (times(&yo[xx].0, &yo[xx].1), times(&yn[xx].0, &yn[xx].1));
+                                let h = plus(&po, &pn);
+                                sl[4 * c + 1 + xx] = scale(h[0]);
+                                sh[4 * c + 1 + xx] = h.clone();
+                                // [p] = z + [w]_t: the pair's degree-t polynomial
+                                // with the product as constant.
+                                let mut pp = mixed_low(s + r, d, kc + 4 * c + 1 + xx);
+                                pp[0] = po[0];
+                                let ppn = plus(&pp, &scale(h[0]));
+                                let row = |y: &(Vec<u8>, Vec<u8>), p: &Vec<u8>| vec![plus(&y.0, p), plus(&y.1, p), p.clone()];
+                                qo.push(row(&yo[xx], &pp));
+                                qn.push(row(&yn[xx], &ppn));
+                            }
+                            q_old.push(qo);
+                            q_new.push(qn);
+                        }
+                        low.extend(sl);
+                        high.extend(sh);
                     }
+                    // The products: sum_k Q_ik v_k, element by element.
+                    let mut pl = vec![vec![0u8]; ps.masks()];
+                    let mut ph = vec![vec![0u8]; ps.masks()];
+                    for e in 0..l {
+                        for layer in 0..depth {
+                            for b in 0..width {
+                                let bi = layer * width + b;
+                                for i in 0..kappa {
+                                    let mut h = vec![0u8];
+                                    for k in 0..kappa {
+                                        let vi = ((e * depth + layer) * kappa + k) * width + b;
+                                        let vp = mixed_low(0, s, vi);
+                                        assert_eq!(vp[0], v[vi]);
+                                        let vn = plus(&vp, &singles[vi]);
+                                        h = plus(&h, &plus(&times(&q_old[bi][i][k], &vp), &times(&q_new[bi][i][k], &vn)));
+                                    }
+                                    let wi = ((e * depth + layer) * kappa + i) * width + b;
+                                    pl[wi] = scale(h[0]);
+                                    ph[wi] = h;
+                                }
+                            }
+                        }
+                    }
+                    low.extend(pl);
+                    high.extend(ph);
                     let mut new = deals.clone();
                     // Pull the shifts back to the honest dealers.
                     let pull = |to: &mut Vec<Poly>, from: usize, len: usize, shift: &[Vec<u8>]| {
@@ -1870,10 +2081,10 @@ mod tests {
                     absorb(&pc, &deals.high, &mut new.high, 0, d);
                     new
                 };
-                let (view2, bits2, _, _, out2) = play(&shifted(true), &masked, &bad);
-                assert_eq!(bits2, goal);
+                let (view2, sigma2, _, _, out2) = play(&shifted(true), &masked, &bad);
+                assert_eq!(sigma2, goal);
                 assert_eq!(out2, out);
-                assert!(view2 == view, "corrupt {bad:?}, coins {target:b}");
+                assert!(view2 == view, "corrupt {bad:?}, target {target}");
                 if diffs != diffs2 && done % 16 == 1 {
                     assert!(play(&shifted(false), &masked, &bad).0 != view, "the comparison can fail");
                 }

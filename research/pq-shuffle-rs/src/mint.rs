@@ -37,7 +37,7 @@ impl<F: Gf> ShuffleMint<F> {
     /// None unless items are 32 bytes and the schedule has the proved
     /// shape. Its layer count is the caller's: see `Schedule::proved`.
     pub fn new(committee: Committee<F>) -> Option<Self> {
-        let ok = committee.cfg.item_bits == 256 && committee.cfg.schedule.kind == Kind::PassThenMatchings;
+        let ok = committee.cfg.item_bits == 256 && committee.cfg.schedule.kind == Kind::PassThenPartitions;
         ok.then_some(Self {
             committee: Some(committee),
             next: 0,
@@ -98,7 +98,7 @@ mod tests {
     }
 
     fn lists_every_key<F: Gf>() {
-        let mut m = mint::<F>(Schedule::custom(8, 6)).unwrap();
+        let mut m = mint::<F>(Schedule::custom(8, 2, 6)).unwrap();
         // One key is all zeros: only as many zeros as slots are empty go.
         let keys: Vec<Hash> = (0..5u8).map(|i| [i * 60; 32]).collect();
         let hidden: Vec<Vec<u8>> = keys.iter().map(|k| m.hide(k, &[3; 32]).unwrap()).collect();
@@ -128,8 +128,8 @@ mod tests {
 
     #[test]
     fn mint_is_full_at_m_keys_and_wants_the_proved_shape() {
-        assert!(mint::<G8>(Schedule::unproved_butterfly_only(2, 3)).is_none());
-        let mut m = mint::<G8>(Schedule::custom(2, 3)).unwrap();
+        assert!(mint::<G8>(Schedule::unproved_passes_only(2, 2, 3)).is_none());
+        let mut m = mint::<G8>(Schedule::custom(2, 2, 3)).unwrap();
         m.hide(&[1; 32], &[0; 32]).unwrap();
         m.hide(&[2; 32], &[0; 32]).unwrap();
         assert!(m.hide(&[3; 32], &[0; 32]).is_err());

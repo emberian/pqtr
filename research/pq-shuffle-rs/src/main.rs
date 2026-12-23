@@ -1,6 +1,7 @@
 //! Run one batch and print what it costs.
-//!   pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault] [BYTES] [majority|systematic] [withhold]
-//! LAMBDA is a proved target; "12x" runs 12 layers with no claim. The field
+//!   pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault] [BYTES] [majority|systematic] [withhold] [b4]
+//! LAMBDA is a proved target; "12x" runs 12 layers with no claim. With `b4`
+//! the layers permute blocks of four positions; switches otherwise. The field
 //! is GF(2^8) up to 255 validators and GF(2^10) above. With `fault`,
 //! validator 1 publishes a wrong product in preprocessing: a failed check, a
 //! dispute and a second attempt. BYTES is the length of an item, 32 if not
@@ -57,8 +58,9 @@ fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, opening: Ope
     let cfg = Config { n, t, item_bits: 8 * bytes, schedule, auth, opening, parts };
     let l = cfg.limbs::<F>();
     let claim = schedule.proved.map_or("no claim".into(), |l| format!("proved 2^-{l}"));
-    println!("n = {n}, t = {t}, M = {m}, {bytes}-byte items of {l} elements, GF(2^{}), {} layers ({claim}), {auth:?}, {opening:?} openings, {parts} part(s)", F::W, schedule.layers);
-    let acts = if fault { vec![(1, Deviation::Wrong(prep::PRODUCT_VALUES))] } else { vec![] };
+    println!("n = {n}, t = {t}, M = {m}, {bytes}-byte items of {l} elements, GF(2^{}), {} layers of blocks of {} ({claim}), {auth:?}, {opening:?} openings, {parts} part(s)", F::W, schedule.layers, schedule.block);
+    let rounds = prep::Rounds::of(schedule.block);
+    let acts = if fault { vec![(1, Deviation::Wrong(rounds.product_values))] } else { vec![] };
     let adv = Adversary { acts };
     let mut clock = Clock::new();
     let mut c = Committee::<F>::new(cfg, b"bench", &[42; 32], &adv).expect("t bounds the corrupt");
@@ -110,7 +112,7 @@ fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, opening: Ope
     let start = Instant::now();
     assert!((0..200).all(|_| vk.verify(b"bench", &[2; 32], &sig)));
     println!("  one ML-DSA-65 verification: {:.0} us (each root is verified once in this process, by every validator in a deployment)", start.elapsed().as_secs_f64() * 5e3);
-    println!("  rounds: preprocessing {} (one of private messages), masks 1, online {} message steps; {} openings needed the remaining symbols", pq_shuffle::prep::ROUNDS, r.steps, r.completed);
+    println!("  rounds: preprocessing {} (one of private messages), masks 1, online {} message steps; {} openings needed the remaining symbols", rounds.total, r.steps, r.completed);
     println!("  chain, posted by all senders: {:.3} MB", r.chain as f64 / 1e6);
     println!("  received by each validator from the senders, off the chain: {:.3} MB", r.asks as f64 / 1e6);
 }
@@ -118,13 +120,14 @@ fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, opening: Ope
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [n, m, layers, auth, parts, rest @ ..] = &a[..] else {
-        eprintln!("usage: pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault] [BYTES] [majority|systematic] [withhold]");
+        eprintln!("usage: pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault] [BYTES] [majority|systematic] [withhold] [b4]");
         std::process::exit(2);
     };
     let (n, m): (usize, usize) = (n.parse().unwrap(), m.parse().unwrap());
+    let block = if rest.iter().any(|f| f == "b4") { 4 } else { 2 };
     let schedule = match layers.strip_suffix('x') {
-        Some(l) => Schedule::custom(m, l.parse().unwrap()),
-        None => Schedule::proved(m, layers.parse().unwrap()).expect("a size and target with a proved layer count"),
+        Some(l) => Schedule::custom(m, block, l.parse().unwrap()),
+        None => Schedule::proved(m, block, layers.parse().unwrap()).expect("a size and target with a proved layer count"),
     };
     let auth = if auth == "mac" { Auth::Mac } else { Auth::Signed };
     let parts = parts.parse().unwrap();
