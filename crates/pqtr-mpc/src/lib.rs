@@ -520,9 +520,10 @@ pub mod conformance {
         crate::release::decode_columns(xs, k, targets, cols, context).map(|(values, bad)| (values.to_vec(), bad))
     }
 
-    /// The plan of an unpacked key-generation session of all validators, no pair relayed.
-    pub fn keygen_plan(params: Params, session: pqtr_core::Hash, rhos: &[[u8; 32]]) -> Plan {
-        params.keygen_plan(session, rhos, (0..params.n).collect(), params.f, BTreeSet::new())
+    /// The plan of an unpacked key-generation session of all validators, with the links of
+    /// `relay` carried on the chain.
+    pub fn keygen_plan(params: Params, session: pqtr_core::Hash, rhos: &[[u8; 32]], relay: BTreeSet<(crate::Pid, crate::Pid)>) -> Plan {
+        params.keygen_plan(session, rhos, (0..params.n).collect(), params.f, relay)
     }
 
     /// The dispute's replay of `p`'s program on a presented seed and inbox: what it sends, by

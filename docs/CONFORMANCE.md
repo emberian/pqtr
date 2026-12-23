@@ -65,25 +65,35 @@ Exports: `export/threshold`, `export/e2e`. Tests: `gf3329`, `shamir`, `decode`, 
 | Release_Decoder: `row_decode`, `row_tail`, locale `locator` | `sharing::rs_decode_row_f` | not bound as a model of the code path (the locator is a parameter); the function's output is bound two rows up | | |
 | Threshold_Release, ROM_Release, Random_Function, KEM_Steps, Checks, Exec_Stop: games, oracles, reductions | — | not executable: games over an adversary and an abstract KEM | | |
 
-## Consensus and the release rules (pqtr-tske `bft.rs`, pqtr-mpc `bft.rs`)
+## Consensus and the release rules (pqtr-bft; pqtr-tske `app.rs`, pqtr-mpc `bft.rs`)
 
 Theories: `coupling/{Tendermint_Model, Consensus_Coupling, Coupled_Release, Round_Key, Dispute}`,
-`mpc_active/{Abort_Blame, Active_Checks}`. Export: `export/coupling`. Tests: `tendermint`,
-`coupling_release`, `coupling_cert`.
+`consensus_models/{Tendermint_Alg1, Tendermint_Weighted, CometBFT_Model}`,
+`mpc_active/{Abort_Blame, Active_Checks}`. Exports: `export/coupling`, `export/models`. Tests:
+`bft_machine`, `bft_cert`.
+
+Since the pqtr-tske and pqtr-mpc nodes were replaced by `pqtr-bft` (commit "pqtr-tske and pqtr-mpc
+release on pqtr-bft"), consensus is bound once, in `pqtr-bft`: `bft_machine` runs its `Machine`
+against the Algorithm 1 model (variables, log, timers and guards, both ways) and the weighted and
+CometBFT models, and `bft_cert` its certificate rule against the `Decide` guard. Both compile;
+neither has compared anything yet, because the tree holds no exported model (`model/` has only
+its manifests: the export of 22 December failed for want of a HOL-Analysis heap). The tests
+`tendermint`, `coupling_cert` and `coupling_release` bound the deleted nodes and are gone with
+them; the rows they bound are marked below.
 
 | Model definition | Rust function | Status | Checked at | What the test would miss |
 |---|---|---|---|---|
-| Tendermint_Model: `tstep`, `tinit` (`voters`, `senders`, `polka`, `setp`), `strict = False` | pqtr-tske `bft::Node::{start_round, handle, timeout, progress, enter_round}` | bound by `tendermint`: real nodes (n = 4, 7) under a seeded scheduler with late and duplicate deliveries, timeouts, and a corrupt seat that equivocates and re-proposes with a valid round; every action is a model event, the model accepts it, and the party's round, step, lock and decision are equal after every call | 89dae4d† | a node that refuses to act where the model allows (only the nil prevote on a valid proposal is checked in that direction); n ≠ 3f + 1 |
-| Tendermint_Model: `tstep`, `strict = True` | the same, with `prevote_timer`, `precommit_timer` | bound by `tendermint` on the six-round schedule and schedules that never skip rounds | 89dae4d† | a timer that fires on fewer senders seen while the global set has 2f + 1 |
-| Tendermint_Model: `six_rounds`, `run` | — | bound as a self-check of the export (`the_model_runs_its_six_rounds`) | 89dae4d† | nothing about the code |
-| Tendermint_Model: valid value and the proposer's rule (Algorithm 1, lines 14–19, 42–43) | `Node.valid`, `enter_round` | not executable: the model keeps no valid value and takes proposals from the environment | | all of it |
-| Tendermint_Model: the `Decide` guard | pqtr-tske `Cert::verify`, `Cert::decides`; pqtr-mpc `CommitCertificate::verify`, `SignedReleaseVote::sign_after_decision` | **differs** (D1): bound at the quorum boundary (2f, 2f + 1, 2f + 2 votes; n = 4, 7, 10); the code refuses a certificate with 2f + 1 valid votes and one that does not belong, where the model decides | 89dae4d† | certificates with two or more foreign votes; `ReleaseGuard`'s log |
-| Tendermint_Model: `ByzPrevote`, `ByzPrecommit` need a corrupted sender | `Vote::verify` | bound by `tendermint` (votes under a wrong key are logged and no node may act on them) | 89dae4d† | a forged vote that is counted and never tips a quorum |
-| Round_Key: `hstep`, `hpc`, `seed_out` | `Node::layer_for`, `RoundKeys::seeds` | bound by `coupling_release` (same seats per round over every layered vote) | 89dae4d† | rounds beyond the round setup |
-| Round_Key: `rk_shared`, `rk_lvoted`, `rk_decided`; `exposed` of the instance | `RoundKeys::open` | bound by `coupling_release` (a layer opens exactly when 2f + 1 are exposed) | 89dae4d† | a dealer corrupted between sending a layer and deciding |
-| Consensus_Coupling: `rule_a` of `release_after_decision` | `Node::decide`, `ShareBook::{release, erase}` | assumption. Checked on executions: every release follows the model's decision of that party on that block | 89dae4d† | releases through `add_pool` for heights already decided |
+| Tendermint_Alg1: `astep` (Algorithm 1 line by line, every process variable, log, timers, first-time records) | `pqtr_bft::machine::Machine` with `LockRule::Algorithm1` (`receive_*`, `guard`, `apply`, `timeout`) | written, not run (`bft_machine`): n = 4, 7 and powers [3, 1, 2, 1, 1] under a seeded scheduler with adaptive corruption; the whole state equal after every action and every rule's guard asked of both sides | | everything until it runs; `Limits` other than `NONE` |
+| Tendermint_Weighted: `wtstep`; CometBFT_Model: `cstep` | `Machine` with `LockRule::{Algorithm1, CometV1, CometV038}` | written, not run (`bft_machine`): round, step, lock and decision equal; the strict model beside the loose one | | as above |
+| Tendermint_Model: the `Decide` guard | `pqtr_bft::msg::Subject::quorum`, `Commit::decides` | written, not run (`bft_cert`): the code counts the votes that belong and passes over the rest, as the model counts senders (D1 does not hold for pqtr-bft); a list of more than four entries per seat is refused unread (`differs_a_long_list_is_refused_unread`) | | |
+| Tendermint_Model: `tstep`, `tinit`, `strict = False` and `True`; `ByzPrevote`, `ByzPrecommit` | pqtr-tske `bft::Node` (deleted) | not bound: the node is gone; pqtr-bft is bound against the finer `astep` instead | 89dae4d† | |
+| Tendermint_Model: `six_rounds`, `run` | — | not bound (the self-check lived in `tendermint`); pqtr-bft's own fixture plays the six rounds (`pqtr_bft::script`) | 89dae4d† | |
+| Tendermint_Model: valid value and the proposer's rule (Algorithm 1, lines 14–19, 42–43) | `Machine` (valid value, proposer) | covered by `astep`, which has them | | |
+| Round_Key: `hstep`, `hpc`, `seed_out` | `app::Releaser::precommit`, `RoundKeys::seeds` | not bound since the binding of the old node (`coupling_release`) went with it; to be ported onto pqtr-bft | 89dae4d† | |
+| Round_Key: `rk_shared`, `rk_lvoted`, `rk_decided`; `exposed` of the instance | `RoundKeys::open` | not bound (as above) | 89dae4d† | |
+| Consensus_Coupling: `rule_a` of `release_after_decision` | `app::Releaser::{decided, ratify, add_pool}`, `ShareBook::{take, erase}` | assumption. Was checked on executions of the old node; pqtr-tske's own `shares_leave_after_the_decision_and_open_from_the_record` checks the order on pqtr-bft without the model | 89dae4d† | |
 | Consensus_Coupling: `shared_mono`, `corrupted_mono`, `decided_stable`; `locking`, `rule_b` | the append-only log; `Node.decided`; the layer on a non-nil precommit | assumption; nothing to export | | |
-| Round_Key: `honest_precommits_agree`; Tendermint_Model: `inv_uniq` | pqtr-tske `Evidence::DoubleVote` | assumption (a theorem). Checked on executions: collected evidence names only seats the model has corrupted | 89dae4d† | `WrongLayer`, `LosingRelease`, `EarlyRelease`, `BadRelease`; the evidence types of pqtr-mpc |
+| Round_Key: `honest_precommits_agree`; Tendermint_Model: `inv_uniq` | `pqtr_bft::evidence::Evidence::DoubleVote`; pqtr-tske `evidence::Evidence` | assumption (a theorem). Was checked on executions of the old node; pqtr-tske's `assert_evidence_names_only` checks it on pqtr-bft without the model | 89dae4d† | |
 | Coupled_Release, Coupled_ROM: `prot_oracle`, `prot_game`, `conv`, `couple` | — | not executable: games | | |
 | Dispute: `blamed`, `unanswered`, `no_reveal`, `double_out`, `double_in`, `copies_differ`, `replay_differs`, `withheld_copy`, `post_differs`, `coin_blamed`, `reading`; Abort_Blame: its blame sets | pqtr-mpc `protocol::{resolve_dispute, replay}`, `Net::settle`, `faults.rs` | **not bound**. Both sides are functions. A binding needs the locale's `prog`, `valid`, `expects`, `relayed` as finite tables, `replay` and `readable` behind the `conformance` feature, and sessions that end in each abort | | everything: who is blamed |
 | Active_Checks, Core_Active, Full_State, Degree_Check, Row_Select, Attempts; mpc_adaptive/* | pqtr-mpc `protocol.rs` | not bound and not classified definition by definition: read only as lists of definitions over abstract distributions | | |
@@ -167,13 +177,11 @@ by a Pratt certificate). Tests: `c1_decomp`, `c1_quorum`.
 
 Each was sent to the owning lane with its input.
 
-- **D1, certificates (pqtr-tske, pqtr-mpc).** `Cert::verify` and `CommitCertificate::verify`
-  refuse a certificate that holds 2f + 1 valid votes and one that does not belong (another
-  round, block, kind or height; a repeated seat; a bad signature). The model's `Decide`
-  counts senders in a set and decides. Input: n = 4, three valid precommits for (r, b) and
-  one for round r + 1. The code is the narrower side, so no safety theorem is affected; a
-  statement that a quorum of precommits suffices to decide is not true of the code's
-  certificate check. Pinned in `coupling_cert` (the `refused_with_quorum` cases).
+- **D1, certificates (pqtr-tske, pqtr-mpc): gone with the code.** `Cert::verify` and
+  `CommitCertificate::verify` refused a certificate that held 2f + 1 valid votes and one that did
+  not belong, where the model's `Decide` decides. Both are deleted; pqtr-bft's
+  `Subject::quorum` passes over the votes that do not belong (`bft_cert`), and its one
+  difference left is pinned there: a list of more than four entries per seat is refused unread.
 - **D2 and D3, function release: closed.** The theory's search was a bisection over one digit;
   the code opens 2^fan − 1 signs a step and one value per order before each further digit.
   `Function_Release_Clearing.clearing_view` is now about the clearing as coded, and

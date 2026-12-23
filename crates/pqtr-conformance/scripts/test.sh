@@ -5,15 +5,30 @@
 #   scripts/test.sh <test> [filter]   one test file of tests/, with test-binary arguments after it
 #   scripts/test.sh frel [filter]     the function-release tests, which live in that crate
 #                                     (research/function-release-rs/tests/conformance.rs)
+# Unless PQTR_CONFORMANCE_RUNNER names a runner, the runner is loaded first
+# (`build-runner.sh load`) when model/ or runner/ changed since it was last loaded.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$here/generated"
 cd "$here"
 lock="$here/generated/.cargo.lock"
+locked() { # lockfile command...
+  local f=$1; shift
+  if command -v flock > /dev/null; then flock "$f" "$@"; else lockf "$f" "$@"; fi
+}
+digests() {
+  if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+}
+
+if [ -z "${PQTR_CONFORMANCE_RUNNER:-}" ]; then
+  if [ ! -x generated/runner ] || ! digests model/*.ML runner/*.sml | cmp -s - generated/MANIFEST.load; then
+    scripts/build-runner.sh load
+  fi
+fi
 
 # Build the named test targets and print the paths of their binaries.
 build() {
-  lockf "$lock" nice -n 10 cargo test "$@" --no-run --message-format=json \
+  locked "$lock" nice -n 10 cargo test "$@" --no-run --message-format=json \
     | python3 -c '
 import json, sys
 for line in sys.stdin:
@@ -31,15 +46,15 @@ for line in sys.stdin:
 }
 
 if [ "$#" -eq 0 ]; then
-  bins="$(build -p pqtr-conformance --tests)"
+  bins="$(build --release -p pqtr-conformance --tests)"
 else
   t="$1"; shift
   [ "${1:-}" = "--" ] && shift
   if [ "$t" = frel ]; then
-    bins="$(build --manifest-path "$here/../../research/function-release-rs/Cargo.toml" --test conformance)"
+    bins="$(build --release --manifest-path "$here/../../research/function-release-rs/Cargo.toml" --test conformance)"
     cd "$here/../../research/function-release-rs"
   else
-    bins="$(build -p pqtr-conformance --test "$t")"
+    bins="$(build --release -p pqtr-conformance --test "$t")"
   fi
 fi
 status=0

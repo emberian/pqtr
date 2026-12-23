@@ -90,3 +90,81 @@ pub fn puncture_prefix(m: &mut Master, path: &[u8; WIDE], bits: usize) {
 pub fn master_node(m: &Master, path: &[u8; WIDE], bits: usize) -> Result<[u8; 32], Error> {
     m.node(path, bits).map(|v| *v)
 }
+
+/// Route M (`linear.rs`): the field p = 2^32 - 5, the sharing of a mask, the batch rule and a
+/// member's sum over a batch.
+pub mod linear {
+    use crate::linear::{self as lin, F32, LinearPolicy};
+    use crate::master::Master;
+    use crate::schedule::Epoch;
+    use crate::Error;
+    use libcrux_ml_kem::mlkem768 as kem;
+    use pqtr_core::Hash;
+
+    pub const P: u64 = (1 << 32) - 5;
+
+    pub fn add(a: u64, b: u64) -> u64 {
+        lin::add::<F32>(a, b)
+    }
+    pub fn sub(a: u64, b: u64) -> u64 {
+        lin::sub::<F32>(a, b)
+    }
+    pub fn mul(a: u64, b: u64) -> u64 {
+        lin::mul::<F32>(a, b)
+    }
+    pub fn inv(a: u64) -> u64 {
+        lin::inv::<F32>(a)
+    }
+    pub fn mask(x: &[u64], r: &[u64]) -> Vec<u64> {
+        lin::mask::<F32>(x, r)
+    }
+    pub fn share(secret: &[u64], coeffs: &[Vec<u64>], n: usize) -> Vec<Vec<u64>> {
+        lin::share::<F32>(secret, coeffs, n)
+    }
+    pub fn accumulate(acc: &mut [u64], share: &[u64]) {
+        lin::accumulate::<F32>(acc, share)
+    }
+
+    /// The batch rule: the batch digest and every order's digest, or the refusal.
+    pub fn digests(policy: &LinearPolicy, ctx: &[u8], orders: &[&[u8]]) -> Result<(Hash, Vec<Hash>), Error> {
+        policy.digests(ctx, orders)
+    }
+
+    /// An order as the rule reads it: the head (everything up to the first wrap), then every
+    /// member's KEM ciphertext and padded share, the share as field elements.
+    pub fn parts(policy: &LinearPolicy, order: &[u8], n: usize) -> (Vec<u8>, Vec<(Vec<u8>, Vec<u64>)>) {
+        let head = order[..policy.wraps_at()].to_vec();
+        let wraps = (0..n)
+            .map(|j| {
+                let (ct, wire) = policy.wrap(order, j);
+                (ct.to_vec(), lin::words(wire).collect())
+            })
+            .collect();
+        (head, wraps)
+    }
+
+    /// What member `j` computes over an accepted batch with the orders' digests `keyed`: per
+    /// order the secret it decapsulates and the pad under it, and its sum (`member_sum`).
+    #[allow(clippy::type_complexity)]
+    pub fn member(
+        policy: &LinearPolicy,
+        master: &Master,
+        epoch: &Epoch,
+        j: usize,
+        orders: &[&[u8]],
+        keyed: &[Hash],
+    ) -> Result<(Vec<[u8; 32]>, Vec<Vec<u64>>, Vec<u64>), Error> {
+        let (pair, _) = master.key_pair(epoch, policy.tag())?;
+        let mut secrets = Vec::new();
+        let mut pads = Vec::new();
+        for (&o, digest) in orders.iter().zip(keyed) {
+            let (ct, _) = policy.wrap(o, j);
+            let ct = kem::MlKem768Ciphertext::try_from(ct).map_err(|_| Error::InvalidEncoding)?;
+            let ss = kem::decapsulate(pair.private_key(), &ct);
+            pads.push(policy.pad(&ss, digest, j).to_vec());
+            secrets.push(ss);
+        }
+        let sum = policy.member_sum(j, pair.private_key(), orders, keyed)?;
+        Ok((secrets, pads, sum.to_vec()))
+    }
+}

@@ -43,6 +43,21 @@ val () = register "c1_certified" (fn ts =>
     val (need, ts) = int ts
     val (alphas, cfs, who, ys) = points ts
   in wbool (C.conf_certified f need alphas cfs who ys) end)
+(* c1_decode_comb <f> <need> <alphas by validator> <who> <list of combination coefficient lists>
+   <list of rows> -> "0", or "1" <value at 0> <agreeing positions> <the other positions> *)
+val () = register "c1_decode_comb" (fn ts =>
+  let
+    val (f, ts) = int ts
+    val (need, ts) = int ts
+    val (alphas, ts) = list int ts
+    val (who, ts) = list int ts
+    val (cs, ts) = list (list int) ts
+    val (rows, ts) = list (list int) ts
+  in
+    done ts;
+    woption (fn (v, (ag, off)) => words [wlist wint v, wlist wint ag, wlist wint off])
+      (C.conf_decode_comb f need alphas who cs rows)
+  end)
 (* c1_poly <coefficients> <x> *)
 val () = register "c1_poly" (fn ts =>
   let val (cfs, ts) = list int ts val (x, ts) = int ts in done ts; wint (C.conf_zc_poly cfs x) end)

@@ -99,16 +99,16 @@ impl Field for F32 {
     }
 }
 
-fn add<F: Field>(a: u64, b: u64) -> u64 {
+pub(crate) fn add<F: Field>(a: u64, b: u64) -> u64 {
     F::reduce(a + b)
 }
-fn sub<F: Field>(a: u64, b: u64) -> u64 {
+pub(crate) fn sub<F: Field>(a: u64, b: u64) -> u64 {
     F::reduce(a + F::P - b)
 }
-fn mul<F: Field>(a: u64, b: u64) -> u64 {
+pub(crate) fn mul<F: Field>(a: u64, b: u64) -> u64 {
     F::reduce(a * b)
 }
-fn inv<F: Field>(a: u64) -> u64 {
+pub(crate) fn inv<F: Field>(a: u64) -> u64 {
     let (mut r, mut base, mut e) = (1, a, F::P - 2);
     while e > 0 {
         if e & 1 == 1 {
@@ -264,7 +264,7 @@ pub(crate) fn decode<F: Field>(
 }
 
 /// The little-endian 32-bit words of `bytes`.
-fn words(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
+pub(crate) fn words(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
     bytes
         .chunks(4)
         .map(|c| u64::from(u32::from_le_bytes(c.try_into().unwrap())))
@@ -456,12 +456,12 @@ impl LinearPolicy {
     }
 
     /// Header, context digest and masked vector come first.
-    fn wraps_at(&self) -> usize {
+    pub(crate) fn wraps_at(&self) -> usize {
         self.header.len() + 32 + 4 * self.ticks
     }
 
     /// Member j's KEM ciphertext and padded share in an order.
-    fn wrap<'a>(&self, order: &'a [u8], j: usize) -> (&'a [u8], &'a [u8]) {
+    pub(crate) fn wrap<'a>(&self, order: &'a [u8], j: usize) -> (&'a [u8], &'a [u8]) {
         let len = KEM + 4 * self.ticks;
         let at = self.wraps_at() + len * j;
         order[at..at + len].split_at(KEM)
@@ -476,7 +476,7 @@ impl LinearPolicy {
     }
 
     /// Member j's pad in one order: one uniform field element per tick.
-    fn pad(&self, ss: &[u8; 32], order: &Hash, j: usize) -> Zeroizing<Vec<u64>> {
+    pub(crate) fn pad(&self, ss: &[u8; 32], order: &Hash, j: usize) -> Zeroizing<Vec<u64>> {
         uniform(
             &[b"pqtr/v2/linear-wrap", ss, order, &(j as u32).to_le_bytes()],
             self.ticks,
@@ -522,7 +522,7 @@ impl LinearPolicy {
     /// Check a batch, then digest it: the batch digest and every order's
     /// h_o, in batch order. Each order byte is hashed once. Every refusal
     /// here is a function of the batch's bytes.
-    fn digests(&self, ctx: &[u8], orders: &[&[u8]]) -> Result<(Hash, Vec<Hash>), Error> {
+    pub(crate) fn digests(&self, ctx: &[u8], orders: &[&[u8]]) -> Result<(Hash, Vec<Hash>), Error> {
         let prefix = self.prefix(ctx);
         let mut seen = BTreeSet::new();
         let mut parts: Vec<u8> = b"pqtr/v2/linear-batch".to_vec();
@@ -565,7 +565,7 @@ impl LinearPolicy {
     /// Member `j`'s sum over a batch that `digests` accepted, with its
     /// private key. `keyed` holds the orders' digests. Nothing here fails
     /// on such a batch: the ciphertext length is the policy's.
-    fn member_sum(
+    pub(crate) fn member_sum(
         &self,
         j: usize,
         sk: &kem::MlKem768PrivateKey,

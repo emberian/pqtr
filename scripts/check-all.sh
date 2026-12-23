@@ -24,10 +24,13 @@
 #         wasm         cargo check of the browser demo for wasm32-unknown-unknown
 #         test         cargo test -p <package>, one package at a time, minus heavy_skips()
 #         conformance  the tests of crates/pqtr-conformance and of function-release-rs that run
-#                      the code beside the Isabelle models. They need the runner that
-#                      crates/pqtr-conformance/scripts/build-runner.sh makes, or
-#                      PQTR_CONFORMANCE_RUNNER; without one this stage is recorded as "not run",
-#                      and under `test` those tests pass without comparing anything
+#                      the code beside the Isabelle models. The models' exported SML is in the
+#                      tree (crates/pqtr-conformance/model/); this stage loads it into a runner
+#                      with this machine's Poly/ML (`build-runner.sh load`: POLY, `poly` on PATH,
+#                      or ISABELLE), or takes PQTR_CONFORMANCE_RUNNER, and fails any test that
+#                      cannot compare. Without a Poly/ML it is recorded as "not run". The `test`
+#                      stage leaves pqtr-conformance out; there the function-release target
+#                      passes without comparing anything unless a runner is built
 #         demo         the demo's build.sh, then check.mjs in a browser on a copy of the page.
 #                      Needs wasm-bindgen, wasm-opt, node and PLAYWRIGHT=<path of index.mjs>;
 #                      without them "not run"
@@ -205,8 +208,17 @@ not_run() { # stage reason
 }
 
 conformance() {
-  local runner=${PQTR_CONFORMANCE_RUNNER:-$root/crates/pqtr-conformance/generated/runner}
-  [ -x "$runner" ] || { not_run conformance "no runner at $runner"; return; }
+  local runner=${PQTR_CONFORMANCE_RUNNER:-}
+  if [ -z "$runner" ]; then
+    if [ -z "${POLY:-}" ] && [ -z "${ISABELLE:-}" ] && ! command -v poly > /dev/null; then
+      not_run conformance "no Poly/ML: set POLY, put poly on PATH, or set ISABELLE"
+      return
+    fi
+    runner=$root/crates/pqtr-conformance/generated/runner
+    rm -f "$runner"
+    run_tree conformance-runner crates/pqtr-conformance/scripts/build-runner.sh load
+    [ -x "$runner" ] || return
+  fi
   export PQTR_CONFORMANCE_RUNNER=$runner PQTR_CONFORMANCE_REQUIRE=1
   run_tests . pqtr-conformance
   run_tests research/function-release-rs function-release conformance
@@ -251,7 +263,10 @@ for ws in $(workspaces); do
         # shellcheck disable=SC2086
         run_stage "$ws" fmt cargo fmt --manifest-path "$m" $pkgs -- --check ;;
       test)
-        for pkg in $(members "$ws"); do run_tests "$ws" "$pkg"; done ;;
+        # pqtr-conformance's tests compare only in the conformance stage
+        for pkg in $(members "$ws"); do
+          [ "$pkg" = pqtr-conformance ] || run_tests "$ws" "$pkg"
+        done ;;
       wasm)
         if [ "$ws" = demo/clearing-price/wasm ]; then
           if rustup target list --installed 2>/dev/null | grep -q '^wasm32-unknown-unknown$'; then

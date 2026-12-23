@@ -53,7 +53,7 @@ fn secret_of(points: &[F], d: usize, shares: &[F]) -> F {
 
 fn run(n: usize, session: [u8; 32], rhos: &[[u8; 32]]) -> Session {
     let params = Params::new(n).unwrap();
-    let plan: Plan = keygen_plan(params, session, rhos);
+    let plan: Plan = keygen_plan(params, session, rhos, Default::default());
     let Kind::KeyGen { main_rows, .. } = plan.kind else {
         panic!("an unpacked key-generation plan")
     };

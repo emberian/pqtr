@@ -1,8 +1,8 @@
 //! Shared by the tske_* tests: a roster, a setup and a generated pool.
 #![allow(dead_code)]
+use pqtr_core::sig::SigningKey;
 use pqtr_core::{Slot, keccak};
 use pqtr_tske::params::{Seat, Setup};
-use pqtr_core::sig::SigningKey;
 use pqtr_tske::sim::{Outcome, Silent, roster, run_dkg};
 use pqtr_tske::validator::Validator;
 use std::sync::Arc;
