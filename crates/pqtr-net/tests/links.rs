@@ -267,6 +267,67 @@ fn closed(mut s: TcpStream) -> bool {
     }
 }
 
+/// The audit's finding on mesh.rs. Seat 1 is half way through its handshake
+/// with seat 0 (Hello sent, Accept read) when connections that say nothing
+/// pour in, far more than the strangers seat 0 keeps. They push out each
+/// other, not seat 1, whose Confirm then opens the link. Connections that
+/// name seat 1 and never prove it are kept to `accepting`, the newest.
+#[test]
+fn a_flood_of_silent_connections_does_not_push_out_a_handshake() {
+    let limits = Limits {
+        strangers: 4,
+        accepting: 2,
+        ..limits()
+    };
+    let a = start(0, 3, ANY, vec![None; 3], Shape::default(), limits);
+    let dial = || TcpStream::connect(a.address()).unwrap();
+    let (_, k1) = key(1);
+    let (_, k2) = key(2);
+    let me = Me {
+        network: &NETWORK,
+        seat: 1,
+        key: &k1,
+    };
+    let mut s = dial();
+    let (hello, state) = handshake::dial(me, 0);
+    s.write_all(&hello).unwrap();
+    let mut answer = [0; ACCEPT_LEN];
+    s.read_exact(&mut answer).unwrap();
+    let silent: Vec<TcpStream> = (0..40).map(|_| dial()).collect();
+    eventually("the silent pushed out", || a.strangers_refused() >= 36);
+    let (confirm, _) = state.accepted(me, &key(0).0, &answer).unwrap();
+    s.write_all(&confirm).unwrap();
+    eventually("seat 1 is up", || a.is_up(1));
+    drop(silent);
+    // Three that name seat 2 with seat 1's key, and never prove it: the oldest goes.
+    let impostor = Me {
+        network: &NETWORK,
+        seat: 2,
+        key: &k1,
+    };
+    let mut named = vec![];
+    for _ in 0..3 {
+        let mut t = dial();
+        t.write_all(&handshake::dial(impostor, 0).0).unwrap();
+        t.read_exact(&mut answer).unwrap();
+        named.push(t);
+    }
+    let last = named.pop().unwrap();
+    let middle = named.pop().unwrap();
+    assert!(closed(named.pop().unwrap()));
+    // The two newest are still waiting for their Confirm.
+    for mut t in [middle, last] {
+        t.set_read_timeout(Some(100 * MS)).unwrap();
+        let mut b = [0; 1];
+        let e = t.read(&mut b).unwrap_err();
+        assert!(matches!(
+            e.kind(),
+            ErrorKind::WouldBlock | ErrorKind::TimedOut
+        ));
+    }
+    let _ = k2;
+}
+
 #[test]
 fn garbage_ends_a_connection_and_nothing_else() {
     let all = mesh(3, |_| Shape::default());

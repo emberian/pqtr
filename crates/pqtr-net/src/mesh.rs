@@ -23,7 +23,7 @@ use pqtr_core::{
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
@@ -52,8 +52,15 @@ pub struct Limits {
     /// A connection on which nothing arrives for this long is dead.
     pub silence: Duration,
     pub handshake: Duration,
-    /// Connections that have not said who they are.
+    /// Connections that have not said who they are: the newest pushes out
+    /// the oldest.
     pub strangers: usize,
+    /// Connections that have named a seat that may dial this one and been
+    /// answered, per seat named, until they prove it. A Hello is not
+    /// authenticated, so these are not strangers either way: they are kept
+    /// apart, and a flood of connections that say nothing does not reach
+    /// them. The newest for a seat pushes out the oldest for that seat.
+    pub accepting: usize,
     /// The first and the longest pause before dialing again.
     pub redial: (Duration, Duration),
 }
@@ -68,6 +75,7 @@ impl Default for Limits {
             silence: Duration::from_secs(5),
             handshake: Duration::from_secs(5),
             strangers: 256,
+            accepting: 4,
             redial: (Duration::from_millis(50), Duration::from_secs(1)),
         }
     }
@@ -842,9 +850,37 @@ impl Reactor {
             let f = ready[2 + peers.len() + k];
             self.shake(h, !f.is_empty(), now);
         }
+        self.trim_accepting();
         if !ready[1].is_empty() {
             self.accept(now);
         }
+    }
+
+    /// At most `accepting` answered connections per seat named, the newest.
+    fn trim_accepting(&mut self) {
+        let named = |h: &Half| match &h.stage {
+            Stage::Accepted(state) => Some(state.peer),
+            _ => None,
+        };
+        let mut seen: BTreeMap<u32, usize> = BTreeMap::new();
+        let mut keep = vec![true; self.half.len()];
+        // Newest first: the latest deadline.
+        let mut order: Vec<usize> = (0..self.half.len()).collect();
+        order.sort_by_key(|&k| std::cmp::Reverse(self.half[k].deadline));
+        for k in order {
+            if let Some(peer) = named(&self.half[k]) {
+                let n = seen.entry(peer).or_default();
+                *n += 1;
+                keep[k] = *n <= self.cfg.limits.accepting;
+            }
+        }
+        let mut k = 0;
+        let before = self.half.len();
+        self.half.retain(|_| {
+            k += 1;
+            keep[k - 1]
+        });
+        self.shared.state().strangers_refused += (before - self.half.len()) as u64;
     }
 
     fn accept(&mut self, now: Instant) {
@@ -852,8 +888,8 @@ impl Reactor {
             if stream.set_nonblocking(true).is_err() {
                 continue;
             }
-            // Room for the newest: the oldest stranger goes.
-            let stranger = |h: &Half| h.dialed.is_none();
+            // Room for the newest: the oldest that has not said who it is goes.
+            let stranger = |h: &Half| matches!(h.stage, Stage::Stranger);
             if self.half.iter().filter(|h| stranger(h)).count() >= self.cfg.limits.strangers
                 && let Some(oldest) = self.half.iter().position(stranger)
             {
