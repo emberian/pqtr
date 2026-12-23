@@ -52,7 +52,8 @@ Three further things are true and belong beside it.
 
 **Judgement.** Real and ready to build, in two forms: B = 4 now (half the rounds, a fifth fewer bytes, a
 sampler of a few lines), B = 16 with the Fisher–Yates sampler when the preprocessing depth is acceptable (a
-quarter of the rounds). The best form, 51 steps at about 17 MB with constant-depth preprocessing, is real if one
+quarter of the rounds; at n = 100 it is, at n = 1,000 its 42 extra rounds of signed roots cost more than the
+layers save, §5). The best form, 51 steps at about 17 MB with constant-depth preprocessing, is real if one
 named lemma holds (§7, Lemma W); small exact computations support it. As a contribution it is a recombination
 with a new theorem: RPM's node at a block size chosen for cost, the manuscript's Fourier argument carried to
 Young subgroups of any block size, and a matrix sampled from shared coins.
@@ -252,9 +253,10 @@ shapes and Φ ≥ max_{λ∈g} c_B(λ),
 *Proof.* The sum is the dimension of the permutation module on S_M/H_B. For one shape,
 f_λ²·c^R ≤ f_λ²·Φ^{R−1}·X_B/f_λ². ∎
 
-The second form says that no group of shapes can cost more than the entropy leaves room for. It lowers nothing
-that binds in the table; it is the reason the bulk of large B is far from binding. The same count gives the
-floor: χ² + 1 ≥ M!/(B!)^{mR}, so at least log₂(M!)/(m·log₂B!) layers are needed, 3.8 at B = 16.
+The second form says that no group of shapes can cost more than the entropy of the layers leaves room for.
+It changes no count in the table, where the bulk is far from binding without it; it is kept because it ties
+the bound to the floor. The same count gives the floor itself: χ² + 1 ≥ M!/(B!)^{mR}, so at least
+log₂(M!)/(m·log₂B!) layers are needed, 3.8 at B = 16.
 
 The mass of a group is bounded as in the manuscript (Lemma 8, lines 202–207), which concerns f_λ only.
 
@@ -533,6 +535,16 @@ What the table says.
   online bytes become those of full reconstruction (about 2.8 times the online column, as 24.25 MB is to 8.79)
   and the steps five per reconstruction: 85 at B = 16 against 315.
 
+**At n = 1,000 the depth decides** [MODEL, rougher: the build's measured parts at n = 1,000 scaled by the
+ratios of the table above]. There the build sends 52.6 MB: setup 9.3, preprocessing values 20.0, seals and
+roots 9.6 for one part, online 13.6 of which 3.3 is the check of 63 reconstructions
+(`research/pq-shuffle-rs/measurements/table.out`). A signed root in a further preprocessing round is a 608-byte
+signature to 999 validators, 0.6 MB a round. B = 4 with its four extra rounds comes to about 47 MB in 96 steps.
+B = 16 with Fisher–Yates and 42 extra rounds comes to about 67 MB, more than today, with 25 MB of it signed
+roots. So at large n the deep sampler does not pay unless its rounds share a signature, and the constant-depth
+samplers are the ones to have: the affine one now, the wreath one if Lemma W holds (51 steps and, by
+the same scaling, 42 MB).
+
 Against the prior designs of the paper's comparison (`papers/shuffle/main.tex`, Table 3), at the same parameters:
 
 | | steps or rounds online | online, MB | preprocessing, MB | order |
@@ -664,8 +676,8 @@ In order, cheapest decisive step first.
 ## 9. Judgement
 
 **Real and ready to build**, for B = 4 with the affine sampler (30 layers, 96 steps, about 22 MB, constant-depth
-preprocessing) and for B = 16 with the Fisher–Yates sampler (15 layers, 51 steps, about 23 MB, deep
-preprocessing). The mixing theorem is proved on paper with exact checks at small sizes; the protocol step is
+preprocessing; the form for large committees) and for B = 16 with the Fisher–Yates sampler (15 layers, 51
+steps, about 23 MB at n = 100, deep preprocessing that does not pay at n = 1,000). The mixing theorem is proved on paper with exact checks at small sizes; the protocol step is
 RPM's, with a privacy argument that is the manuscript's and needs a reader; the costs are a model from measured
 unit costs and need the build.
 
