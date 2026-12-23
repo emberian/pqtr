@@ -15,7 +15,8 @@
 //! `--cheat` (a wrong dealt share: an aborted session with its dispute, then a clean one),
 //! `--withhold` (a withheld message: a complaint and its answer on the chain, no abort) and
 //! `--fallback` (a withheld coin of the claim check: the openings go on the chain). `--release`
-//! times the release of a packed key shared by a trusted dealer, with silent and wrong votes.
+//! times the release of a key shared and anchored by a trusted dealer (packed, or `--unpacked`),
+//! with silent and wrong votes.
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_mpc::{FnAdversary, Honest, Params, Round, Share};
 use std::time::Instant;
@@ -50,7 +51,7 @@ fn run(p: Params, keys: usize, trials: usize) {
         paths = tr.by_round.values().map(|r| r.paths + r.salts).sum::<usize>() as f64 / n as f64 / keys as f64;
         let k0 = &out.keys[0];
         let t1 = Instant::now();
-        let dk = p.release(&k0.ek, &k0.shares).unwrap();
+        let dk = p.release(&k0.ek, &k0.anchor, &k0.shares).unwrap();
         rel_ms.push(t1.elapsed().as_secs_f64() * 1000.0);
         let pk = kem::MlKem768PublicKey::from(k0.ek);
         let (ct, ss) = kem::encapsulate(&pk, [7; 32]);
@@ -136,22 +137,22 @@ fn detail(p: Params, keys: usize) {
     }
     println!("  (sum {:.1}; measured deal bodies {:.1})", per((12 * deal_total).div_ceil(8)), per(tr.by_round[&Round::Deal].payload));
 
-    // Release: all votes right; then f wrong votes (beyond unique decoding for packed shares).
+    // Release: all votes right; then f wrong votes, each checked against its anchor.
     let k0 = &out.keys[0];
     let t1 = Instant::now();
-    let dk = p.release(&k0.ek, &k0.shares).unwrap();
+    let dk = p.release(&k0.ek, &k0.anchor, &k0.shares).unwrap();
     let all_ms = t1.elapsed().as_secs_f64() * 1000.0;
     let mut votes: Vec<Share> = k0.shares.clone();
     for v in votes.iter_mut().take(p.f()) {
         let wrong: Vec<_> = v.fields().iter().map(|&x| x + pqtr_mpc::field::F(1)).collect();
-        *v = Share::from_raw(v.index(), wrong);
+        *v = v.with_fields(wrong);
     }
     let t2 = Instant::now();
-    let rep = p.release_attributed(&k0.ek, &votes).unwrap();
+    let rep = p.release_attributed(&k0.ek, &k0.anchor, &votes).unwrap();
     let wrong_ms = t2.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(&rep.dk[..], &dk[..]);
     assert_eq!(rep.bad_validators.len(), p.f());
-    println!("\nrelease: vote {} B; all votes right {all_ms:.1} ms; {} wrong votes of {n} {wrong_ms:.1} ms (all {} listed)", p.release_bytes(), p.f(), p.f());
+    println!("\nrelease: vote {} B ({} of shares, {} of opening); all votes right {all_ms:.1} ms; {} wrong votes of {n} {wrong_ms:.1} ms (all {} listed)", k0.shares[0].payload().len(), p.release_bytes(), k0.shares[0].payload().len() - p.release_bytes(), p.f(), p.f());
     let pk = kem::MlKem768PublicKey::from(k0.ek);
     let (ct, ss) = kem::encapsulate(&pk, [7; 32]);
     assert_eq!(kem::decapsulate(&kem::MlKem768PrivateKey::from(*dk), &ct), ss);
@@ -196,9 +197,11 @@ fn deviation(p: Params, keys: usize, what: &str, act: impl FnMut(&pqtr_mpc::AdvC
     );
 }
 
-/// Release of one packed key at `n`, shared by a trusted dealer: times with silent and wrong votes.
+/// Release of one key at `n` (packed at the default widths, or unpacked with `--unpacked`),
+/// shared and anchored by a trusted dealer (`anchor::dealt`): times with silent and wrong votes,
+/// on the boundary `c + e = n - degree - 1` and one below it.
 fn release(p: Params) {
-    use pqtr_mpc::{field::F, gs::gs_params, sharing};
+    use pqtr_mpc::{field::F, sharing};
     let (n, f, w, d) = (p.n(), p.f(), p.stored_width(), p.degree());
     let mut seed = [0u8; 64];
     getrandom::fill(&mut seed).unwrap();
@@ -222,47 +225,37 @@ fn release(p: Params) {
         let row = sharing::shamir_shares(sharing::random(1)[0], &sharing::random(f), &sharing::parties(n));
         data.iter_mut().zip(row).for_each(|(d, v)| d.push(v));
     }
-    let shares: Vec<Share> = data.into_iter().enumerate().map(|(j, d)| Share::from_raw(j, d)).collect();
-    let dk = p.release(&ek, &shares).unwrap();
-    println!("release, n = {n}, f = {f}, stored width {w}, degree {d}, vote {} B\n", p.release_bytes());
-    println!("| silent | wrong | votes | right votes | multiplicity | ms | outcome |\n|---:|---:|---:|---:|---:|---:|---|");
+    let (anchor, openings) = pqtr_mpc::anchor::dealt(d, &data);
+    let shares: Vec<Share> = data.into_iter().zip(openings).enumerate().map(|(j, (d, o))| Share::new(j, d, o)).collect();
+    let dk = p.release(&ek, &anchor, &shares).unwrap();
+    println!("release, n = {n}, f = {f}, stored width {w}, degree {d}, vote {} B ({} B of shares and {} B of opening), released from any {} valid votes\n", shares[0].payload().len(), p.release_bytes(), shares[0].payload().len() - p.release_bytes(), d + 1);
+    println!("| silent | wrong | missing honest | votes | valid | ms | outcome |\n|---:|---:|---:|---:|---:|---:|---|");
     // Votes: `missing` honest validators and `silent` corrupt ones do not vote, `wrong` corrupt ones vote wrong.
     let run = |silent: usize, wrong: usize, missing: usize| {
         let votes: Vec<Share> = shares
             .iter()
             .filter(|s| s.index() >= silent && s.index() < n - missing)
-            .map(|s| if s.index() < silent + wrong { Share::from_raw(s.index(), s.fields().iter().map(|&x| x + F(1 + s.index() as u16 % 7)).collect()) } else { s.clone() })
+            .map(|s| if s.index() < silent + wrong { s.with_fields(s.fields().iter().map(|&x| x + F(1 + s.index() as u16 % 7)).collect()) } else { s.clone() })
             .collect();
-        let (m, right) = (votes.len(), votes.len() - wrong);
-        let unique = 2 * wrong + d + 1 <= m;
-        let mult = (1..=24).find(|&s| gs_params(m, d, right, s).is_some());
-        // The work of a decoding grows with the fourth power of the multiplicity; at a large n the
-        // rows near the decoder's limit would run for hours.
-        // (Below the release quorum nothing is decoded at a high multiplicity: the release refuses.)
-        if !unique && n > 500 && mult.is_none_or(|s| s > 5) && right >= p.release_quorum() {
-            println!("| {silent} | {wrong} | {m} | {right} | {} | not run | |", mult.map_or("above 24".into(), |s| s.to_string()));
-            return;
-        }
+        let (m, valid) = (votes.len(), votes.len() - wrong);
         let t0 = Instant::now();
-        let res = p.release_attributed(&ek, &votes);
+        let res = p.release_attributed(&ek, &anchor, &votes);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         let outcome = match &res {
             Ok(rep) if rep.dk[..] == dk[..] => format!("released, {} named", rep.bad_validators.len()),
             Ok(_) => "WRONG KEY".into(),
             Err(e) => format!("{e:?}"),
         };
-        let how = if unique { "unique".to_string() } else { mult.map_or("above 24".into(), |s| s.to_string()) };
-        println!("| {silent} | {wrong} | {m} | {right} | {how} | {ms:.1} | {outcome} |");
+        println!("| {silent} | {wrong} | {missing} | {m} | {valid} | {ms:.1} | {outcome} |");
     };
     run(0, 0, 0);
     for silent in [0, f / 6, f / 3, f / 2, 2 * f / 3, f] {
         run(silent, f - silent, 0);
     }
-    // Honest votes missing as well, with all f corrupt votes wrong: up to the last number of votes
-    // that is decodable at all, and one below it. A release needs 2f + 1 right votes, so these
-    // rows are refused whenever fewer are left (always at n = 3f + 1), whatever the decoder could do.
-    let fewest = (d + 1..=n).find(|&m| 2 * f + d + 1 <= m || gs_params(m, d, m - f, 24).is_some()).unwrap();
-    for missing in [(n - fewest) / 4, (n - fewest) / 2, n - fewest, n - fewest + 1] {
+    // All f corrupt votes wrong and honest votes missing: on the boundary (degree + 1 valid
+    // votes) and one past it.
+    let slack = n - d - 1;
+    for missing in [(slack - f) / 2, slack - f, slack - f + 1] {
         run(0, f, missing);
     }
 }
@@ -286,7 +279,8 @@ fn main() {
         }
     };
     if has("--release") {
-        release(Params::packed(get("--n").unwrap_or(100)).unwrap());
+        let n = get("--n").unwrap_or(100);
+        release(if has("--unpacked") { Params::new(n).unwrap() } else { Params::packed(n).unwrap() });
         return;
     }
     if has("--cheat") || has("--withhold") || has("--fallback") {

@@ -12,16 +12,17 @@
 //! h + 1 to h + `late` hold. A party and a judge read the same record.
 //!
 //! Consensus evidence (two votes of one round, two RATIFYs of one height, forks) is
-//! `pqtr_bft::evidence`. What is here is [InvalidShareEvidence], over RATIFYs.
+//! `pqtr_bft::evidence`. What is here is [InvalidShareEvidence]: one RATIFY whose vote fails its
+//! validator's anchor.
 use crate::{
     GenError, Params,
+    anchor::{AnchorEntry, KeyAnchor},
     beacon::{BeaconValue, beacon_from_released_key},
     field::F,
     guard::{GuardError, ReleaseGuard},
     pool::{KeyPool, PoolPublicEntry},
     protocol::Adversary,
-    release::{ReleaseError, Share, validate_dk_against_ek},
-    sharing::{dot, interpolate, parties},
+    release::{ReleaseError, Share},
 };
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_bft::{
@@ -122,89 +123,49 @@ pub fn released_share(
         .map_err(VoteVerifyError::MalformedShare)
 }
 
-/// Slashable proof that `accused` released a share inconsistent with the released key of an
-/// authenticated pool entry `(slot, ek)` under `pool_root`.
+/// Slashable proof that `accused` signed a release of a slot's share that is not its anchored
+/// share: one RATIFY, and the record that its vote fails.
 ///
-/// Requires `params.evidence_min_witnesses()` (= `2f + 1`) distinct RATIFYs of the same height
-/// and chain digest whose shares all lie on one sharing: blocks of the stored degree
-/// `f + ell_s - 1` passing `KeyValid`, and rows of the randomness behind `z` of degree `f`. Among
-/// `2f + 1` witnesses at least `f + 1` are honest. A block has `ell_s` slots that `KeyValid`
-/// binds (`ek` determines `ŝ`, and `ell_s` divides 768, so there are no padding slots), and `f`
-/// honest points with those are `degree + 1` points. A row of the randomness has no bound slot,
-/// and `f + 1` honest points fix its polynomial of degree `f`. So the witness polynomials are the
-/// true ones and an honest accused share always matches them.
+/// The record is the accused validator's entry of the slot's anchor ([`AnchorEntry`]), tied to
+/// the pool's anchor root by `anchor_path`, and the slot's pool entry under the pool root. The
+/// vote is guilty if its bytes are not a share and an opening, or if the share does not open the
+/// validator's leaf or does not have its fingerprint. An honest validator's vote is its anchored
+/// share with the opening it was made with, so it always passes: no evidence names an honest
+/// validator, whatever the other votes are, and none needs other votes as witnesses.
+///
+/// The anchor root a vote is judged against is the one in effect when the vote was signed: a
+/// refresh anchors the shares anew and changes it ([`KeyPool::anchor_root`]).
 #[derive(Clone, Debug)]
 pub struct InvalidShareEvidence {
     pub pool_entry: PoolPublicEntry,
     pub entry_path: Path,
     pub pool_count: u32,
+    pub anchor: AnchorEntry,
+    pub anchor_path: Path,
     pub accused: Ratify,
-    pub witnesses: Vec<Ratify>,
 }
 
 impl InvalidShareEvidence {
-    pub fn verify(&self, params: Params, pool_root: &Hash, cfg: &Config) -> Option<usize> {
-        if self.witnesses.len() < params.evidence_min_witnesses() {
-            return None;
-        }
-        if !KeyPool::verify_inclusion(
-            pool_root,
-            self.pool_count,
-            &self.pool_entry,
-            &self.entry_path,
-        ) {
+    /// The accused validator, if the evidence holds.
+    pub fn verify(&self, params: Params, pool_root: &Hash, anchor_root: &Hash, cfg: &Config) -> Option<usize> {
+        if !KeyPool::verify_inclusion(pool_root, self.pool_count, &self.pool_entry, &self.entry_path) {
             return None;
         }
         let slot = self.pool_entry.slot;
-        let accused = match released_share(params, cfg, &self.accused, slot) {
-            Ok(share) => share,
+        if !KeyPool::verify_anchor(anchor_root, self.pool_count, slot, &self.anchor.record_digest(), &self.anchor_path) || !self.anchor.belongs() || self.anchor.validator != self.accused.seat as usize {
+            return None;
+        }
+        match released_share(params, cfg, &self.accused, slot) {
+            Ok(share) => (!self.anchor.admits(share.fields(), share.opening())).then_some(share.index()),
             // A validly signed release of this slot whose bytes are not a share proves itself.
-            Err(VoteVerifyError::MalformedShare(_)) => return Some(self.accused.seat as usize),
-            Err(_) => return None,
-        };
-        let mut seen = BTreeSet::new();
-        let mut witness_shares = Vec::with_capacity(self.witnesses.len());
-        for w in &self.witnesses {
-            if w.digest != self.accused.digest {
-                return None;
-            }
-            let sh = released_share(params, cfg, w, slot).ok()?;
-            if !seen.insert(sh.index()) {
-                return None;
-            }
-            witness_shares.push(sh);
+            Err(VoteVerifyError::MalformedShare(_)) => Some(self.accused.seat as usize),
+            Err(_) => None,
         }
-        // All witness shares must lie on ONE clean sharing whose key passes `KeyValid`.
-        let rep = params
-            .release_attributed(&self.pool_entry.ek, &witness_shares)
-            .ok()?;
-        if rep.agreeing != witness_shares.len() {
-            return None;
-        }
-        if validate_dk_against_ek(&self.pool_entry.ek, &rep.dk).is_err() {
-            return None;
-        }
-        // Interpolate the witness polynomials at the accused point and compare every block and
-        // every row of the randomness (all of degree at most `degree()`).
-        let all_xs = parties(params.n);
-        let base_xs: Vec<F> = witness_shares[..params.degree() + 1]
-            .iter()
-            .map(|s| all_xs[s.index()])
-            .collect();
-        let eval_weights = interpolate(&base_xs, &[all_xs[accused.index()]]);
-        let mismatch = (0..params.share_len()).any(|r| {
-            let ys: Vec<F> = witness_shares[..params.degree() + 1]
-                .iter()
-                .map(|s| s.fields()[r])
-                .collect();
-            accused.fields()[r] != dot(&eval_weights, &ys)
-        });
-        mismatch.then_some(accused.index())
     }
 }
 
-/// One validator's release state: its shares of a pool, the pool's public entries, and what it
-/// has read off the record.
+/// One validator's release state: its shares of a pool, the pool's public entries and anchors,
+/// and what it has read off the record.
 pub struct Releaser {
     pub seat: usize,
     pub chain_id: u64,
@@ -214,7 +175,10 @@ pub struct Releaser {
     pub outcome: u32,
     pub shares: BTreeMap<Slot, Share>,
     pub entries: BTreeMap<Slot, (PoolPublicEntry, Path)>,
+    /// Per slot, its anchor and the anchor's path under `anchor_root`.
+    pub anchors: BTreeMap<Slot, (KeyAnchor, Path)>,
     pub pool_root: Hash,
+    pub anchor_root: Hash,
     pub pool_count: u32,
     /// With a guard, a release is on disk before the RATIFY that carries it is signed.
     pub guard: Option<ReleaseGuard>,
@@ -222,27 +186,29 @@ pub struct Releaser {
     pub refused: Vec<(Slot, GuardError)>,
     /// Keys opened from the RATIFYs on record.
     pub keys: BTreeMap<Slot, Zeroizing<[u8; 2400]>>,
-    /// Validators whose recorded shares disagree with an opened key.
+    /// Validators whose recorded votes are not valid, with the evidence against each.
     pub bad: BTreeMap<Slot, Vec<usize>>,
     pub evidence: Vec<InvalidShareEvidence>,
     due: Option<(Slot, Share)>,
-    /// RATIFYs on record that release a slot not open yet, by seat.
-    read: BTreeMap<Slot, BTreeMap<u32, Ratify>>,
-    /// For an open slot, the recorded RATIFYs whose shares lie on the key: a share of the slot
-    /// recorded later is judged against them.
-    witnesses: BTreeMap<Slot, Vec<Ratify>>,
+    /// The valid votes on record of a slot not open yet, by seat.
+    valid: BTreeMap<Slot, BTreeMap<u32, Share>>,
 }
 
 impl Releaser {
-    /// Validator `seat`'s view of `pool`: its shares of every live slot and the public entries.
+    /// Validator `seat`'s view of `pool`: its shares of every live slot, the public entries and
+    /// the anchors.
     pub fn new(seat: usize, chain_id: u64, epoch: u64, pool: &KeyPool) -> Self {
         let mut shares = BTreeMap::new();
         let mut entries = BTreeMap::new();
+        let mut anchors = BTreeMap::new();
         let mut count = 0;
         for slot in pool.slots() {
             if let Some((entry, path, c)) = pool.inclusion_proof(slot) {
                 entries.insert(slot, (entry, path));
                 count = c;
+            }
+            if let (Some(anchor), Some((path, _))) = (pool.anchor(slot), pool.anchor_proof(slot)) {
+                anchors.insert(slot, (anchor.clone(), path));
             }
             if let Some(share) = pool.validator_share(slot, seat) {
                 shares.insert(slot, share);
@@ -256,7 +222,9 @@ impl Releaser {
             outcome: 0,
             shares,
             entries,
+            anchors,
             pool_root: pool.root(),
+            anchor_root: pool.anchor_root(),
             pool_count: count,
             guard: None,
             refused: vec![],
@@ -264,8 +232,7 @@ impl Releaser {
             bad: BTreeMap::new(),
             evidence: vec![],
             due: None,
-            read: BTreeMap::new(),
-            witnesses: BTreeMap::new(),
+            valid: BTreeMap::new(),
         }
     }
 
@@ -275,9 +242,9 @@ impl Releaser {
     }
 
     /// A recorded RATIFY that releases a share of a slot its own chain realised at the RATIFY's
-    /// height: held toward the slot's key, or, once the key is open, judged against the
-    /// RATIFYs that opened it. Returns the slot if it is not open yet. The chain has checked
-    /// the RATIFY's signature.
+    /// height, judged by itself against the slot's anchor: a valid vote is held toward the key,
+    /// and a vote that is not valid is evidence against its signer. Returns the slot if a valid
+    /// vote was added to a slot not open yet. The chain has checked the RATIFY's signature.
     fn read_ratify(&mut self, chain: &Chain, r: &Ratify) -> Option<Slot> {
         let (slot, _) = decode_release(&r.ext.data)?;
         let realised = chain
@@ -290,90 +257,53 @@ impl Releaser {
         {
             return None;
         }
-        if let Some(witnesses) = self.witnesses.get(&slot) {
-            if witnesses.iter().any(|w| w.seat == r.seat) {
+        let (anchor, anchor_path) = self.anchors.get(&slot)?.clone();
+        let vote = released_share(self.params, chain.config(), r, slot);
+        let valid = match &vote {
+            Ok(share) => anchor.admits(share.index(), share.fields(), share.opening()),
+            Err(VoteVerifyError::MalformedShare(_)) => false,
+            Err(_) => return None,
+        };
+        if valid {
+            if self.keys.contains_key(&slot) {
                 return None;
             }
-            let (entry, path) = self.entries[&slot].clone();
-            let ev = InvalidShareEvidence {
-                pool_entry: entry,
-                entry_path: path,
-                pool_count: self.pool_count,
-                accused: r.clone(),
-                witnesses: witnesses.clone(),
-            };
-            let bad = self.bad.entry(slot).or_default();
-            if !bad.contains(&(r.seat as usize))
-                && ev.verify(self.params, &self.pool_root, chain.config()).is_some()
-            {
-                bad.push(r.seat as usize);
-                bad.sort_unstable();
-                self.evidence.push(ev);
-            }
+            self.valid.entry(slot).or_default().entry(r.seat).or_insert_with(|| vote.expect("valid"));
+            return Some(slot);
+        }
+        let bad = self.bad.entry(slot).or_default();
+        if bad.contains(&(r.seat as usize)) {
             return None;
         }
-        let held = self.read.entry(slot).or_default();
-        held.entry(r.seat).or_insert_with(|| r.clone());
-        Some(slot)
+        let (entry, path) = self.entries[&slot].clone();
+        let Some(record) = anchor.entry(r.seat as usize) else {
+            // A validator with no record holds no share; its vote is nobody's to judge.
+            return None;
+        };
+        let ev = InvalidShareEvidence { pool_entry: entry, entry_path: path, pool_count: self.pool_count, anchor: record, anchor_path, accused: r.clone() };
+        if ev.verify(self.params, &self.pool_root, &self.anchor_root, chain.config()).is_some() {
+            bad.push(r.seat as usize);
+            bad.sort_unstable();
+            self.evidence.push(ev);
+        }
+        None
     }
 
-    /// Open a slot from the RATIFYs held for it, once a whole block's record has been read and
-    /// there are enough: the key, the validators whose shares disagree with it and the evidence
-    /// against each.
-    fn open(&mut self, cfg: &Config, slot: Slot) {
-        let Some(held) = self.read.get(&slot) else {
+    /// Open a slot once `degree + 1` valid votes are on record: any such votes are the key.
+    fn open(&mut self, slot: Slot) {
+        let Some(valid) = self.valid.get(&slot) else {
             return;
         };
-        if held.len() < self.params.release_quorum() {
+        if valid.len() < self.params.threshold() {
             return;
         }
-        let (entry, path) = self.entries[&slot].clone();
-        let mut clean = vec![];
-        let mut shares = vec![];
-        let mut malformed = vec![];
-        for x in held.values() {
-            match released_share(self.params, cfg, x, slot) {
-                Ok(share) => {
-                    shares.push(share);
-                    clean.push(x.clone());
-                }
-                Err(_) => malformed.push(x.clone()),
-            }
-        }
-        let Ok(report) = self.params.release_attributed(&entry.ek, &shares) else {
+        let (entry, _) = &self.entries[&slot];
+        let votes: Vec<Share> = valid.values().cloned().collect();
+        let Ok(report) = self.params.release_attributed(&entry.ek, &self.anchors[&slot].0, &votes) else {
             return;
         };
-        let accused: Vec<Ratify> = clean
-            .iter()
-            .filter(|x| report.bad_validators.contains(&(x.seat as usize)))
-            .chain(&malformed)
-            .cloned()
-            .collect();
-        let witnesses: Vec<Ratify> = clean
-            .into_iter()
-            .filter(|x| !report.bad_validators.contains(&(x.seat as usize)))
-            .collect();
-        if witnesses.len() >= self.params.evidence_min_witnesses() {
-            for a in accused {
-                let ev = InvalidShareEvidence {
-                    pool_entry: entry.clone(),
-                    entry_path: path.clone(),
-                    pool_count: self.pool_count,
-                    accused: a,
-                    witnesses: witnesses.clone(),
-                };
-                if ev.verify(self.params, &self.pool_root, cfg).is_some() {
-                    self.evidence.push(ev);
-                }
-            }
-            self.witnesses.insert(slot, witnesses);
-        }
-        let mut bad = report.bad_validators.clone();
-        bad.extend(malformed.iter().map(|x| x.seat as usize));
-        bad.sort_unstable();
-        self.bad.insert(slot, bad);
         self.keys.insert(slot, report.dk);
-        self.read.remove(&slot);
+        self.valid.remove(&slot);
     }
 }
 
@@ -410,15 +340,13 @@ impl App for Releaser {
         let (chain_id, epoch) = (self.chain_id, self.epoch);
         self.shares
             .retain(|s, _| !(s.chain_id == chain_id && s.epoch == epoch && s.round == height));
-        // The whole record first: a key opened halfway through it would judge the rest one
-        // by one, and a share that lies on no sharing with the first 2f + 1 could go unnamed.
+        // Every vote is judged by itself, so the order of the record does not matter.
         let mut touched = BTreeSet::new();
         for r in &block.record().ratifies {
             touched.extend(self.read_ratify(chain, r));
         }
-        let cfg = chain.config().clone();
         for slot in touched {
-            self.open(&cfg, slot);
+            self.open(slot);
         }
     }
 

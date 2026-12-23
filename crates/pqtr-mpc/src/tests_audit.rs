@@ -9,14 +9,17 @@ use crate::{
     packed::{self, FMASK, PackedCheck, SEED_LEN},
     ext::{EXT_DEG, Ext},
     protocol::{AbortReason, Plan, PostBody, Round},
-    release::{validate_short_s_and_e, z_from_shared as z_of},
+    release::z_from_shared as z_of,
     sharing::{dot, interpolate, parties, random, slot_points},
 };
 use libcrux_ml_kem::mlkem768 as kem;
 use std::collections::BTreeSet;
 
 /// A stock ML-KEM-768 key, its `ŝ` shared in packed blocks for `p` by a trusted dealer.
-fn synthetic_packed_key(p: Params) -> ([u8; 1184], Vec<Share>, Vec<F>) {
+/// A stock key shared by a dealer at the stored degree of `p`, with the rows of `r` at degree
+/// `f`, and anchored as a session would anchor it (`anchor::dealt`): the key, its
+/// anchor, the shares and `ŝ`.
+pub(crate) fn synthetic_packed_key(p: Params) -> ([u8; 1184], crate::anchor::KeyAnchor, Vec<Share>, Vec<F>) {
     let mut seed = [0u8; 64];
     getrandom::fill(&mut seed).unwrap();
     let kp = kem::generate_key_pair(seed);
@@ -40,67 +43,9 @@ fn synthetic_packed_key(p: Params) -> ([u8; 1184], Vec<Share>, Vec<F>) {
         let row = crate::sharing::shamir_shares(random(1)[0], &random(f), &parties(n));
         data.iter_mut().zip(row).for_each(|(d, v)| d.push(v));
     }
-    let shares = data.into_iter().enumerate().map(|(j, d)| Share::from_raw(j, d)).collect();
-    (ek, shares, s_hat)
-}
-
-/// Votes for release: validators `silent` are absent, validators `wrong` vote a share that is off
-/// in every block, the others vote their share.
-fn votes_with(shares: &[Share], silent: &[usize], wrong: &[usize]) -> Vec<Share> {
-    shares
-        .iter()
-        .filter(|s| !silent.contains(&s.index()))
-        .map(|s| {
-            let v = s.index();
-            let mut d = s.fields().to_vec();
-            if wrong.contains(&v) {
-                d.iter_mut().enumerate().for_each(|(r, x)| *x = *x + F(((r * 7 + v) % 3328 + 1) as u16));
-            }
-            Share::from_raw(v, d)
-        })
-        .collect()
-}
-
-/// Audit P0-1. Default widths at `n = 100` (`f = 33`, stored degree 40). All 67 honest validators
-/// vote; of the corrupt ones 6 are silent (or were excluded at generation and hold no share) and 27
-/// vote wrong. Unique decoding covers 26 errors among 94 votes, and an agreement of `94 - 33 = 61`
-/// is below every list radius (`61^2 < 94 * 40`), although 67 votes agree. The release used to ask
-/// for 61 and fail. Then the sweep: every way to divide the `f` corrupt validators into silent
-/// and wrong, and some with fewer than `f` faults. The key is always released and exactly the
-/// wrong voters are named.
-#[test]
-fn release_with_every_honest_vote_succeeds_however_the_corrupt_divide() {
-    let p = Params::packed(100).unwrap();
-    assert_eq!((p.f(), p.width(), p.stored_width(), p.degree()), (33, 12, 8, 40));
-    let (ek, shares, _) = synthetic_packed_key(p);
-    let true_dk = p.release(&ek, &shares).expect("all shares release");
-    let check = |silent: usize, wrong: usize| {
-        // Corrupt 0..silent are silent, the next `wrong` vote wrong, the rest of the 100 vote right.
-        let votes = votes_with(&shares, &(0..silent).collect::<Vec<_>>(), &(silent..silent + wrong).collect::<Vec<_>>());
-        let rep = p.release_attributed(&ek, &votes).unwrap_or_else(|e| panic!("{silent} silent, {wrong} wrong: {e:?}"));
-        assert_eq!(&rep.dk[..], &true_dk[..]);
-        assert_eq!(rep.bad_validators, (silent..silent + wrong).collect::<Vec<_>>(), "{silent} silent, {wrong} wrong");
-    };
-    check(6, 27);
-    check(5, 28);
-    for silent in 0..=33 {
-        check(silent, 33 - silent);
-    }
-    for (silent, wrong) in [(0, 0), (0, 13), (3, 20), (10, 10), (20, 5)] {
-        check(silent, wrong);
-    }
-    // The wrong votes on one other polynomial per block (a codeword of their own), 6 silent.
-    let other: Vec<Vec<F>> = (0..p.blocks()).map(|_| random(p.degree() + 1).to_vec()).collect();
-    let mut votes = votes_with(&shares, &(0..6).collect::<Vec<_>>(), &[]);
-    for v in votes.iter_mut().filter(|v| v.index() < 33) {
-        let x = F((v.index() + 1) as u16);
-        // (Their shares of the randomness behind z stay as they are.)
-        let blocks = other.iter().map(|c| c.iter().rev().fold(F(0), |acc, &c| acc * x + c));
-        *v = Share::from_raw(v.index(), blocks.chain(v.fields()[p.blocks()..].iter().copied()).collect());
-    }
-    let rep = p.release_attributed(&ek, &votes).unwrap();
-    assert_eq!(&rep.dk[..], &true_dk[..]);
-    assert_eq!(rep.bad_validators, (6..33).collect::<Vec<_>>());
+    let (anchor, openings) = crate::anchor::dealt(p.degree(), &data);
+    let shares = data.into_iter().zip(openings).enumerate().map(|(j, (d, o))| Share::new(j, d, o)).collect();
+    (ek, anchor, shares, s_hat)
 }
 
 /// What `f` corrupt voters can post once they have seen `f` right votes: votes of `voters` that are
@@ -120,72 +65,9 @@ fn forged_r_votes(p: Params, shares: &[Share], voters: &[usize], through: &[usiz
                 ys.push(value);
                 data[i] = dot(&at, &ys);
             }
-            Share::from_raw(c, data)
+            shares[c].with_fields(data)
         })
         .collect()
-}
-
-/// The release condition, on both kinds of shares and at `n = 3f + 1`, `3f + 2` and `3f + 3`:
-/// a key is released exactly when `2f + 1` of the votes present are right, whatever the other
-/// votes are and however many validators are missing. With `e` wrong votes and `c` validators
-/// missing that is `c + e <= n - 2f - 1` (`f` at `n = 3f + 1`): crashed, late and corrupt
-/// validators together may number what a commit certificate tolerates, and no more. Below the
-/// quorum nothing is released, and what is released is always the key fixed at generation.
-///
-/// The wrong votes here are the strongest there are against the shared randomness: right in
-/// `ŝ`, and in `r` on polynomials through `f` right votes with a value of the voters' choice.
-/// A second pass makes them wrong in every block as well.
-#[test]
-fn the_release_boundary_is_2f_plus_1_right_votes_in_both_modes() {
-    for n in 4..=3328usize {
-        let f = (n - 1) / 3;
-        let (quorum, commit) = (2 * f + 1, pqtr_bft::roster::Powers::equal(n).unwrap().quorum() as usize);
-        assert!(quorum <= commit && (quorum == commit) == (n == 3 * f + 1), "a commit certificate has at least a release quorum of signers (n = {n})");
-    }
-    let unpacked = |n: usize| Params::new(n).unwrap();
-    for (p, is_packed) in [(unpacked(7), false), (unpacked(8), false), (unpacked(9), false), (Params::packed(31).unwrap(), true), (Params::packed(32).unwrap(), true)] {
-        let (n, f) = (p.n(), p.f());
-        assert_eq!(is_packed, p.stored_width() > 1);
-        assert_eq!(p.release_quorum(), 2 * f + 1);
-        let (ek, shares, _) = synthetic_packed_key(p);
-        let true_dk = p.release(&ek, &shares).expect("all shares release");
-        for wrong_blocks in [false, true] {
-            // (List decoding of a board it cannot decode is slow: fewer cases of that kind.)
-            let wrong_counts: Vec<usize> = if is_packed && wrong_blocks { vec![1, f] } else { (0..=f).collect() };
-            for e in wrong_counts {
-                for a in 0..=n - e {
-                    // Validators 0..e vote wrong, the last `a` vote right, the rest are missing.
-                    let wrong: Vec<usize> = (0..e).collect();
-                    let right: Vec<usize> = (n - a..n).collect();
-                    let mut votes: Vec<Share> = if a >= f {
-                        forged_r_votes(p, &shares, &wrong, &right[..f], F(1234))
-                    } else {
-                        votes_with(&shares, &(e..n).collect::<Vec<_>>(), &wrong)
-                    };
-                    if wrong_blocks {
-                        votes = votes_with(&votes, &[], &wrong);
-                    }
-                    votes.extend(right.iter().map(|&j| shares[j].clone()));
-                    let case = format!("n = {n}, packed {is_packed}, {a} right, {e} wrong, wrong in the blocks {wrong_blocks}");
-                    match p.release_attributed(&ek, &votes) {
-                        Ok(rep) => {
-                            assert!(a >= 2 * f + 1, "released below the quorum: {case}");
-                            assert_eq!(&rep.dk[..], &true_dk[..], "{case}");
-                            assert_eq!((rep.agreeing, rep.bad_validators), (a, wrong.clone()), "{case}");
-                        }
-                        Err(err) => {
-                            // Packed shares that are wrong in the blocks also need the list decoder
-                            // to reach the right votes; it does when every honest validator votes.
-                            let decoder_may_fail = is_packed && wrong_blocks && a < n - f;
-                            assert!(a < 2 * f + 1 || decoder_may_fail, "not released at the quorum ({err:?}): {case}");
-                            let want = if votes.len() < 2 * f + 1 { ReleaseError::Insufficient } else { ReleaseError::Uncorrectable };
-                            assert_eq!(err, want, "{case}");
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Why the randomness behind `z` has to be fixed at generation, and a release may not take
@@ -198,14 +80,16 @@ fn the_release_boundary_is_2f_plus_1_right_votes_in_both_modes() {
 /// with the substituted `z` it does, and that key passes every public check. The substitution
 /// needs `f` corrupt votes placed after `f` honest ones, when the corrupt validators have read
 /// every transaction of the slot: they would decide then whether their own transaction exists.
-/// The code releases neither key from such a board.
+/// The code releases neither key from such a board: the fitted votes are not valid (their `r`
+/// is not the anchored one), so the board has `f` valid votes, fewer than `f + 1`, and with one
+/// more honest vote it releases the key fixed at generation.
 #[test]
 fn a_chosen_z_would_let_its_author_decide_at_release_whether_a_transaction_opens() {
     use crate::bft::SealedSlotTx;
     let p = Params::new(7).unwrap();
     let f = p.f();
-    let (ek, shares, _) = synthetic_packed_key(p);
-    let dk = p.release(&ek, &shares).unwrap();
+    let (ek, anchor, shares, _) = synthetic_packed_key(p);
+    let dk = p.release(&ek, &anchor, &shares).unwrap();
     let slot = pqtr_core::Slot { chain_id: 1, epoch: 0, round: 5, outcome: 0 };
     // Before the release: the z to come, an invalid ciphertext, and a body under J(z' || c).
     let chosen = z_of(&[F(1234); crate::release::Z_ELEMS]);
@@ -233,97 +117,34 @@ fn a_chosen_z_would_let_its_author_decide_at_release_whether_a_transaction_opens
     for key in [*dk, substituted] {
         assert_eq!(kem::decapsulate(&kem::MlKem768PrivateKey::from(key), &ct), ss);
     }
-    // The code releases nothing from that board, nor from it with one more honest vote; with
-    // every honest vote it releases the key fixed at generation.
-    assert_eq!(p.release(&ek, &board).err(), Some(ReleaseError::Insufficient));
+    // The code releases nothing from that board and names the fitted voters; with one more
+    // honest vote it releases the key fixed at generation.
+    assert_eq!(p.release(&ek, &anchor, &board).err(), Some(ReleaseError::Insufficient));
     board.push(shares[2 * f].clone());
-    assert_eq!(p.release(&ek, &board).err(), Some(ReleaseError::Uncorrectable));
-    board.extend_from_slice(&shares[2 * f + 1..]);
-    assert_eq!(&p.release(&ek, &board).unwrap()[..], &dk[..]);
+    let rep = p.release_attributed(&ek, &anchor, &board).unwrap();
+    assert_eq!(&rep.dk[..], &dk[..]);
+    assert_eq!(rep.bad_validators, (0..f).collect::<Vec<_>>());
 }
 
-/// Audit P2-1. A wrong column that agrees with the true codeword in the one combination that is
-/// list decoded (probability `1/3329`) sits in the candidate's agreeing set. The rows are decoded
-/// from that set within its unique radius, so the column is corrected and named like any other
-/// wrong one; the candidate used to be thrown away. Here the agreeing set is handed over with
-/// such columns in it: two among thirteen at degree 6 (radius 3), then four (beyond the radius).
+/// The widths `with_widths` admits: the stored degree inside the Johnson radius of the honest
+/// members, `(n - f)^2 > n D_s` (where the anchors' check keeps a bound under corruption after the
+/// coin, `Params::with_widths`). Every `n` has default widths, and they are the first choice
+/// below `n = 3074`.
 #[test]
-fn a_wrong_column_hidden_in_the_decoded_combination_is_corrected() {
-    let p = pk(16, 3, 2);
-    let d = p.degree();
-    assert_eq!(d, 6);
-    let out = p.generate_keys(&[random32()], &mut Honest).unwrap();
-    let key = &out.keys[0];
-    let wrong = [0usize, 1, 2, 3];
-    let votes = votes_with(&key.shares, &[], &wrong);
-    let xs: Vec<F> = votes.iter().map(|v| F((v.index() + 1) as u16)).collect();
-    let cols: Vec<&[F]> = votes.iter().map(|v| &v.fields()[..p.blocks()]).collect();
-    let truth = crate::release::decode_agreeing(&xs, d, &slot_points(2), &cols, &(4..16).collect::<Vec<_>>(), &key.ek).unwrap();
-    assert_eq!(truth.1, (4..16).collect::<BTreeSet<_>>());
-    assert!(validate_short_s_and_e(&key.ek, &mut truth.0.clone()).is_ok());
-    // Columns 0 and 1 hide among the eleven right ones 5..16.
-    let agree: Vec<usize> = [0usize, 1].into_iter().chain(5..16).collect();
-    let (rows, good) = crate::release::decode_agreeing(&xs, d, &slot_points(2), &cols, &agree, &key.ek).expect("two hidden columns are within the radius of thirteen");
-    assert_eq!(rows, truth.0);
-    assert_eq!(good, (5..16).collect::<BTreeSet<_>>());
-    // Four hidden among thirteen are beyond it: no rows, and the caller draws new weights.
-    let agree: Vec<usize> = (0..4).chain(7..16).collect();
-    assert!(crate::release::decode_agreeing(&xs, d, &slot_points(2), &cols, &agree, &key.ek).is_none_or(|(rows, _)| rows != truth.0));
-}
-
-/// Audit P2-2. The limits of release as the decoder is built (multiplicity at most 24): with `f`
-/// wrong votes it needs 96 of 100 and 1,904 of 2,000 votes; `with_widths` refuses stored widths at
-/// which `f` wrong votes among all `n` would need a larger multiplicity; and every `n` has default
-/// widths, with a multiplicity of 4 at most.
-#[test]
-fn stated_release_limits_and_admitted_widths_are_the_decoders() {
-    use crate::{gs::gs_params, release::MAX_MULTIPLICITY};
-    let fewest_votes = |n: usize| {
-        let p = Params::packed(n).unwrap();
-        let (f, d) = (p.f(), p.degree());
-        // m votes, f of them wrong: unique decoding, or list decoding at agreement m - f.
-        (d + 1..=n).find(|&m| 2 * f + d + 1 <= m || gs_params(m, d, m - f, MAX_MULTIPLICITY).is_some()).unwrap()
-    };
-    assert_eq!([fewest_votes(100), fewest_votes(2000)], [96, 1904]);
-    // The inequality (n - f)^2 > n (f + ell_s - 1) holds for both, at multiplicities 30 and 26.
-    for (n, ell, ell_s) in [(200, 24, 24), (200, 32, 24)] {
+fn admitted_widths_keep_the_stored_degree_inside_the_johnson_radius() {
+    for (n, ell, ell_s) in [(200, 24, 24), (200, 32, 24), (200, 24, 16), (100, 12, 12), (100, 12, 8)] {
         let f = (n - 1) / 3;
-        assert!((n - f) * (n - f) > n * (f + ell_s - 1) && gs_params(n, f + ell_s - 1, n - f, MAX_MULTIPLICITY).is_none());
-        assert!(Params::with_widths(n, ell, ell_s).is_none(), "({n}, {ell}, {ell_s}) is not decodable by the release as built");
+        let inside = (n - f) * (n - f) > n * (f + ell_s - 1);
+        assert_eq!(Params::with_widths(n, ell, ell_s).is_some(), inside && 2 * ell <= f + 2, "({n}, {ell}, {ell_s})");
     }
-    assert!(Params::with_widths(200, 24, 16).is_some());
-    let mut worst = 0;
     for n in 4..=3328usize {
         let p = Params::packed(n).unwrap_or_else(|| panic!("no default widths at n = {n}"));
         let f = (n - 1) / 3;
         let first_choice = (1..=f / 3 + 1).rev().find(|w| 768 % w == 0).unwrap();
         assert!(p.width() == first_choice || (n >= 3074 && p.width() < first_choice && n + p.width() <= 3329), "n = {n}: width {}", p.width());
-        if p.stored_width() > 1 {
-            worst = worst.max(gs_params(n, p.degree(), n - f, MAX_MULTIPLICITY).unwrap().0);
-        }
+        assert!((n - f) * (n - f) > n * p.degree() || p.stored_width() == 1, "n = {n}");
     }
-    assert_eq!(worst, 4);
     assert_eq!([3073, 3074, 3137, 3138, 3328].map(|n| Params::packed(n).unwrap().width()), [256, 192, 192, 128, 1]);
-}
-
-/// Release at `n = 2000` with the default widths (`f = 666`, stored degree 793, six blocks per
-/// vote): all 666 corrupt validators vote wrong; then 110 are silent and 556 vote wrong, which is
-/// inside the window in which the release used to fail (97 to 125 silent).
-#[test]
-fn release_at_n_2000_against_f_wrong_votes_and_against_silent_plus_wrong() {
-    let p = Params::packed(2000).unwrap();
-    assert_eq!((p.f(), p.stored_width(), p.degree(), p.blocks()), (666, 128, 793, 6));
-    let (ek, shares, _) = synthetic_packed_key(p);
-    let all: Vec<Share> = shares.to_vec();
-    let true_dk = p.release(&ek, &all).unwrap();
-    for (silent, wrong) in [(0usize, 666usize), (110, 556)] {
-        let votes = votes_with(&shares, &(0..silent).collect::<Vec<_>>(), &(silent..silent + wrong).collect::<Vec<_>>());
-        let t0 = std::time::Instant::now();
-        let rep = p.release_attributed(&ek, &votes).unwrap_or_else(|e| panic!("{silent} silent, {wrong} wrong: {e:?}"));
-        eprintln!("release at n = 2000, {silent} silent and {wrong} wrong: {:.1} s", t0.elapsed().as_secs_f64());
-        assert_eq!(&rep.dk[..], &true_dk[..]);
-        assert_eq!(rep.bad_validators, (silent..silent + wrong).collect::<Vec<_>>());
-    }
 }
 
 /// Audit P1-1. A corrupt party that withholds a message used to end the session with a disputed
@@ -545,7 +366,7 @@ fn refresh_and_resharing_erase_and_session_identifiers_are_public() {
     let twin = KeyPool::generate(p, beacon, &[slot], &mut adv).unwrap();
     assert_eq!(pool.root() == twin.root(), false, "two runs of one session draw different keys");
     let entry = pool.public_entry(slot).unwrap();
-    let dk = p.release(&entry.ek, &(0..7).map(|v| pool.validator_share(slot, v).unwrap()).collect::<Vec<_>>()).unwrap();
+    let dk = p.release(&entry.ek, pool.anchor(slot).unwrap(), &(0..7).map(|v| pool.validator_share(slot, v).unwrap()).collect::<Vec<_>>()).unwrap();
     pool.proactive_refresh(&mut adv).unwrap();
     pool.proactive_refresh(&mut adv).unwrap();
     let (pool2, _) = pool.reshare_to(Params::new(10).unwrap(), &mut adv).unwrap();
@@ -561,7 +382,7 @@ fn refresh_and_resharing_erase_and_session_identifiers_are_public() {
     // erasure, and (resharing) at the opening.
     assert_eq!((held, erased), (6 + 6 + 16, 6 + 6 + 16 + 16));
     let after: Vec<Share> = (0..10).filter_map(|v| pool2.validator_share(slot, v)).collect();
-    assert_eq!(&Params::new(10).unwrap().release(&entry.ek, &after).unwrap()[..], &dk[..]);
+    assert_eq!(&Params::new(10).unwrap().release(&entry.ek, pool2.anchor(slot).unwrap(), &after).unwrap()[..], &dk[..]);
 }
 
 /// Storage king 0 shifts slot 0 of the first reduced row of two of its tiles by +5 and -5 (each a
@@ -843,7 +664,7 @@ fn audit_fuzz_with_late_parties() {
         assert!(r.attempts.len() <= p.f() + 1, "trial {trial}: {} attempts", r.attempts.len());
         assert!(r.pairs.iter().all(|(a, b)| corrupt.contains(a) || corrupt.contains(b)), "trial {trial}");
         for k in &out.keys {
-            assert_key_ok(p, &k.ek, &k.shares, &corrupt);
+            assert_key_ok(p, k, &corrupt);
         }
         aborted += r.attempts.len() - 1;
     }
@@ -928,7 +749,7 @@ fn a_claim_is_taken_only_from_an_opening_that_enough_members_take_part_in() {
         assert!(r.traffic.by_round.contains_key(&Round::ChainOpen), "the claim was taken from {} of ten members", 10 - late.len());
         for k in &out.keys {
             assert_eq!(k.shares.len(), 10);
-            assert_key_ok(p, &k.ek, &k.shares, &corrupt);
+            assert_key_ok(p, k, &corrupt);
         }
         assert_eq!(r.absent, late);
         if late.len() > 1 {
@@ -1005,7 +826,7 @@ fn a_member_sends_an_opening_to_the_chain_by_its_silence_once() {
         assert!(r.slashed.is_empty() && r.excluded.is_empty() && r.attempts.len() == 1);
         for k in &out.keys {
             assert_eq!(k.shares.len(), 10);
-            assert_key_ok(p, &k.ek, &k.shares, &set);
+            assert_key_ok(p, k, &set);
         }
         // A restart: the record as a deployment would have stored it.
         let stored = store.load().encode();
@@ -1046,7 +867,7 @@ fn a_member_sends_an_opening_to_the_chain_by_its_silence_once() {
         assert_eq!(r.absent, corrupt[1..silent].iter().copied().collect());
         assert!(r.benched.is_empty() && r.attempts.len() == 1);
         for k in &out.keys {
-            assert_key_ok(p, &k.ek, &k.shares, &set);
+            assert_key_ok(p, k, &set);
         }
         // (A wrong post in an output phase excludes its author from later sessions; here the
         // record is put back, so that the next case has the same ten members.)
@@ -1094,7 +915,7 @@ fn a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_c
         assert_eq!(store.load().benched, late);
         for k in &out.keys {
             assert_eq!(k.shares.len(), 10);
-            assert_key_ok(p, &k.ek, &k.shares, &BTreeSet::from([6]));
+            assert_key_ok(p, k, &BTreeSet::from([6]));
         }
         chain_bytes.push(r.traffic.by_round.get(&Round::OSend).map_or(0, |t| t.posts) + r.traffic.by_round.get(&Round::ChainOpen).map_or(0, |t| t.posts));
     }
@@ -1111,7 +932,7 @@ fn a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_c
     let posted = |round: Round| r.traffic.by_round.get(&round).map_or(0, |t| t.posts);
     assert_eq!(posted(Round::OSend) * 3, posted(Round::ChainOpen) * 7);
     for k in &out.keys {
-        assert_key_ok(p, &k.ek, &k.shares, &BTreeSet::new());
+        assert_key_ok(p, k, &BTreeSet::new());
     }
 }
 
@@ -1198,7 +1019,7 @@ fn fault_records_outlive_a_run_and_a_restart() {
         });
         let out = p.generate_keys_with(&random32(), &[random32()], &mut adv, store).unwrap();
         assert_blame_sound(&out.report, &corrupt);
-        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0], &corrupt);
         (out.report, out.keys[0].shares.iter().map(|s| s.index()).collect::<Vec<_>>(), seen.borrow().first().cloned())
     };
     let mut store = MemoryFaults::default();
@@ -1324,7 +1145,7 @@ fn a_message_that_arrives_after_its_round_was_closed_is_not_stored() {
     assert_eq!(r.attempts[0].reason, Some(AbortReason::Check(crate::protocol::CheckFailure::Complaint(4))), "4 ran without the deal and says so");
     assert_eq!((&r.attempts[0].dispute.silent, r.attempts[0].dispute.blamed.len()), (&BTreeSet::from([4]), 0), "no complaint on the chain and no copy presented: an omission");
     assert_eq!((&r.excluded, &r.absent, r.slashed.len()), (&BTreeSet::from([4]), &BTreeSet::from([4]), 0));
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    assert_key_ok(p, &out.keys[0], &corrupt);
 }
 
 // ============================================================================
@@ -1385,7 +1206,7 @@ fn an_inbox_holds_two_messages_for_a_slot_of_the_plan_and_nothing_else() {
     // the session is lost and 3 is slashed, on a message that 3 put on the chain itself.
     assert_eq!((seen, out.report.attempts.len(), &out.report.slashed), (2, 2, &corrupt));
     assert_blame_sound(&out.report, &corrupt);
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    assert_key_ok(p, &out.keys[0], &corrupt);
 }
 
 /// A signed root is asked about once for every message under it. Whatever the answer, the
@@ -1609,181 +1430,6 @@ fn a_party_that_is_handed_a_stale_chain_does_nothing_and_is_not_blamed() {
 // Release: a decoded polynomial is taken only on 2f + 1 votes; the tolerance at n = 100 and 2000
 // ============================================================================
 
-/// The acceptance rule of the list decoder, by itself: a candidate whose values the selector
-/// admits is passed over unless `quorum` columns lie on its rows, and it is the columns on the
-/// decoded rows that are counted. Twelve columns lie on one set of rows and nine on another;
-/// the selector admits only the second.
-#[test]
-fn a_candidate_on_fewer_columns_than_the_quorum_is_passed_over() {
-    use crate::release::list_decode_columns;
-    let (d, rows) = (3usize, 4usize);
-    let xs = parties(21);
-    let targets = slot_points(2);
-    let poly = |coeffs: &[F], x: F| coeffs.iter().rev().fold(F(0), |acc, &c| acc * x + c);
-    let (truth, decoy): (Vec<Vec<F>>, Vec<Vec<F>>) = ((0..rows).map(|_| random(d + 1).to_vec()).collect(), (0..rows).map(|_| random(d + 1).to_vec()).collect());
-    let columns: Vec<Vec<F>> = xs.iter().enumerate().map(|(i, &x)| (if i < 12 { &truth } else { &decoy }).iter().map(|c| poly(c, x)).collect()).collect();
-    let cols: Vec<&[F]> = columns.iter().map(|c| &c[..]).collect();
-    let values = |rows: &[Vec<F>]| -> Vec<F> { rows.iter().flat_map(|c| targets.iter().map(|&t| poly(c, t)).collect::<Vec<_>>()).collect() };
-    let (true_values, decoy_values) = (values(&truth), values(&decoy));
-    let only_decoy = |out: &[F]| out == &decoy_values[..];
-    let any = |out: &[F]| out == &decoy_values[..] || out == &true_values[..];
-    // Nine columns lie on the decoy: it is taken at a quorum of nine, and at ten it is not.
-    let (out, bad) = list_decode_columns(&xs, d, &targets, &cols, d + 1, 9, &only_decoy, b"rule").expect("nine columns are a quorum of nine");
-    assert_eq!((&out[..], bad), (&decoy_values[..], (0..12).collect()));
-    assert!(list_decode_columns(&xs, d, &targets, &cols, d + 1, 10, &only_decoy, b"rule").is_none(), "a candidate on nine columns was taken at a quorum of ten");
-    // With both admitted the one on more columns comes first, and it is the only one at ten.
-    for quorum in [9, 10, 12] {
-        let (out, bad) = list_decode_columns(&xs, d, &targets, &cols, d + 1, quorum, &any, b"rule").unwrap();
-        assert_eq!((&out[..], bad), (&true_values[..], (12..21).collect()));
-    }
-    assert!(list_decode_columns(&xs, d, &targets, &cols, d + 1, 13, &any, b"rule").is_none());
-}
-
-/// The schedule the proof lane found by reading (`report-isa-mpc-sync.md`, gap 3, finding 1):
-/// every honest validator votes, and the `f` corrupt ones, who have seen the honest votes, put
-/// theirs on polynomials with the right slot values that pass through `f - 1` honest votes, so
-/// that `2f - 1` votes lie on a valid key's blocks that are not the blocks fixed at generation.
-/// If such a candidate came first in a list and were taken, the release would count `2f - 1`
-/// agreeing votes and end `Uncorrectable` with every honest vote present.
-///
-/// It does not come first, and now it could not be taken if it did. The other polynomial
-/// differs from the true one by `Z * Z_S * c` in each block (`Z` vanishing on the slots, `Z_S`
-/// on the `f - 1` honest points, a constant `c` per block: the degree is used up). In the one
-/// combination that is list decoded, the two therefore differ at every other honest point or
-/// at none, so the candidate has `2f - 1 < 2f + 1` agreeing votes and is not in the list, or
-/// (one draw in 3,329) is the true candidate. A second kind of vote does get a candidate into
-/// the list beside the true one, on `2f + 1` votes: polynomials through `f + 1` honest votes.
-/// Its slot values are wrong, so the selector refuses it. Both are run here, 300 releases each
-/// at `n = 31` with fresh votes, and once at `n = 100`: every one releases the key and names
-/// exactly the corrupt voters.
-#[test]
-fn packed_release_with_every_honest_vote_is_not_stopped_by_votes_on_other_polynomials() {
-    for (n, trials) in [(31usize, 300usize), (100, 4)] {
-        let p = Params::packed(n).unwrap();
-        let f = p.f();
-        assert!(p.stored_width() >= 2);
-        let (ek, shares, _) = synthetic_packed_key(p);
-        let true_dk = p.release(&ek, &shares).expect("all shares release");
-        let slots = slot_points(p.stored_width());
-        let alpha = |v: usize| F((v + 1) as u16);
-        let corrupt: Vec<usize> = (0..f).collect();
-        let vanishing = |points: &[F], x: F| points.iter().fold(F(1), |a, &b| a * (x - b));
-        for trial in 0..trials {
-            // Kind 0: right slots, through f - 1 honest votes. Kind 1: through f + 1 honest votes.
-            for kind in 0..2 {
-                let through: Vec<F> = (0..if kind == 0 { f - 1 } else { f + 1 }).map(|i| alpha(f + (i + trial) % (n - f))).collect();
-                let scale = random(p.blocks());
-                let votes: Vec<Share> = shares
-                    .iter()
-                    .map(|s| {
-                        let v = s.index();
-                        let mut data = s.fields().to_vec();
-                        if corrupt.contains(&v) {
-                            let x = alpha(v);
-                            let shift = vanishing(&through, x) * if kind == 0 { vanishing(&slots, x) } else { F(1) };
-                            data[..p.blocks()].iter_mut().zip(scale.iter()).for_each(|(d, &c)| *d = *d + (c + F(1)) * shift);
-                        }
-                        Share::from_raw(v, data)
-                    })
-                    .collect();
-                let rep = p.release_attributed(&ek, &votes).unwrap_or_else(|e| panic!("n = {n}, trial {trial}, kind {kind}: {e:?} with every honest vote present"));
-                assert_eq!(&rep.dk[..], &true_dk[..]);
-                assert_eq!((rep.bad_validators, rep.agreeing), (corrupt.clone(), n - f), "n = {n}, trial {trial}, kind {kind}");
-            }
-        }
-    }
-}
-
-/// What a release tolerates, exactly, in both modes at `n = 100` and `n = 2000`: with `c`
-/// validators missing and `e` voting wrong (`e <= f`), the key is released if and only if
-/// `c + e <= n - 2f - 1`, which is 33 at `n = 100` and 667 at `n = 2000`. So `f` wrong votes
-/// need every validator at `n = 100` and all but one at `n = 2000`; with nobody wrong, 67 of
-/// 100 and 1,333 of 2,000 votes release. The cases are the two sides of that boundary at its
-/// two ends and in the middle. What is released is the key, and the wrong voters are named.
-#[test]
-fn release_tolerates_exactly_n_minus_2f_minus_1_missing_or_wrong_voters() {
-    for (n, quick) in [(100usize, false), (2000, true)] {
-        let f = (n - 1) / 3;
-        let slack = n - 2 * f - 1;
-        assert_eq!((f, slack), if n == 100 { (33, 33) } else { (666, 667) });
-        for p in [Params::new(n).unwrap(), Params::packed(n).unwrap()] {
-            let packed = p.stored_width() > 1;
-            assert_eq!(p.release_quorum(), n - slack);
-            let (ek, shares, _) = synthetic_packed_key(p);
-            let true_dk = p.release(&ek, &shares[..n - slack]).expect("a quorum of right votes releases");
-            // (missing, wrong): on the boundary, then one more missing.
-            let mut cases = vec![(slack - f, f), (slack, 0), (slack - f / 2, f / 2)];
-            if !quick {
-                cases.extend([(slack - 1, 1), (slack - f + 1, f - 1), (0, 0), (0, f)]);
-            }
-            for (c, e) in cases {
-                // The first `e` validators vote wrong, the next `c` are missing.
-                let wrong: Vec<usize> = (0..e).collect();
-                let votes = |missing: usize| votes_with(&shares, &(e..e + missing).collect::<Vec<_>>(), &wrong);
-                let rep = p.release_attributed(&ek, &votes(c)).unwrap_or_else(|err| panic!("n = {n}, packed {packed}, {c} missing, {e} wrong: {err:?}"));
-                assert_eq!(&rep.dk[..], &true_dk[..]);
-                assert_eq!((rep.bad_validators, rep.agreeing), (wrong.clone(), n - c - e), "n = {n}, packed {packed}, {c} missing, {e} wrong");
-                if c + e == slack {
-                    let want = if n - c - 1 < p.release_quorum() { ReleaseError::Insufficient } else { ReleaseError::Uncorrectable };
-                    assert_eq!(p.release_attributed(&ek, &votes(c + 1)).err(), Some(want), "n = {n}, packed {packed}, {} missing, {e} wrong", c + 1);
-                }
-            }
-        }
-    }
-}
-
-/// Wrong votes that hide together. A wrong column is hidden in a draw if the weights are
-/// orthogonal to its error. If the corrupt voters choose their errors as multiples of one
-/// vector, one such draw (probability `1/3329`) hides all of them at once: the true
-/// candidate's agreeing set is then every vote, the `f` wrong ones are beyond its unique
-/// radius, and the candidate does not decode. Found by the proof lane; the bound of the packed
-/// report (a product over the hidden columns) does not hold against chosen votes.
-///
-/// What saves the release is a fresh draw, and each multiplicity has its own eight
-/// (`DRAWS_PER_STAGE`): with seven such draws handed to the decoder at every multiplicity it
-/// still returns the key and names the wrong voters, and with eight it fails.
-#[test]
-fn wrong_votes_that_hide_together_cost_a_draw_and_each_multiplicity_has_eight() {
-    use crate::release::{DRAWS_PER_STAGE, MAX_MULTIPLICITY, list_decode_columns_drawing};
-    let p = Params::packed(31).unwrap();
-    let (n, f, d) = (p.n(), p.f(), p.degree());
-    let (ek, shares, s_hat) = synthetic_packed_key(p);
-    let rows = p.blocks();
-    // One error vector over the block rows, scaled per voter.
-    let delta = random(rows).to_vec();
-    let cols_owned: Vec<Vec<F>> = shares.iter().map(|s| s.fields()[..rows].iter().zip(&delta).map(|(&v, &e)| if s.index() < f { v + F(s.index() as u16 + 1) * e } else { v }).collect()).collect();
-    let cols: Vec<&[F]> = cols_owned.iter().map(|c| &c[..]).collect();
-    let xs = parties(n);
-    let slots = slot_points(p.stored_width());
-    let valid = |out: &[F]| validate_short_s_and_e(&ek, &mut out.to_vec()).is_ok();
-    // Weights orthogonal to the error vector: random but for one coordinate.
-    let pivot = delta.iter().position(|e| e.0 != 0).unwrap();
-    let hiding = || {
-        let mut w = random(rows).to_vec();
-        w[pivot] = F(0);
-        w[pivot] = F(0) - dot(&w, &delta) * delta[pivot].inv();
-        assert_eq!(dot(&w, &delta), F(0));
-        w
-    };
-    for (bad_draws, released) in [(DRAWS_PER_STAGE - 1, true), (DRAWS_PER_STAGE, false)] {
-        // At every multiplicity the first `bad_draws` draws hide the wrong votes.
-        let mut seen = 0;
-        let mut draw = || {
-            seen += 1;
-            if (seen - 1) % DRAWS_PER_STAGE < bad_draws { hiding() } else { random(rows).to_vec() }
-        };
-        let got = list_decode_columns_drawing(&xs, d, &slots, &cols, 2 * f + 1, 2 * f + 1, &valid, &ek, &mut draw);
-        assert!(seen <= DRAWS_PER_STAGE * MAX_MULTIPLICITY);
-        match got {
-            Some((out, bad)) => {
-                assert!(released, "decoded although every draw of a multiplicity hid the wrong votes");
-                assert_eq!((&out[..], bad), (&s_hat[..], (0..f).collect()));
-            }
-            None => assert!(!released, "seven hiding draws at a multiplicity left no draw to decode with"),
-        }
-    }
-}
-
 /// The challenge of the last fold of the square check must not be a point of the real pairs:
 /// there, and only there, the random pair that blinds the three openings has weight zero.
 #[test]
@@ -1803,79 +1449,3 @@ fn the_random_pair_of_the_square_check_has_weight_zero_exactly_at_the_points_of_
     let _ = AbortReason::ExposingChallenge;
 }
 
-/// Hidden wrong votes that decode to rows of their own (found by the proof lane on the
-/// decoder's loop). The corrupt voters add `delta_q * g(x)` to block row `q`, with `g` of the
-/// stored degree vanishing at as many honest points: their votes lie, row by row, on `T + delta g`,
-/// which also passes through those honest votes. In a draw whose weights are orthogonal to
-/// `delta` (one in 3,329) all of them hide: the true candidate's agreeing set is every vote, and
-/// its nearest codeword is not the key but `T + delta g`, 27 votes away at `n = 100` against a
-/// radius of 29. That decodes, 73 votes lie on it, and its key is not valid. A decoder that
-/// draws again only when a candidate did not decode ends there with every honest vote present.
-///
-/// Here every draw hides the wrong votes but one: the second draw at the multiplicity that
-/// reaches the 67 right votes. Each hiding pass takes nothing and is repeated, eight times at
-/// the multiplicities before; the one clear draw has both candidates in its list, the other
-/// polynomial first (73 votes against 67), which is passed over. The key comes back and the 33
-/// are named. With clear draws throughout, the other polynomial is in every list and is
-/// refused without a new draw (all 73 votes of its agreeing set lie on it, so nothing is
-/// hidden there): one draw at each multiplicity.
-#[test]
-fn hidden_wrong_votes_that_decode_to_another_polynomial_are_drawn_again() {
-    use crate::release::{DRAWS_PER_STAGE, list_decode_columns_drawing};
-    let p = Params::packed(100).unwrap();
-    let (n, f, d, rows) = (p.n(), p.f(), p.degree(), p.blocks());
-    assert_eq!((f, d, p.stored_width()), (33, 40, 8));
-    let (ek, shares, s_hat) = synthetic_packed_key(p);
-    let xs = parties(n);
-    // g vanishes at the d honest points after the corrupt ones; delta is any nonzero vector.
-    let g = |x: F| xs[f..f + d].iter().fold(F(1), |a, &root| a * (x - root));
-    let delta = random(rows).to_vec();
-    let votes: Vec<Share> = shares
-        .iter()
-        .map(|s| {
-            let mut data = s.fields().to_vec();
-            if s.index() < f {
-                let shift = g(xs[s.index()]);
-                data[..rows].iter_mut().zip(&delta).for_each(|(v, &e)| *v = *v + e * shift);
-            }
-            Share::from_raw(s.index(), data)
-        })
-        .collect();
-    let cols: Vec<&[F]> = votes.iter().map(|v| &v.fields()[..rows]).collect();
-    let slots = slot_points(p.stored_width());
-    let valid = |out: &[F]| validate_short_s_and_e(&ek, &mut out.to_vec()).is_ok();
-    // The unique decoding of all votes is the other polynomial, on 73 of them, and not a key.
-    let (other, off) = crate::release::decode_columns(&xs, d + 1, &slots, &cols, &ek).unwrap();
-    assert!(off.len() == n - f - d && off.iter().all(|&i| i >= f + d) && !valid(&other));
-    // The multiplicities the decoder goes through until one reaches the right votes.
-    let (mut reached, mut stages) = (n + 1, 0);
-    for s in 1..=crate::release::MAX_MULTIPLICITY {
-        if let Some(a) = crate::gs::smallest_agreement(n, d, 2 * f + 1, s).filter(|a| *a < reached) {
-            (reached, stages) = (a, stages + 1);
-            if a <= n - f {
-                break;
-            }
-        }
-    }
-    assert!(reached == n - f && stages >= 2, "{stages} multiplicities down to an agreement of {reached}");
-    let pivot = delta.iter().position(|e| e.0 != 0).unwrap();
-    let clear_draw = DRAWS_PER_STAGE * (stages - 1) + 2;
-    for hiding in [true, false] {
-        let mut seen = 0;
-        let mut draw = || {
-            seen += 1;
-            let mut w = random(rows).to_vec();
-            if hiding && seen != clear_draw {
-                w[pivot] = F(0);
-                w[pivot] = F(0) - dot(&w, &delta) * delta[pivot].inv();
-            }
-            w
-        };
-        let (out, bad) = list_decode_columns_drawing(&xs, d, &slots, &cols, 2 * f + 1, 2 * f + 1, &valid, &ek, &mut draw).expect("a pass that lost the true candidate was not repeated");
-        assert_eq!((&out[..], bad), (&s_hat[..], (0..f).collect()));
-        assert_eq!(seen, if hiding { clear_draw } else { stages }, "hiding draws: {hiding}");
-    }
-    // And the release itself, with its own draws.
-    let rep = p.release_attributed(&ek, &votes).unwrap();
-    assert_eq!((rep.bad_validators, rep.agreeing), ((0..f).collect(), n - f));
-}

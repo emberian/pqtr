@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Mutation runs for the rules of 2026-12-22 (release count, silence against wrong posts, fault
-records, the bench of the opening, the claim guard, salted leaves, closed rounds, the bounds
-on what a party stores and computes, finality of rounds, the acceptance rule of the packed
-release, and the quorum of the opening).
+"""Mutation runs for the rules of 2026-12-22 (silence against wrong posts, fault records, the
+bench of the opening, the claim guard, salted leaves, closed rounds, the bounds on what a party
+stores and computes, finality of rounds, the quorum of the opening, the square check's blind,
+and the anchors and the anchored release).
 
 Each mutant is one exact replacement in one source file. The runner applies it, runs the lib
 tests of the crate, records which tests fail, and puts the file back. A mutant that fails no
@@ -12,6 +12,11 @@ Run from the repository root, in a private copy of the tree (the sources are edi
 
     python3 crates/pqtr-mpc/research/mutations.py            # all
     python3 crates/pqtr-mpc/research/mutations.py M05 M29    # some
+    python3 crates/pqtr-mpc/research/mutations.py --filter tests_anchor --filter evidence A01 A02
+
+`--filter` (repeatable) restricts the tests run to those whose names contain one of the given
+strings: name the tests that exercise the check, which is all a mutant needs, rather than the
+whole suite.
 
 Add a mutant here with every new check.
 """
@@ -24,9 +29,6 @@ CMD = ["cargo", "test", "--release", "-p", "pqtr-mpc", "--lib"]
 
 # (id, what breaks, file, old, new)
 MUTANTS = [
-    ("M01", "release: no quorum on the agreeing votes", "release.rs",
-     "        if agreeing < self.release_quorum() {\n            return Err(ReleaseError::Uncorrectable);",
-     "        if agreeing < 1 {\n            return Err(ReleaseError::Uncorrectable);"),
     ("M02", "coin: a missing commitment or reveal is filed as a wrong post", "protocol.rs",
      "        if wrong { self.wrong.insert(p) } else { self.missing.insert(p) };",
      "        if wrong || true { self.wrong.insert(p) } else { self.missing.insert(p) };"),
@@ -52,11 +54,11 @@ MUTANTS = [
      "            _ if chain.posted(Round::Dispute, p) => {\n                res.blamed.insert(p);",
      "            _ if chain.posted(Round::Dispute, p) => {\n                res.silent.insert(p);"),
     ("M10", "dispute: a missing chain post is a wrong post", "protocol.rs",
-     "                Some(found) if found == post => {}\n                _ if chain.posted(*round, p) => {",
-     "                Some(found) if found == post => {}\n                _ if true => {"),
+     "                Some(found) if plan.replayable(*round, p, found) == plan.replayable(*round, p, post) => {}\n                _ if chain.posted(*round, p) => {",
+     "                Some(found) if plan.replayable(*round, p, found) == plan.replayable(*round, p, post) => {}\n                _ if true => {"),
     ("M11", "dispute: a chain post that differs from the replay is an omission", "protocol.rs",
-     "                Some(found) if found == post => {}\n                _ if chain.posted(*round, p) => {",
-     "                Some(found) if found == post => {}\n                _ if false => {"),
+     "                Some(found) if plan.replayable(*round, p, found) == plan.replayable(*round, p, post) => {}\n                _ if chain.posted(*round, p) => {",
+     "                Some(found) if plan.replayable(*round, p, found) == plan.replayable(*round, p, post) => {}\n                _ if false => {"),
     ("M12", "dispute: a recipient that neither complained nor presents is not excluded", "protocol.rs",
      "                None if plan.expects(*round, p, *to) => {\n                    res.silent.insert(*to);",
      "                None if plan.expects(*round, p, *to) => {"),
@@ -153,9 +155,6 @@ MUTANTS = [
     ("M43", "a malformed post is not marked when it is put on the chain", "protocol.rs",
      "                if !post.body.well_formed() {\n                    self.malformed.insert(self.posts.len());",
      "                if false {\n                    self.malformed.insert(self.posts.len());"),
-    ("M35", "release: 2f agreeing votes are enough", "lib.rs",
-     "    pub fn release_quorum(self) -> usize {\n        2 * self.f + 1\n    }",
-     "    pub fn release_quorum(self) -> usize {\n        2 * self.f\n    }"),
     # Finality, the acceptance rule of the packed release, the quorum of the opening (lane mpc-code3).
     ("M45", "a party acts for a round on a chain in which an earlier round is not final", "protocol.rs",
      "        if !plan.final_before(chain, round) {\n            return Outgoing::default();\n        }\n",
@@ -175,9 +174,6 @@ MUTANTS = [
     ("M50", "a step does not close the point-to-point rounds it reads", "protocol.rs",
      "            self.closed.extend(before.into_iter().filter(|r| r.is_p2p()));",
      "            let _ = before;"),
-    ("M51", "release: a candidate of the list decoder is taken on fewer than 2f + 1 votes", "release.rs",
-     "Some((out, good)) if good.len() >= quorum && accept(&out) =>",
-     "Some((out, good)) if accept(&out) =>"),
     ("M52", "opening: a benched member's opening on the chain does not count", "packed.rs",
      "ready > self.t && ready + self.chain_opened(plan, chain).len() >= self.opening_quorum()",
      "ready > self.t && ready >= self.opening_quorum()"),
@@ -199,18 +195,6 @@ MUTANTS = [
     ("M58", "opening: a benched member posts its opening a second time in the fallback", "packed.rs",
      "        Round::ChainOpen if pk.benched.contains(&me) && chain.posted(Round::OSend, party.me) => {}\n",
      ""),
-    ("M60", "release: only the first multiplicity of the list decoder draws again", "release.rs",
-     "        reached = min_agree;\n        let mut draws = 0;\n        loop {",
-     "        reached = min_agree;\n        let mut draws = if s > 1 { DRAWS_PER_STAGE } else { 0 };\n        loop {"),
-    ("M62", "release: one draw of weights per multiplicity", "release.rs",
-     "            if !passed_over || draws >= DRAWS_PER_STAGE {",
-     "            if !passed_over || draws >= 1 {"),
-    ("M63", "release: a pass is repeated only if a candidate did not decode, not if one decoded to other rows", "release.rs",
-     "                    _ => passed_over = true,",
-     "                    None => passed_over = true,\n                    Some(_) => {}"),
-    ("M64", "release: a refused candidate that hides nothing costs a new draw", "release.rs",
-     "                    Some((_, good)) if good.len() == agree.len() => {}\n",
-     ""),
     ("M61", "square check: only the first real point counts as an exposing challenge", "packed.rs",
      "    (1..total).any(|i| r == Ext::from_base(F(i as u16)))",
      "    (1..2).any(|i| r == Ext::from_base(F(i as u16)))"),
@@ -223,11 +207,47 @@ MUTANTS = [
     ("M66", "square check: the assembled blind is not zero at 0 (its first power is x^0)", "protocol.rs",
      "        let mut pow = x;\n        let mut acc = Ext::ZERO;\n        for b in self.rows[0][range]",
      "        let mut pow = F(1);\n        let mut acc = Ext::ZERO;\n        for b in self.rows[0][range]"),
+    # Anchors and the anchored release (lane routef).
+    ("A01", "anchor: a vote is valid without its fingerprint", "anchor.rs",
+     "    let ok = opening.path.verify(root, header.keys, leaf) && fingerprint(&rho(&header.coin, header.key as usize, anchored.len()), &anchored, opening.mask) == fp;",
+     "    let ok = opening.path.verify(root, header.keys, leaf);"),
+    ("A02", "anchor: a vote is valid without opening its leaf", "anchor.rs",
+     "    let ok = opening.path.verify(root, header.keys, leaf) && fingerprint(&rho(&header.coin, header.key as usize, anchored.len()), &anchored, opening.mask) == fp;",
+     "    let ok = fingerprint(&rho(&header.coin, header.key as usize, anchored.len()), &anchored, opening.mask) == fp;"),
+    ("A03", "unpacked engine: the fingerprints of a key are not checked", "protocol.rs",
+     "            if ext_degree_and_value(&xs, &ys, a.degree).is_none() {\n                return Err(CheckFailure::Anchor { key: b });",
+     "            if false && ext_degree_and_value(&xs, &ys, a.degree).is_none() {\n                return Err(CheckFailure::Anchor { key: b });"),
+    ("A04", "packed engine: the fingerprints of a key are not checked", "packed.rs",
+     "        if open(10 + key, pk.ds, 0).is_none() {",
+     "        if false && open(10 + key, pk.ds, 0).is_none() {"),
+    ("A05", "refresh: wrong fingerprints that decoding finds are not named", "protocol.rs",
+     "            wrong.extend(bad.into_iter().map(|i| com.members[i]));",
+     "            let _ = bad;"),
+    ("A06", "refresh: fingerprints of a stored degree above f are decoded and their authors named", "protocol.rs",
+     "            if a.degree > com.degree {\n                return Err(());",
+     "            if false {\n                return Err(());"),
+    ("A07", "release: degree valid votes are enough", "release.rs",
+     "        if valid.len() < k {\n            return Err(ReleaseError::Insufficient);",
+     "        if valid.len() + 1 < k {\n            return Err(ReleaseError::Insufficient);"),
+    ("A08", "dispute: a refresh member's anchor posts are compared with a replay that lacks its old shares", "protocol.rs",
+     "        if !(matches!(self.kind, Kind::Refresh) && self.anchors(p)) {",
+     "        if true {"),
+    ("A09", "evidence: an anchor entry is taken without its path to the pool's anchor root", "bft.rs",
+     "        if !KeyPool::verify_anchor(anchor_root, self.pool_count, slot, &self.anchor.record_digest(), &self.anchor_path) || !self.anchor.belongs() || self.anchor.validator != self.accused.seat as usize {",
+     "        if !self.anchor.belongs() || self.anchor.validator != self.accused.seat as usize {"),
+    ("A10", "evidence: a vote is judged against another validator's entry", "bft.rs",
+     "        if !KeyPool::verify_anchor(anchor_root, self.pool_count, slot, &self.anchor.record_digest(), &self.anchor_path) || !self.anchor.belongs() || self.anchor.validator != self.accused.seat as usize {",
+     "        if !KeyPool::verify_anchor(anchor_root, self.pool_count, slot, &self.anchor.record_digest(), &self.anchor_path) || !self.anchor.belongs() {"),
+    ("A11", "reshare: the new shares are anchored without the offset W", "protocol.rs",
+     "header: crate::anchor::AnchorHeader { session: self.session, coin, key: b as u32, keys: a.keys as u32, n: a.n as u32, offset: offsets.get(b).cloned().unwrap_or_default() },",
+     "header: crate::anchor::AnchorHeader { session: self.session, coin, key: b as u32, keys: a.keys as u32, n: a.n as u32, offset: Vec::new() },"),
+    ("A12", "pool: a member whose anchor record is void keeps a share", "pool.rs",
+     "                .filter(|(p, _)| anchor.records.get(index_of(**p)).is_some_and(Option::is_some))\n",
+     ""),
 ]
 
-
-def run_tests():
-    out = subprocess.run(CMD, capture_output=True, text=True)
+def run_tests(filters=()):
+    out = subprocess.run(CMD + (["--", *filters] if filters else []), capture_output=True, text=True)
     text = out.stdout + out.stderr
     failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", text, re.M)))
     passed = re.search(r"test result: \w+\. (\d+) passed; (\d+) failed", text)
@@ -236,8 +256,10 @@ def run_tests():
 
 
 def main():
-    wanted = set(sys.argv[1:])
-    built, failed, summary = run_tests()
+    args = sys.argv[1:]
+    filters = [args[i + 1] for i, a in enumerate(args) if a == "--filter"]
+    wanted = {a for i, a in enumerate(args) if a != "--filter" and (i == 0 or args[i - 1] != "--filter")}
+    built, failed, summary = run_tests(filters)
     print(f"baseline: {summary}", flush=True)
     if not built or failed:
         sys.exit("the unmutated suite does not pass")
@@ -252,7 +274,7 @@ def main():
             sys.exit(f"{ident}: the text to replace occurs {source.count(old)} times in {name}")
         open(path, "w").write(source.replace(old, new))
         try:
-            built, failed, summary = run_tests()
+            built, failed, summary = run_tests(filters)
         finally:
             open(path, "w").write(source)
         if not built:

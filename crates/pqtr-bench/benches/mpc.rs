@@ -161,12 +161,12 @@ fn protocol(c: &mut C) {
         let p = Params::new(n).unwrap();
         let key = p.generate([7; 32]);
         g.bench_function(format!("release/n{n}/all-votes"), |b| {
-            b.iter(|| p.release(black_box(&key.ek), &key.shares).unwrap())
+            b.iter(|| p.release(black_box(&key.ek), &key.anchor, &key.shares).unwrap())
         });
-        // The fewest votes that release: 2f + 1, which is what fixes z.
-        g.bench_function(format!("release/n{n}/quorum-votes"), |b| {
+        // The fewest valid votes that release: degree + 1, each checked against its anchor.
+        g.bench_function(format!("release/n{n}/fewest-votes"), |b| {
             b.iter(|| {
-                p.release(black_box(&key.ek), &key.shares[..p.release_quorum()])
+                p.release(black_box(&key.ek), &key.anchor, &key.shares[..p.threshold()])
                     .unwrap()
             })
         });

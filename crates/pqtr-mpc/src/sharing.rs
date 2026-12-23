@@ -4,6 +4,7 @@ use crate::{
     ext::{EXT_DEG, Ext},
     field::{Buffer, F, Q, zeros},
 };
+use std::collections::BTreeSet;
 use zeroize::Zeroizing;
 
 /// Slot points of a packed sharing of width `w`: `0, q - 1, q - 2, ...`. They differ from the
@@ -284,6 +285,71 @@ pub fn rs_decode_row_f(xs: &[F], k: usize, targets: &[F], row: &[F]) -> Option<(
         } else if v != good_ys[k + i - targets.len()] {
             return None;
         }
+    }
+    Some((out, bad))
+}
+
+/// Robustly decode `rows` codewords of degree `< k` whose columns are `cols[i]` at point `xs[i]`,
+/// within the unique decoding radius. Returns, row by row, the values at `targets`, and the
+/// indices of disagreeing columns. Joint error location over a random `GF(3329^13)` combination
+/// (weights hashed from `context` and all columns), then per-row verification on the agreeing set;
+/// rows that disagree are decoded individually.
+///
+/// The output phase decodes the posts of `t̂` and of `W = X + M` with it ([`crate::protocol`]).
+/// What it decodes may be secret in other uses, so it is returned in a buffer that is wiped when
+/// dropped, and so is every intermediate copy of it here.
+pub fn decode_columns(xs: &[F], k: usize, targets: &[F], cols: &[&[F]], context: &[u8]) -> Option<(Buffer, BTreeSet<usize>)> {
+    let rows = cols.first()?.len();
+    if xs.len() < k || cols.iter().any(|c| c.len() != rows) {
+        return None;
+    }
+    let nt = targets.len();
+    let mut transcript = Vec::with_capacity(cols.len() * rows * 2);
+    for c in cols {
+        for v in c.iter() {
+            transcript.extend_from_slice(&v.0.to_le_bytes());
+        }
+    }
+    let weights = Ext::sample_shake(b"pqtr/mpc/v2/joint-rs", &[context, &transcript], rows);
+    let combined: Vec<Ext> = cols
+        .iter()
+        .map(|c| c.iter().zip(&weights).fold(Ext::ZERO, |acc, (&v, w)| acc + w.scale(v)))
+        .collect();
+    let located: BTreeSet<usize> = rs_locate_errors_ext(xs, k, &combined).unwrap_or_default().into_iter().collect();
+    let good: Vec<usize> = (0..xs.len()).filter(|i| !located.contains(i)).collect();
+    // Fast path: the agreeing set determines every row; then a column is bad iff it disagrees anywhere.
+    if good.len() >= k {
+        let basis: Vec<F> = good[..k].iter().map(|&i| xs[i]).collect();
+        let mut all = targets.to_vec();
+        all.extend_from_slice(xs);
+        let m = interpolate(&basis, &all);
+        let mut out = zeros(rows * nt);
+        let mut bad = BTreeSet::new();
+        let mut by = vec![F(0); k];
+        for r in 0..rows {
+            by.iter_mut().zip(&good).for_each(|(v, &i)| *v = cols[i][r]);
+            for (j, c) in m.chunks_exact(k).enumerate() {
+                let v = dot(c, &by);
+                if j < nt {
+                    out[r * nt + j] = v;
+                } else if v != cols[j - nt][r] {
+                    bad.insert(j - nt);
+                }
+            }
+        }
+        if bad.iter().all(|i| located.contains(i)) && 2 * bad.len() + k <= xs.len() {
+            return Some((out, bad));
+        }
+    }
+    // Slow path: decode every row on its own (unique radius) and take the union of disagreements.
+    let mut out = Zeroizing::new(Vec::with_capacity(rows * nt));
+    let mut bad = BTreeSet::new();
+    for r in 0..rows {
+        let ys: Vec<F> = cols.iter().map(|c| c[r]).collect();
+        let (vals, b) = rs_decode_row_f(xs, k, targets, &ys)?;
+        let vals = Zeroizing::new(vals);
+        out.extend_from_slice(&vals);
+        bad.extend(b);
     }
     Some((out, bad))
 }

@@ -27,7 +27,7 @@ The tests, by the crate they run:
 
 | Crate | Test files |
 |---|---|
-| `pqtr-mpc` | `gf3329`, `shamir`, `decode`, `release_rule`, `keybits_roots`, `keybits_session`, `keybits_z`; part of `coupling_cert` |
+| `pqtr-mpc` | `gf3329`, `shamir`, `decode`, `keybits_roots`, `keybits_session`, `keybits_z`; part of `coupling_cert` (the anchored release is not bound yet) |
 | `pqtr-tske` | `tendermint`, `coupling_release`, `coupling_cert`, `tske_field`, `tske_signs`, `tske_share` |
 | `pqtr-sched` | `consa_field`, `consa_sharing`, `consa_tickets` |
 | `pqtr-c1` | `c1_decomp`, `c1_quorum` |

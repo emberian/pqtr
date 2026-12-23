@@ -1,12 +1,19 @@
 //! Ahead-of-time slot key pools, Merkle registry commitments, sibling-outcome erasure, proactive
 //! refresh (`+ [0]_f`), and cross-committee resharing (`S_1 -> S_2`), all run on the
 //! message-passing engine of [`crate::protocol`].
+//!
+//! Every stored share is anchored ([`crate::anchor`]) by the session that made it, and every
+//! session that makes shares anchors them anew: generation, each refresh, a reshare. The pool
+//! keeps, per slot, the anchor of its key, and commits to all of them under an anchor root
+//! ([`KeyPool::anchor_root`]) that changes with every refresh; the pool root over `(slot, ek)`
+//! does not.
 use crate::{
     GenError, Params, RunReport, run_with_elimination,
     faults::{FaultStore, MemoryFaults},
+    anchor::{KeyAnchor, Opening},
     beacon::{BeaconValue, derive_rho},
     field::F,
-    protocol::{Adversary, BLIND, Committee, Kind, OutputInput, OutputValue, Pid, Pki, Plan, Target, TypeSpec},
+    protocol::{Adversary, AnchorPlan, BLIND, Committee, Kind, OutputInput, OutputValue, Pid, Pki, Plan, Target, TypeSpec},
     release::Share,
 };
 use pqtr_core::{
@@ -33,11 +40,20 @@ struct StoredSlotKey {
     ek: [u8; 1184],
     /// `Some(shares)` while live; `None` once finalized or erased as an unchosen sibling outcome.
     shares: Option<Vec<Share>>,
+    /// What each share of the key is checked against at release.
+    anchor: KeyAnchor,
+}
+
+/// The leaf of slot `slot`'s anchor in the pool's anchor tree.
+pub fn anchor_leaf(slot: Slot, anchor_digest: &Hash) -> Hash {
+    merkle::leaf(&[b"pqtr/mpc/v2/pool-anchor".as_slice(), &slot.encode(), anchor_digest].concat())
 }
 
 pub struct KeyPool {
     params: Params,
     tree: Tree,
+    /// Over the anchors of the slots, in the order of the entries' leaves.
+    anchors: Tree,
     entries: BTreeMap<Slot, StoredSlotKey>,
     finalized_slots: BTreeSet<Slot>,
     erased_siblings: BTreeSet<Slot>,
@@ -67,10 +83,11 @@ impl KeyPool {
         let mut entries = BTreeMap::new();
         for (idx, (&slot, gk)) in slot_list.iter().zip(out.keys).enumerate() {
             leaves.push(PoolPublicEntry { slot, ek: gk.ek }.leaf_hash());
-            entries.insert(slot, StoredSlotKey { leaf_index: idx as u32, ek: gk.ek, shares: Some(gk.shares) });
+            entries.insert(slot, StoredSlotKey { leaf_index: idx as u32, ek: gk.ek, shares: Some(gk.shares), anchor: gk.anchor });
         }
         Ok(Self {
             params,
+            anchors: Self::anchor_tree(&entries),
             tree: Tree::new(leaves).expect("non-empty slot list"),
             entries,
             finalized_slots: BTreeSet::new(),
@@ -86,6 +103,34 @@ impl KeyPool {
 
     pub fn root(&self) -> Hash {
         self.tree.root()
+    }
+
+    fn anchor_tree(entries: &BTreeMap<Slot, StoredSlotKey>) -> Tree {
+        let mut leaves: Vec<(u32, Hash)> = entries.iter().map(|(&slot, e)| (e.leaf_index, anchor_leaf(slot, &e.anchor.digest()))).collect();
+        leaves.sort_unstable_by_key(|&(i, _)| i);
+        Tree::new(leaves.into_iter().map(|(_, h)| h).collect()).expect("non-empty slot list")
+    }
+
+    /// The root over every slot's anchor: what a vote is judged against, with the pool root. It
+    /// changes with every refresh and reshare, which anchor the shares anew.
+    pub fn anchor_root(&self) -> Hash {
+        self.anchors.root()
+    }
+
+    /// The anchor of `slot`'s key, which makes each share of it checkable by itself.
+    pub fn anchor(&self, slot: Slot) -> Option<&KeyAnchor> {
+        Some(&self.entries.get(&slot)?.anchor)
+    }
+
+    /// The path of `slot`'s anchor under [`KeyPool::anchor_root`], and the number of leaves.
+    pub fn anchor_proof(&self, slot: Slot) -> Option<(Path, u32)> {
+        let e = self.entries.get(&slot)?;
+        Some((self.anchors.path(e.leaf_index)?, self.entries.len() as u32))
+    }
+
+    /// Is `anchor_digest` the digest of `slot`'s anchor under `anchor_root`?
+    pub fn verify_anchor(anchor_root: &Hash, count: u32, slot: Slot, anchor_digest: &Hash, path: &Path) -> bool {
+        path.verify(anchor_root, count, anchor_leaf(slot, anchor_digest))
     }
 
     pub fn len(&self) -> usize {
@@ -217,26 +262,35 @@ impl KeyPool {
             let types = vec![
                 TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree, zero: true, slots }], rows: BLIND + rows },
                 TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: true, slots: 1 }], rows: BLIND + z_rows },
+                // The mask sharings of the new anchors: uniform of the stored degree.
+                TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree, zero: false, slots: 1 }], rows: BLIND + BLIND * live.len() },
             ];
-            Plan::new(session, Kind::Refresh, vec![com], types, relay.clone(), points.clone())
+            let anchor = AnchorPlan { committee: 0, family: 2, first: BLIND, keys: live.len(), share_len: self.params.share_len(), blocks: self.params.blocks(), degree, base: 0, n };
+            Plan::new(session, Kind::Refresh, vec![com], types, relay.clone(), points.clone()).with_anchor(anchor)
         }, || crate::protocol::OutputInput::Stored(&stored))?;
         report.traffic.keys = live.len();
-        let OutputValue::Shares(new_rows) = value else { unreachable!() };
-        self.install(&live, &new_rows, |p| p);
+        let OutputValue::Shares { rows: new_rows, openings, anchors } = value else { unreachable!() };
+        self.install(&live, &new_rows, &openings, anchors, |p| p);
         Ok(report)
     }
 
-    fn install(&mut self, live: &[Slot], rows: &BTreeMap<Pid, Vec<F>>, index_of: impl Fn(Pid) -> usize) {
-        // The layout of `stored_rows`.
+    /// Install new shares of the live slots (in the layout of `stored_rows`), the openings of
+    /// their anchors (per holder, per key) and the anchors, and commit to the anchors anew. A
+    /// holder without an anchor record (a refresh found its fingerprints wrong) keeps no share.
+    fn install(&mut self, live: &[Slot], rows: &BTreeMap<Pid, Vec<F>>, openings: &BTreeMap<Pid, Vec<Opening>>, anchors: Vec<KeyAnchor>, index_of: impl Fn(Pid) -> usize) {
         let (blocks, z) = (self.params.blocks(), crate::release::Z_ELEMS);
         let z_base = live.len() * blocks;
-        for (k, slot) in live.iter().enumerate() {
+        for ((k, slot), anchor) in live.iter().enumerate().zip(anchors) {
             let shares = rows
                 .iter()
-                .map(|(&p, v)| Share::from_raw(index_of(p), [&v[k * blocks..(k + 1) * blocks], &v[z_base + k * z..z_base + (k + 1) * z]].concat()))
+                .filter(|(p, _)| anchor.records.get(index_of(**p)).is_some_and(Option::is_some))
+                .map(|(&p, v)| Share::new(index_of(p), [&v[k * blocks..(k + 1) * blocks], &v[z_base + k * z..z_base + (k + 1) * z]].concat(), openings[&p][k].clone()))
                 .collect();
-            self.entries.get_mut(slot).expect("live").shares = Some(shares);
+            let e = self.entries.get_mut(slot).expect("live");
+            e.shares = Some(shares);
+            e.anchor = anchor;
         }
+        self.anchors = Self::anchor_tree(&self.entries);
     }
 
     /// Cross-committee resharing to `new_params` (`n_2` validators). Old holders are participants
@@ -267,7 +321,7 @@ impl KeyPool {
         let mut points: BTreeMap<Pid, F> = (0..n1).map(|p| (p, F((p + 1) as u16))).collect();
         points.extend((0..n2).map(|j| (n1 + j, F((j + 1) as u16))));
         let (value, mut report) = if live.is_empty() {
-            (OutputValue::Shares(BTreeMap::new()), RunReport::default())
+            (OutputValue::Shares { rows: BTreeMap::new(), openings: BTreeMap::new(), anchors: Vec::new() }, RunReport::default())
         } else {
             // Two committees in one roster: the record of this run is its own, not either committee's.
             run_with_elimination(&[bound_old, f2], &[old.clone(), new.clone()], &pki, adv, &mut MemoryFaults::default(), |attempt, active, bounds, relay| {
@@ -276,28 +330,35 @@ impl KeyPool {
                     Committee { members: active[0].clone(), degree: f1, corrupt_bound: bounds[0] },
                     Committee { members: active[1].clone(), degree: f2, corrupt_bound: bounds[1] },
                 ];
-                let types = vec![TypeSpec {
-                    dealers: 1,
-                    targets: vec![
-                        Target { committee: 0, degree: f1, zero: false, slots: 1 },
-                        Target { committee: 1, degree: f2, zero: false, slots: 1 },
-                    ],
-                    rows: BLIND + rows,
-                }];
-                Plan::new(session, Kind::Reshare, coms, types, relay.clone(), points.clone())
+                let types = vec![
+                    TypeSpec {
+                        dealers: 1,
+                        targets: vec![
+                            Target { committee: 0, degree: f1, zero: false, slots: 1 },
+                            Target { committee: 1, degree: f2, zero: false, slots: 1 },
+                        ],
+                        rows: BLIND + rows,
+                    },
+                    // The mask sharings of the new committee's anchors.
+                    TypeSpec { dealers: 1, targets: vec![Target { committee: 1, degree: f2, zero: false, slots: 1 }], rows: BLIND + BLIND * live.len() },
+                ];
+                let anchor = AnchorPlan { committee: 1, family: 1, first: BLIND, keys: live.len(), share_len: new_params.share_len(), blocks: new_params.blocks(), degree: f2, base: n1, n: n2 };
+                Plan::new(session, Kind::Reshare, coms, types, relay.clone(), points.clone()).with_anchor(anchor)
             }, || OutputInput::Stored(&stored))?
         };
         report.traffic.keys = live.len();
-        let OutputValue::Shares(new_rows) = value else { unreachable!() };
+        let OutputValue::Shares { rows: new_rows, openings, anchors } = value else { unreachable!() };
         let mut entries = BTreeMap::new();
         let mut by_leaf: Vec<(u32, Hash)> = Vec::with_capacity(self.entries.len());
         for (&slot, e) in &self.entries {
-            entries.insert(slot, StoredSlotKey { leaf_index: e.leaf_index, ek: e.ek, shares: None });
+            // A slot that is not live keeps its old anchor (nobody holds a share of it).
+            entries.insert(slot, StoredSlotKey { leaf_index: e.leaf_index, ek: e.ek, shares: None, anchor: e.anchor.clone() });
             by_leaf.push((e.leaf_index, PoolPublicEntry { slot, ek: e.ek }.leaf_hash()));
         }
         by_leaf.sort_unstable_by_key(|&(i, _)| i);
         let mut pool = Self {
             params: new_params,
+            anchors: Self::anchor_tree(&entries),
             tree: Tree::new(by_leaf.into_iter().map(|(_, h)| h).collect()).expect("non-empty"),
             entries,
             finalized_slots: self.finalized_slots.clone(),
@@ -305,7 +366,7 @@ impl KeyPool {
             generation_report: RunReport::default(),
             sessions: self.sessions + 1,
         };
-        pool.install(&live, &new_rows, |p| p - n1);
+        pool.install(&live, &new_rows, &openings, anchors, |p| p - n1);
         Ok((pool, report))
     }
 }

@@ -16,9 +16,12 @@ opened. That phase does not abort.
 
 What comes out: per key the encapsulation key `ek`, and for each validator a share of the
 NTT-domain secret `ŝ` and of 34 random field elements `r` from which ML-KEM's
-implicit-rejection value `z` is computed at release. A release takes at least `2f + 1` votes that
-lie on the decoded polynomials: with `c` validators missing and `e` voting wrong it succeeds
-exactly when `c + e <= n - 2f - 1` (33 at `n = 100`, 667 at `n = 2000`, in both protocols).
+implicit-rejection value `z` is computed at release. Every share is anchored by the session that
+made it (a salted hash committed before the check coin and a masked fingerprint posted after
+it), so each release vote is checked by itself, and any `degree + 1` valid votes are the key:
+with `c` validators missing and `e` voting wrong a release succeeds exactly when
+`c + e <= n - degree - 1` (66 of 100 and 1,333 of 2,000 unpacked, 59 of 100 and 1,206 of 2,000
+packed). A vote that is not valid is evidence against its signer by itself.
 
 Two generation protocols share one engine:
 
@@ -34,7 +37,8 @@ Source files:
 - `src/protocol.rs`: the engine: rounds, messages under signed Merkle roots, the chain, complaints
   and answers, a party's program, dispute replay, the adversary interface.
 - `src/packed.rs`: the packed protocol.
-- `src/release.rs`: decoding of shares, the check of the key against `ek`, `z`, attribution.
+- `src/anchor.rs`: the anchors of stored shares: leaves, fingerprints, the public record of a key.
+- `src/release.rs`: release votes, their check against the anchors, interpolation, `KeyValid`, `z`.
 - `src/bft.rs`: signed release votes, commit certificates, evidence, and a harness that plays one
   decided round.
 - `src/pool.rs`: a pool of keys by slot, its Merkle registry, erasure of the losing outcomes,
@@ -44,7 +48,7 @@ Source files:
   randomness for the matrix seed `rho`.
 - `src/field.rs`, `src/ext.rs`, `src/ring.rs`: GF(3329), its extension of degree 13, the ML-KEM
   transform and encodings.
-- `src/sharing.rs`, `src/gs.rs`: Shamir sharing, unique decoding, list decoding.
+- `src/sharing.rs`: Shamir sharing, unique decoding (the output phase's decoder of `t̂` and `W`).
 
 ## What it backs
 
@@ -52,7 +56,8 @@ Source files:
   leave, and the release).
 - Reports: `docs/reports/pqtr-mpc-improve.md` (section 12 gives the release rule, silence, fault
   records and message bounds; section 13 finality of rounds, what a release tolerates, and the
-  quorum of the packed opening), `docs/reports/pqtr-mpc-pk.md` (packed protocol),
+  quorum of the packed opening; section 14 the square check under late corruption and the anchored
+  release), `docs/reports/pqtr-mpc-pk.md` (packed protocol),
   `docs/reports/pqtr-mpc-fix.md` (unpacked protocol). Measurements: `docs/MPC_BENCH.md`. A plan
   for a mode whose keys are private against `2f` validators: `docs/mpc-2f-mode.md` (not built).
 - Machine-checked statements, listed with their assumptions in the section "What is proved" of

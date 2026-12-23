@@ -52,10 +52,11 @@ pub(crate) fn adversary<G: FnMut(&AdvCtx<'_>, Pid, Outgoing) -> Outgoing>(corrup
 
 /// The key is a valid stock ML-KEM-768 key pair: release from honest shares only and from all
 /// shares agree, `KeyValid` holds, and libcrux encapsulates and decapsulates.
-pub(crate) fn assert_key_ok(p: Params, ek: &[u8; 1184], shares: &[Share], corrupt: &BTreeSet<Pid>) -> Zeroizing<[u8; 2400]> {
+pub(crate) fn assert_key_ok(p: Params, key: &GeneratedKey, corrupt: &BTreeSet<Pid>) -> Zeroizing<[u8; 2400]> {
+    let (ek, shares) = (&key.ek, &key.shares);
     let honest: Vec<Share> = shares.iter().filter(|s| !corrupt.contains(&s.index())).cloned().collect();
-    let dk = p.release(ek, &honest).expect("honest shares release");
-    let dk_all = p.release(ek, shares).expect("all shares release");
+    let dk = p.release(ek, &key.anchor, &honest).expect("honest shares release");
+    let dk_all = p.release(ek, &key.anchor, shares).expect("all shares release");
     assert_eq!(&dk[..], &dk_all[..]);
     validate_dk_against_ek(ek, &dk).unwrap();
     let pk = kem::MlKem768PublicKey::from(*ek);
@@ -145,14 +146,14 @@ fn honest_keygen_interop_libcrux_and_z_from_shared_randomness() {
         assert_eq!(&key.ek[1152..], rho);
         assert_eq!(key.shares.len(), 7);
         assert!(key.shares.iter().all(|s| s.fields().len() == 768 + Z_ELEMS), "a share is 768 elements of ŝ and 34 of r");
-        let dk = assert_key_ok(p, &key.ek, &key.shares, &BTreeSet::new());
+        let dk = assert_key_ok(p, key, &BTreeSet::new());
         assert_z_is_from_shared_randomness(p, &key.ek, &key.shares, &dk);
         // The same `r` from another set of f + 1 shares: the rows have degree f.
         assert_eq!(shared_r(p, &key.shares), shared_r(p, &key.shares[4..]));
         zs.insert(dk[2368..].to_vec());
-        // Any 2f + 1 shares release; 2f do not, though f + 1 determine the key.
-        assert!(p.release(&key.ek, &key.shares[2..7]).is_ok());
-        assert_eq!(p.release(&key.ek, &key.shares[..4]).err(), Some(ReleaseError::Insufficient));
+        // Any f + 1 valid shares release; f do not.
+        assert!(p.release(&key.ek, &key.anchor, &key.shares[4..7]).is_ok());
+        assert_eq!(p.release(&key.ek, &key.anchor, &key.shares[..2]).err(), Some(ReleaseError::Insufficient));
     }
     assert_eq!(zs.len(), 2, "every key has its own z");
 }
@@ -189,11 +190,6 @@ fn z_from_shared_is_the_integer_of_r_modulo_2_to_256() {
     }
 }
 
-/// What nothing public can check is fixed by `2f + 1` agreeing votes and by nothing less.
-/// `f` wrong votes among all are corrected and named. `f` corrupt voters that see `f` honest votes
-/// and put their own on a polynomial through them, with an `r` of their choice, get no key out:
-/// not with those `2f` votes, and not when one more honest vote makes their polynomial the unique
-/// decoding of the `2f + 1`.
 /// The range test of `KeyValid` on a coefficient of `s` or `e`, for every field element.
 #[test]
 fn a_coefficient_is_small_exactly_in_minus_two_to_two() {
@@ -202,28 +198,31 @@ fn a_coefficient_is_small_exactly_in_minus_two_to_two() {
     }
 }
 
+/// What nothing public can check (the rows of `r` behind `z`) is bound by the anchors, so a
+/// vote with another `r` is not valid and is named by itself. Generated keys, unpacked, at three
+/// sizes: `f` votes wrong in one element of `r` (the shares of `ŝ` right) are named and left out;
+/// `f` corrupt voters that see `f` honest votes and put their own on polynomials through them
+/// with an `r` of their choice (the attack the count rule stopped) cast votes that are not valid,
+/// so with the `f` honest votes there are `f` valid ones, fewer than `f + 1`, and nothing is
+/// released; with one more honest vote the true key is.
 #[test]
-fn release_fixes_z_by_2f_plus_1_agreeing_votes_and_never_releases_a_forged_r() {
+fn a_vote_with_another_r_is_not_valid_and_names_its_voter() {
     for n in [7usize, 10, 13] {
         let p = Params::new(n).unwrap();
         let f = p.f();
         let key = p.generate_keys(&[random32()], &mut Honest).unwrap().keys.remove(0);
-        let dk = p.release(&key.ek, &key.shares).unwrap();
-        // f wrong shares of r (the shares of ŝ are right): corrected, and their voters named.
+        let dk = p.release(&key.ek, &key.anchor, &key.shares).unwrap();
         let mut votes = key.shares.clone();
         for v in votes.iter_mut().take(f) {
             let mut data = v.fields().to_vec();
             data[768 + 5] = data[768 + 5] + F(1);
-            *v = Share::from_raw(v.index(), data);
+            *v = v.with_fields(data);
         }
-        let rep = p.release_attributed(&key.ek, &votes).unwrap();
+        let rep = p.release_attributed(&key.ek, &key.anchor, &votes).unwrap();
         assert_eq!(&rep.dk[..], &dk[..]);
         assert_eq!(rep.bad_validators, (0..f).collect::<Vec<_>>());
-        assert_eq!(rep.agreeing, n - f);
-        // Without one honest vote there are 2f agreeing votes: no key, though ŝ decodes.
-        assert_eq!(p.release_attributed(&key.ek, &votes[..n - 1]).err(), Some(ReleaseError::Uncorrectable));
-        // The forgery. Corrupt voters 0..f, honest voters f..2f seen by them: for every row of r
-        // the polynomial through the f honest shares with another value at 0.
+        assert_eq!(rep.valid, n - f);
+        // The forgery: for every row of r, the polynomial through the f honest shares with 1234 at 0.
         let honest = &key.shares[f..2 * f];
         let mut xs: Vec<F> = honest.iter().map(|s| F((s.index() + 1) as u16)).collect();
         xs.push(F(0));
@@ -236,17 +235,14 @@ fn release_fixes_z_by_2f_plus_1_agreeing_votes_and_never_releases_a_forged_r() {
                     ys.push(F(1234));
                     data[i] = dot(&at, &ys);
                 }
-                Share::from_raw(c, data)
+                key.shares[c].with_fields(data)
             })
             .collect();
         forged.extend_from_slice(honest);
         assert_eq!(shared_r(p, &forged), vec![F(1234); Z_ELEMS], "the 2f votes lie on the forged polynomials");
-        assert_eq!(p.release_attributed(&key.ek, &forged).err(), Some(ReleaseError::Insufficient));
+        assert_eq!(p.release_attributed(&key.ek, &key.anchor, &forged).err(), Some(ReleaseError::Insufficient));
         forged.push(key.shares[2 * f].clone());
-        assert_eq!(p.release_attributed(&key.ek, &forged).err(), Some(ReleaseError::Uncorrectable));
-        // With every honest vote the forgers are corrected and named.
-        forged.extend_from_slice(&key.shares[2 * f + 1..]);
-        let rep = p.release_attributed(&key.ek, &forged).unwrap();
+        let rep = p.release_attributed(&key.ek, &key.anchor, &forged).unwrap();
         assert_eq!(&rep.dk[..], &dk[..]);
         assert_eq!(rep.bad_validators, (0..f).collect::<Vec<_>>());
     }
@@ -456,7 +452,7 @@ fn cbd2_distribution_and_e_equals_s_mutant_caught() {
     let p = Params::new(4).unwrap();
     let rhos: Vec<[u8; 32]> = (0..128).map(|_| random32()).collect();
     let out = p.generate_keys(&rhos, &mut Honest).unwrap();
-    let samples: Vec<_> = out.keys.iter().map(|k| (k.ek, p.release(&k.ek, &k.shares).unwrap())).collect();
+    let samples: Vec<_> = out.keys.iter().map(|k| (k.ek, p.release(&k.ek, &k.anchor, &k.shares).unwrap())).collect();
     assert_eq!(audit_key_distribution(&samples), Ok(()));
 
     let mut mutants = Vec::new();
@@ -622,7 +618,7 @@ fn transcript_independence_and_unmasked_mutants_caught() {
     });
     let out = p.generate_keys(&[random32()], &mut adv).unwrap();
     assert_eq!(out.report.attempts.len(), 1);
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    assert_key_ok(p, &out.keys[0], &corrupt);
     assert!(seen.len() > 5000, "recorded {} square messages", seen.len());
     let non_squares = seen.iter().filter(|&&v| !is_square(v)).count() as f64 / seen.len() as f64;
     assert!((0.45..0.55).contains(&non_squares), "square messages are not uniform: {non_squares:.3} non-residues");
@@ -749,7 +745,7 @@ fn regression_kernel_shift_of_announced_squares_is_caught() {
     assert!(attacked);
     assert_blame_sound(&out.report, &corrupt);
     assert_eq!(out.report.attempts[0].dispute.blamed, corrupt);
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    assert_key_ok(p, &out.keys[0], &corrupt);
 }
 
 /// P0-1 regression (output phase): every corrupt party posts its `t̂` share shifted by a 14-coefficient
@@ -773,7 +769,7 @@ fn regression_corrupt_t_hat_shares_are_corrected_not_aborted() {
     assert_blame_sound(&out.report, &corrupt);
     assert_eq!(out.report.attempts.len(), 1);
     assert_eq!(out.report.slashed, corrupt);
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    assert_key_ok(p, &out.keys[0], &corrupt);
 }
 
 /// Nonzero `delta in F^(EXT_DEG + 1)` with `sum delta_c * v_c = 0` in the challenge field.
@@ -834,96 +830,75 @@ fn regression_off_polynomial_deal_blames_dealer_not_recipient() {
     assert_blame_sound(&out.report, &corrupt);
     assert_eq!(out.report.attempts[0].dispute.blamed, corrupt);
     assert!(!out.report.slashed.contains(&5));
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    assert_key_ok(p, &out.keys[0], &corrupt);
 }
 
-/// P0-4 regression: with no padding slots, `2f` witnesses force the witness polynomial of a block
-/// to be the true one. The old construction (Q vanishing on the bound slots and `f` honest
-/// witnesses) has only the zero solution, and arbitrary corrupt witness shares never yield
-/// evidence against an honest validator. A row of the randomness behind `z` has no bound slot, so
-/// there `2f` witnesses can lie on a polynomial of the corrupt witnesses' choosing: evidence
-/// takes `2f + 1`.
+/// Evidence against a vote is the vote and the validator's anchor entry: one witness. Every way
+/// a corrupt validator can make its vote wrong (a row of `r` shifted, a coefficient of `ŝ`
+/// shifted, another mask share, another salt, bytes that are not a share) is evidence by itself;
+/// no honest vote is, under its own entry or under anybody else's, and an entry that is not in
+/// the pool's anchor root convicts nobody.
 #[test]
 fn regression_evidence_cannot_frame_honest_validator() {
-    let p = Params::new(7).unwrap(); // f = 2, witnesses >= 5
-    let (n, f) = (7usize, 2usize);
-    assert_eq!(p.evidence_min_witnesses(), 2 * f + 1);
-    // Q of degree <= f with Q(0) = 0 and Q(alpha_h) = 0 at f honest witnesses: f + 1 conditions on
-    // f + 1 coefficients, so Q = 0 (the interpolant through f + 1 zeros).
-    let xs = [F(0), F(3), F(4)];
-    let m = interpolate(&xs, &[F(1), F(2), F(6), F(7)]);
-    assert!(m.chunks_exact(3).all(|c| dot(c, &[F(0); 3]) == F(0)));
-
+    let p = Params::new(7).unwrap();
+    let n = 7usize;
     let h = Harness::new(5, 1, p, BeaconValue([1; 32]), &[1], 1, &mut Honest).unwrap();
     let cfg = h.sim.cfg.clone();
     let slot = Slot { chain_id: 5, epoch: 1, round: 1, outcome: 0 };
     let (entry, path, count) = h.pool.inclusion_proof(slot).unwrap();
+    let anchor = h.pool.anchor(slot).unwrap().clone();
+    let (anchor_path, _) = h.pool.anchor_proof(slot).unwrap();
     let shares: Vec<Share> = (0..n).map(|v| h.pool.validator_share(slot, v).unwrap()).collect();
     let digest = [9u8; 32];
+    let ev = |accused: pqtr_bft::msg::Ratify, of: usize| InvalidShareEvidence {
+        pool_entry: entry.clone(),
+        entry_path: path.clone(),
+        pool_count: count,
+        anchor: anchor.entry(of).unwrap(),
+        anchor_path: anchor_path.clone(),
+        accused,
+    };
+    let judge = |e: &InvalidShareEvidence| e.verify(p, &h.pool.root(), &h.pool.anchor_root(), &cfg);
+    // Honest votes: no evidence, under their own entry or another's.
+    for v in 0..n {
+        let r = release_ratify(&h, v, 1, digest, slot, &shares[v]);
+        assert_eq!(judge(&ev(r.clone(), v)), None, "honest {v} framed");
+        assert_eq!(judge(&ev(r, (v + 1) % n)), None, "honest {v} framed under another entry");
+    }
+    // Wrong votes of validator 0.
     let mut rng = Rng::new();
-    let corrupt = [0usize, 1];
-    let honest_witnesses = [2usize, 3, 4];
-    // On a row of r: the corrupt witnesses shift by a polynomial of degree f that vanishes at the
-    // honest witnesses 2 and 3. The four votes lie on one polynomial of degree f, off which every
-    // other honest share is. Four witnesses are not evidence.
-    {
-        let c = rng.nonzero();
-        let q = |x: F| c * (x - F(3)) * (x - F(4));
-        let vote = |v: usize| {
-            let mut data = shares[v].fields().to_vec();
-            if corrupt.contains(&v) {
-                data[768 + 3] = data[768 + 3] + q(F((v + 1) as u16));
-            }
-            release_ratify(&h, v, 1, digest, slot, &Share::from_raw(v, data))
-        };
-        let four: Vec<Share> = [0usize, 1, 2, 3].iter().map(|&v| released_share(p, &cfg, &vote(v), slot).unwrap()).collect();
-        assert_ne!(shared_r(p, &four[1..])[3], shared_r(p, &shares)[3], "the four witnesses agree on another r");
-        assert_eq!(shared_r(p, &four[1..]), shared_r(p, &four[..3]));
-        for accused in 4..n {
-            let ev = InvalidShareEvidence {
-                pool_entry: entry.clone(),
-                entry_path: path.clone(),
-                pool_count: count,
-                accused: vote(accused),
-                witnesses: [0usize, 1, 2, 3].iter().map(|&v| vote(v)).collect(),
-            };
-            assert_eq!(ev.verify(p, &h.pool.root(), &cfg), None, "honest {accused} framed on a row of r");
-        }
-        // Five witnesses, three of them honest, fix the row: a validator whose share of it is off
-        // is convicted (voter 0, by the honest five), and nobody else is.
-        let honest_five: Vec<pqtr_bft::msg::Ratify> = (2..7).map(vote).collect();
-        let ev = |accused: usize| InvalidShareEvidence { pool_entry: entry.clone(), entry_path: path.clone(), pool_count: count, accused: vote(accused), witnesses: honest_five.clone() };
-        assert_eq!(ev(0).verify(p, &h.pool.root(), &cfg), Some(0));
-        assert_eq!(ev(6).verify(p, &h.pool.root(), &cfg), None);
+    let mut shifted = |row: usize| {
+        let mut d = shares[0].fields().to_vec();
+        d[row] = d[row] + rng.nonzero();
+        shares[0].with_fields(d)
+    };
+    let mut wrong = vec![shifted(768 + 3), shifted(17)];
+    let mut other_mask = shares[0].clone();
+    other_mask.opening.mask = other_mask.opening.mask + crate::ext::Ext::ONE;
+    let mut other_salt = shares[0].clone();
+    other_salt.opening.salt[0] ^= 1;
+    wrong.extend([other_mask, other_salt]);
+    for (i, share) in wrong.iter().enumerate() {
+        let r = release_ratify(&h, 0, 1, digest, slot, share);
+        assert_eq!(judge(&ev(r, 0)), Some(0), "wrong vote {i}");
     }
-    // Corrupt witnesses sign shares shifted by a random degree-f polynomial with Q(0) = 0 (which keeps
-    // ŝ, so KeyValid still passes), plus fully random shifts.
-    for trial in 0..6 {
-        let c1 = rng.nonzero();
-        let c2 = rng.nonzero();
-        let q = |x: F| c1 * x + c2 * x * x;
-        let mut votes = Vec::new();
-        for v in 0..n {
-            let mut data = shares[v].fields().to_vec();
-            if corrupt.contains(&v) {
-                let row = rng.below(768);
-                data[row] = if trial % 2 == 0 { data[row] + q(F((v + 1) as u16)) } else { data[row] + rng.nonzero() };
-            }
-            votes.push(release_ratify(&h, v, 1, digest, slot, &Share::from_raw(v, data)));
-        }
-        for accused in 5..n {
-            let mut witnesses: Vec<pqtr_bft::msg::Ratify> = corrupt.iter().map(|&v| votes[v].clone()).collect();
-            witnesses.extend(honest_witnesses.iter().map(|&v| votes[v].clone()));
-            let ev = InvalidShareEvidence {
-                pool_entry: entry.clone(),
-                entry_path: path.clone(),
-                pool_count: count,
-                accused: votes[accused].clone(),
-                witnesses,
-            };
-            assert_eq!(ev.verify(p, &h.pool.root(), &cfg), None, "honest {accused} framed");
-        }
-    }
+    // Bytes that are not a share and an opening, signed by validator 0.
+    let mut data = encode_release(slot, &shares[0]);
+    data.truncate(data.len() - 7);
+    let r = pqtr_bft::msg::Ratify { instance: instance(h.chain_id), epoch: 0, height: 1, closing: [0; 32], digest, seat: 0, ext: pqtr_bft::msg::Extension { root: None, data }, sig: Default::default() }.signed_by(&h.sim.members.secret[0]);
+    assert_eq!(judge(&ev(r, 0)), Some(0));
+    // An entry that is not the pool's: another fingerprint for validator 0's honest vote, alone,
+    // and as the entry of a whole record made up to fit it (its own records root and path).
+    let mut forged = ev(release_ratify(&h, 0, 1, digest, slot, &shares[0]), 0);
+    forged.anchor.fingerprint = forged.anchor.fingerprint + crate::ext::Ext::ONE;
+    assert_eq!(judge(&forged), None);
+    let mut record = anchor.clone();
+    let (root, fp) = record.records[0].unwrap();
+    record.records[0] = Some((root, fp + crate::ext::Ext::ONE));
+    let mut made_up = ev(release_ratify(&h, 0, 1, digest, slot, &shares[0]), 0);
+    made_up.anchor = record.entry(0).unwrap();
+    assert!(made_up.anchor.belongs(), "the made-up record is consistent in itself");
+    assert_eq!(judge(&made_up), None, "an honest vote is judged only against the pool's anchor");
 }
 
 /// P1-2 regression: `f` corrupt release votes shifted by any polynomial (including ones vanishing at
@@ -933,7 +908,7 @@ fn regression_release_hijack_impossible() {
     let p = Params::new(13).unwrap(); // f = 4
     let out = p.generate_keys(&[random32()], &mut Honest).unwrap();
     let key = &out.keys[0];
-    let true_dk = p.release(&key.ek, &key.shares).unwrap();
+    let true_dk = p.release(&key.ek, &key.anchor, &key.shares).unwrap();
     let mut rng = Rng::new();
     let alpha = |v: usize| F((v + 1) as u16);
     for trial in 0..8 {
@@ -952,10 +927,10 @@ fn regression_release_hijack_impossible() {
                         *d = *d + if trial % 2 == 0 { delta(alpha(v)) } else { F((r as u16 * 7 + 1) % Q) };
                     }
                 }
-                Share::from_raw(v, data)
+                key.shares[v].with_fields(data)
             })
             .collect();
-        let rep = p.release_attributed(&key.ek, &votes).unwrap();
+        let rep = p.release_attributed(&key.ek, &key.anchor, &votes).unwrap();
         assert_eq!(&rep.dk[..], &true_dk[..]);
         assert_eq!(rep.bad_validators, corrupt);
     }
@@ -972,7 +947,7 @@ fn regression_reshare_bad_old_side_mask_blames_new_dealer() {
     let pool = KeyPool::generate(p1, BeaconValue([3; 32]), &[slot], &mut Honest).unwrap();
     let entry = pool.public_entry(slot).unwrap();
     let shares1: Vec<Share> = (0..7).map(|v| pool.validator_share(slot, v).unwrap()).collect();
-    let dk = p1.release(&entry.ek, &shares1).unwrap();
+    let dk = p1.release(&entry.ek, pool.anchor(slot).unwrap(), &shares1).unwrap();
     let bad_dealer = 7 + 2; // new validator 2
     let corrupt = BTreeSet::from([bad_dealer]);
     let mut adv = adversary(&[bad_dealer], |ctx, _party, mut out| {
@@ -989,8 +964,10 @@ fn regression_reshare_bad_old_side_mask_blames_new_dealer() {
     assert_blame_sound(&report, &corrupt);
     assert_eq!(report.attempts[0].dispute.blamed, corrupt);
     let shares2: Vec<Share> = (0..10).filter_map(|v| pool2.validator_share(slot, v)).collect();
-    assert_eq!(&p2.release(&entry.ek, &shares2).unwrap()[..], &dk[..]);
+    assert_eq!(&p2.release(&entry.ek, pool2.anchor(slot).unwrap(), &shares2).unwrap()[..], &dk[..]);
     assert_eq!(pool2.root(), pool.root());
+    // The new committee's shares are anchored anew: under the old committee's anchor none is valid.
+    assert_eq!(p2.release(&entry.ek, pool.anchor(slot).unwrap(), &shares2).err(), Some(ReleaseError::Insufficient));
 }
 
 /// One random deviation of a corrupt party (or none): a changed, dropped, doubled or withheld
@@ -1144,7 +1121,7 @@ fn fuzz_arbitrary_deviations_never_blame_honest() {
         let mut adv = adversary(&corrupt_v, |ctx, party, out| fuzz_tamper(&mut arng, aggressiveness, n, ctx, party, out));
         let out = p.generate_keys(&[random32()], &mut adv).unwrap_or_else(|e| panic!("trial {trial}: {e:?}"));
         assert_blame_sound(&out.report, &corrupt);
-        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0], &corrupt);
         aborted += out.report.attempts.len() - 1;
         blamed += out.report.excluded.len();
         pairs += out.report.pairs.len();
@@ -1188,7 +1165,7 @@ fn regression_no_rerun_after_t_hat_is_visible() {
     assert_eq!(out.report.slashed, BTreeSet::from([5, 9]));
     assert_eq!(out.report.absent, BTreeSet::from([0]));
     for k in &out.keys {
-        assert_key_ok(p, &k.ek, &k.shares, &corrupt);
+        assert_key_ok(p, k, &corrupt);
     }
 }
 
@@ -1228,7 +1205,7 @@ fn every_honest_party_has_erased_before_any_share_of_t_hat_is_visible() {
     let out = p.generate_keys(&[random32()], &mut adv).unwrap();
     assert_eq!((before, after), (16, 16));
     assert_eq!(out.report.attempts.len(), 1);
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    assert_key_ok(p, &out.keys[0], &corrupt);
 }
 
 /// Silence is absence, not fault, in the abortable phase as in the output phase.
@@ -1307,7 +1284,7 @@ fn silence_is_absence_and_only_a_wrong_post_is_slashed() {
         assert_eq!((&r.slashed, &r.absent), (&slashed, &absent), "{name}");
         assert_eq!((&r.attempts[0].dispute.blamed, &r.attempts[0].dispute.silent), (&slashed, &absent), "{name}");
         assert!(out.keys[0].shares.iter().all(|s| !gone.contains(&s.index())), "{name}: excluded validators hold no share");
-        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0], &corrupt);
     }
     // Taking turns: in each session the corrupt member with the lowest index withholds its coin.
     let mut adv = adversary(&[3, 4], |ctx, me, mut out| {
@@ -1322,7 +1299,7 @@ fn silence_is_absence_and_only_a_wrong_post_is_slashed() {
     assert_eq!(r.attempts.len(), p.f() + 1, "f sessions are ended, and the next one completes");
     assert!(r.attempts[..p.f()].iter().all(|a| a.reason == Some(AbortReason::Coin) && a.dispute.silent.len() == 1 && a.dispute.blamed.is_empty()));
     assert_eq!((&r.excluded, &r.absent, r.slashed.len()), (&corrupt, &corrupt, 0));
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    assert_key_ok(p, &out.keys[0], &corrupt);
 }
 
 /// Pairwise masks under attack. (a) A corrupt basis member shifts one square message (the same as
@@ -1362,7 +1339,7 @@ fn pairwise_mask_deviations_are_blamed_on_the_deviator() {
         assert_eq!(out.report.attempts.len(), 2, "variant {variant}");
         assert!(matches!(out.report.attempts[0].reason, Some(AbortReason::Check(_))));
         assert_eq!(out.report.attempts[0].dispute.blamed, corrupt, "variant {variant}");
-        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0], &corrupt);
     }
 }
 
@@ -1430,7 +1407,7 @@ fn regression_unreadable_relay_never_blames_honest_recipient() {
         assert_eq!((&report.attempts[1].dispute.blamed, &report.attempts[1].dispute.silent), (&blamed, &silent), "variant {variant}: the sender of the unreadable relay");
         assert_eq!((&report.slashed, &report.excluded), (&blamed, &corrupt), "variant {variant}");
         assert_eq!(report.attempts.len(), 3, "variant {variant}");
-        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0], &corrupt);
     }
 }
 
@@ -1495,7 +1472,7 @@ fn regression_message_delivered_after_its_round_never_blames_the_recipient() {
             1 => assert_eq!((matches!(first.reason, Some(AbortReason::Check(_))), first.dispute.blamed.clone()), (true, corrupt.clone())),
             _ => assert_eq!((first.reason.clone(), first.dispute.silent.clone(), out.report.slashed.len()), (Some(AbortReason::Unanswered), corrupt.clone(), 0)),
         }
-        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0], &corrupt);
     }
 }
 
@@ -1607,7 +1584,7 @@ fn regression_forged_or_foreign_messages_in_a_dispute_are_ignored() {
         assert_eq!(report.attempts.len(), 3, "variant {variant}");
         assert_eq!(report.attempts[0].dispute.blamed, BTreeSet::from([3]), "variant {variant}");
         assert_eq!(report.attempts[1].dispute.blamed, BTreeSet::from([4]), "variant {variant}");
-        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0], &corrupt);
     }
 }
 
@@ -1729,7 +1706,7 @@ fn forged_message_is_unreadable_and_blames_nobody() {
     assert_eq!(forged, 1);
     assert_eq!(out.report.attempts.len(), 1, "{:?}", out.report.attempts[0].reason);
     assert!(out.report.slashed.is_empty() && out.report.excluded.is_empty() && out.report.pairs.is_empty());
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    assert_key_ok(p, &out.keys[0], &corrupt);
 }
 
 /// A sender whose round root is not validly signed has sent nothing. Corrupt 3 delivers honest
@@ -1771,7 +1748,7 @@ fn round_root_without_a_valid_signature_silences_its_sender() {
         let d = &out.report.attempts[0].dispute;
         assert_eq!(if variant == 2 { (&d.silent, d.blamed.len()) } else { (&d.blamed, d.silent.len()) }, (&corrupt, 0), "variant {variant}");
         assert_eq!(out.report.excluded, corrupt, "variant {variant}");
-        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0], &corrupt);
     }
 }
 
@@ -1818,7 +1795,7 @@ fn regression_non_canonical_field_elements_are_rejected() {
         assert_blame_sound(&out.report, &corrupt);
         assert_eq!(out.report.attempts.len(), 2, "variant {variant}");
         assert_eq!(out.report.attempts[0].dispute.blamed, corrupt, "variant {variant}");
-        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0], &corrupt);
     }
 }
 
@@ -1852,8 +1829,14 @@ fn a_message_said_to_be_missing_is_answered_on_the_chain_or_its_recipient_is_exc
             match ctx.round {
                 Round::Square => out.p2p = party.squares(),
                 Round::Announce => out.post = party.announce(&ctx.inbox(me, Round::Square)),
+                // The program on that inbox anchors what it would store, and posts its root.
+                Round::Commit => {
+                    party.anchor_shares(ctx.chain);
+                    out.post = Some(party.commit());
+                }
                 Round::Check => {
                     let _ = party.announce(&ctx.inbox(me, Round::Square));
+                    party.anchor_shares(ctx.chain);
                     out.post = Some(party.check(&public_view(ctx.plan, ctx.chain).unwrap()));
                 }
                 Round::Dispute => {
@@ -1881,7 +1864,7 @@ fn a_message_said_to_be_missing_is_answered_on_the_chain_or_its_recipient_is_exc
             let answer = out.report.traffic.by_round[&Round::Answer(0)];
             assert!(answer.posts > 0 && answer.messages == 0);
         }
-        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0], &corrupt);
     }
 }
 
@@ -1926,7 +1909,8 @@ fn proactive_refresh_keeps_key_and_blames_bad_mask_dealer() {
     let mut pool = KeyPool::generate(p, BeaconValue([4; 32]), &[slot], &mut Honest).unwrap();
     let entry = pool.public_entry(slot).unwrap();
     let before: Vec<Share> = (0..7).map(|v| pool.validator_share(slot, v).unwrap()).collect();
-    let dk = p.release(&entry.ek, &before).unwrap();
+    let anchor_before = pool.anchor(slot).unwrap().clone();
+    let dk = p.release(&entry.ek, &anchor_before, &before).unwrap();
     let corrupt = BTreeSet::from([1usize]);
     let mut adv = adversary(&[1], |ctx, _p, mut out| {
         if ctx.round == Round::Deal {
@@ -1941,7 +1925,11 @@ fn proactive_refresh_keeps_key_and_blames_bad_mask_dealer() {
     assert_eq!(report.attempts[0].dispute.blamed, corrupt);
     let after: Vec<Share> = (0..7).filter_map(|v| pool.validator_share(slot, v)).collect();
     assert_ne!(after[0].fields(), before[0].fields());
-    assert_eq!(&p.release(&entry.ek, &after).unwrap()[..], &dk[..]);
+    assert_eq!(&p.release(&entry.ek, pool.anchor(slot).unwrap(), &after).unwrap()[..], &dk[..]);
+    // The refresh anchored the shares anew: the old shares are not valid under the new anchor,
+    // and the new ones are not valid under the old.
+    assert_eq!(p.release(&entry.ek, pool.anchor(slot).unwrap(), &before).err(), Some(ReleaseError::Insufficient));
+    assert_eq!(p.release(&entry.ek, &anchor_before, &after).err(), Some(ReleaseError::Insufficient));
 }
 
 // ============================================================================
@@ -1950,7 +1938,8 @@ fn proactive_refresh_keeps_key_and_blames_bad_mask_dealer() {
 
 /// A pool on a chain of 16 validators (f = 5). Height 1 decides outcome 0 while five corrupt
 /// validators release shifted shares: the key opens from the record, the five are named, and the
-/// evidence against each verifies and needs 2f + 1 witnesses. The other outcome stays sealed, and
+/// evidence against each verifies by itself, under the accused validator's own anchor entry and no
+/// other. The other outcome stays sealed, and
 /// a late attempt to release it finds the height decided. Height 2 then forks among more than f
 /// validators that sign RATIFYs on two chains: each equivocator is convicted by its two RATIFYs,
 /// and each branch's releases open that branch's key.
@@ -1968,11 +1957,12 @@ fn end_to_end_bft_rounds_sealed_sibling_evidence_and_fork() {
     assert_eq!(fin.bad_validators, vec![11, 12, 13, 14, 15]);
     assert_eq!(fin.fraud_proofs.len(), 5);
     let cfg = harness.sim.cfg.clone();
+    let (pool_root, anchor_root) = (harness.pool.root(), harness.pool.anchor_root());
     for (proof, &v) in fin.fraud_proofs.iter().zip(&[11usize, 12, 13, 14, 15]) {
-        assert_eq!(proof.verify(p, &harness.pool.root(), &cfg), Some(v));
-        let mut short = proof.clone();
-        short.witnesses.truncate(2 * p.f());
-        assert_eq!(short.verify(p, &harness.pool.root(), &cfg), None);
+        assert_eq!(proof.verify(p, &pool_root, &anchor_root, &cfg), Some(v));
+        let mut other = proof.clone();
+        other.anchor = harness.pool.anchor(r1_0).unwrap().entry(v - 1).unwrap();
+        assert_eq!(other.verify(p, &pool_root, &anchor_root, &cfg), None, "an entry of another validator convicts nobody");
     }
     assert_eq!(tx0.decapsulate_and_open(&fin.dk).unwrap(), b"round 1 outcome 0");
     let next = Slot { chain_id: 42, epoch: 2, round: 200, outcome: 0 };
@@ -2003,7 +1993,7 @@ fn end_to_end_bft_rounds_sealed_sibling_evidence_and_fork() {
     assert!(cross.convicts(&cfg.instance, roster).is_empty());
     let open = |votes: &[pqtr_bft::msg::Ratify], slot: Slot| {
         let shares: Vec<Share> = votes.iter().map(|r| released_share(p, &cfg, r, slot).unwrap()).collect();
-        p.release_attributed(&harness.pool.public_entry(slot).unwrap().ek, &shares).unwrap().dk
+        p.release_attributed(&harness.pool.public_entry(slot).unwrap().ek, harness.pool.anchor(slot).unwrap(), &shares).unwrap().dk
     };
     assert_eq!(ta.decapsulate_and_open(&open(&votes_a, r2_a)).unwrap(), b"fork A");
     assert_eq!(tb.decapsulate_and_open(&open(&votes_b, r2_b)).unwrap(), b"fork B");
@@ -2012,8 +2002,8 @@ fn end_to_end_bft_rounds_sealed_sibling_evidence_and_fork() {
 /// A share that goes on record after the key has opened is judged too. Validator 15 is taken over
 /// before height 1 and stays silent; the key opens from the other fifteen RATIFYs in block 2.
 /// Then 15 signs a RATIFY of height 1 with its share shifted, and block 3 records it: every honest
-/// node names 15 with evidence that verifies against the RATIFYs that opened the key. Its true
-/// share, recorded late in the same way, names nobody.
+/// node names 15 with evidence that verifies by itself. Its true share, recorded late in the same
+/// way, names nobody.
 #[test]
 fn a_bad_share_recorded_after_the_key_opened_is_evidence() {
     let p = Params::new(16).unwrap(); // f = 5
@@ -2046,7 +2036,7 @@ fn a_bad_share_recorded_after_the_key_opened_is_evidence() {
             let on_record = (2..=3).any(|k| node.chain().at(k).unwrap().block.record().ratifies.iter().any(|x| x.seat == 15));
             assert!(on_record, "the late RATIFY is on record");
             assert_eq!(node.app.bad.get(&slot).cloned().unwrap_or_default(), named);
-            let convicted: Vec<usize> = node.app.evidence.iter().filter_map(|e| e.verify(p, &h.pool.root(), &cfg)).collect();
+            let convicted: Vec<usize> = node.app.evidence.iter().filter_map(|e| e.verify(p, &h.pool.root(), &h.pool.anchor_root(), &cfg)).collect();
             assert_eq!(convicted, named);
         }
     }
@@ -2143,7 +2133,7 @@ fn reshare_check_opening_is_blinded() {
     let pool = KeyPool::generate(p1, BeaconValue([5; 32]), &[slot], &mut Honest).unwrap();
     let entry = pool.public_entry(slot).unwrap();
     let shares: Vec<Share> = (0..7).map(|v| pool.validator_share(slot, v).unwrap()).collect();
-    let dk = p1.release(&entry.ek, &shares).unwrap();
+    let dk = p1.release(&entry.ek, pool.anchor(slot).unwrap(), &shares).unwrap();
     let mut x = vec![F(0); 768];
     assert!(ring::decode_canonical(&dk[..1152], &mut x));
     let mut observed = None;

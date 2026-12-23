@@ -573,6 +573,25 @@ pub enum Kind {
     Reshare,
 }
 
+/// What the members of a session that makes stored shares anchor ([`crate::anchor`]).
+#[derive(Clone, Debug)]
+pub struct AnchorPlan {
+    /// The committee whose members hold the new shares and anchor them.
+    pub committee: usize,
+    /// The family whose extracted rows hold the mask sharings, and the first of those rows.
+    pub family: usize,
+    pub first: usize,
+    /// Keys, and per key the elements of a stored share and the blocks among them.
+    pub keys: usize,
+    pub share_len: usize,
+    pub blocks: usize,
+    /// The stored degree: the degree of the fingerprint polynomial of each key.
+    pub degree: usize,
+    /// Participant `p` is validator `p - base` of the committee's `n` validators.
+    pub base: Pid,
+    pub n: usize,
+}
+
 pub struct Plan {
     pub session: Hash,
     pub kind: Kind,
@@ -589,6 +608,9 @@ pub struct Plan {
     square: Vec<(Vec<Pid>, Vec<F>)>,
     /// Packed key generation: its layout and public tables.
     pub(crate) packed: Option<Box<crate::packed::Packed>>,
+    /// Sessions that make stored shares (all but the packed key generation, which anchors in
+    /// its own engine): what is anchored.
+    pub anchor: Option<AnchorPlan>,
     checked: std::sync::OnceLock<bool>,
 }
 
@@ -630,7 +652,13 @@ impl Plan {
             }
             _ => Vec::new(),
         };
-        Self { session, kind, committees, types, relay, points, member_of, extractors, square, packed: None, checked: std::sync::OnceLock::new() }
+        Self { session, kind, committees, types, relay, points, member_of, extractors, square, packed: None, anchor: None, checked: std::sync::OnceLock::new() }
+    }
+
+    /// The same plan with the members of `a.committee` anchoring what they will store.
+    pub fn with_anchor(mut self, a: AnchorPlan) -> Self {
+        self.anchor = Some(a);
+        self
     }
 
     /// Key generation: the members that send square shares to the collector with member index
@@ -686,6 +714,112 @@ impl Plan {
         let Kind::KeyGen { ref rhos, main_rows } = self.kind else { return None };
         let start = BLIND + main_rows + rhos.len() * crate::release::Z_ELEMS;
         Some(start..start + BLIND * self.committees[0].degree)
+    }
+
+    /// The rows of family [`AnchorPlan::family`] that are the anchors' mask sharings, `BLIND` per
+    /// key (one element of the challenge field each).
+    pub(crate) fn anchor_mask_rows(&self) -> Option<std::ops::Range<usize>> {
+        let a = self.anchor.as_ref()?;
+        Some(a.first..a.first + BLIND * a.keys)
+    }
+
+    /// Does `p` anchor stored shares in this session?
+    pub fn anchors(&self, p: Pid) -> bool {
+        self.anchor.as_ref().is_some_and(|a| self.committee_of(p) == Some(a.committee))
+    }
+
+    /// The root of `p`'s anchor leaves, posted with its coin commitment.
+    pub(crate) fn anchor_root(&self, chain: &Chain, p: Pid) -> Option<Hash> {
+        match chain.get(Round::Commit, p) {
+            Some(PostBody::Commits(v)) if self.anchors(p) && v.len() == 2 => Some(v[1]),
+            _ => None,
+        }
+    }
+
+    /// Where `p`'s fingerprints start among its check values: after one value per family it is
+    /// a target of, and the square check in key generation.
+    fn anchor_values_at(&self, p: Pid) -> usize {
+        let c = self.committee_of(p).unwrap_or(usize::MAX);
+        self.types.iter().filter(|s| s.targets.iter().any(|tg| tg.committee == c)).count() + usize::from(self.keygen_rows().is_some() && c == 0)
+    }
+
+    /// Validator `p`'s fingerprints of every key, as posted.
+    fn fingerprints<'c>(&self, chain: &'c Chain, p: Pid) -> Option<&'c [Ext]> {
+        let a = self.anchor.as_ref()?;
+        let at = self.anchor_values_at(p);
+        match chain.get(Round::Check, p) {
+            Some(PostBody::Check { values, .. }) if values.len() == at + a.keys => Some(&values[at..]),
+            _ => None,
+        }
+    }
+
+    /// The anchors of the keys of a session whose checks passed, as the chain holds them: per
+    /// key, every anchoring member's root and fingerprint, except those of `void` (refresh:
+    /// members whose fingerprints the decoding found wrong). `offsets[b]` is key `b`'s offset
+    /// (reshare: its opened `W`; otherwise nothing).
+    pub(crate) fn session_anchors(&self, chain: &Chain, coin: Hash, offsets: &[Vec<F>], void: &BTreeSet<Pid>) -> Vec<crate::anchor::KeyAnchor> {
+        let Some(a) = self.anchor.as_ref() else { return Vec::new() };
+        let members = &self.committees[a.committee].members;
+        (0..a.keys)
+            .map(|b| crate::anchor::KeyAnchor {
+                header: crate::anchor::AnchorHeader { session: self.session, coin, key: b as u32, keys: a.keys as u32, n: a.n as u32, offset: offsets.get(b).cloned().unwrap_or_default() },
+                records: (0..a.n)
+                    .map(|j| {
+                        let p = j + a.base;
+                        if !members.contains(&p) || void.contains(&p) {
+                            return None;
+                        }
+                        Some((self.anchor_root(chain, p)?, self.fingerprints(chain, p)?[b]))
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// A refresh's fingerprints, which the dispute cannot replay (they are of the members' old
+    /// shares, which no dispute publishes). Per key, the fingerprints of the anchoring members
+    /// must lie on one polynomial of the stored degree. If they do not and that degree is at most
+    /// the committee's `f`, the polynomial is decoded (`n - f > 2f + degree`... the honest members
+    /// over-determine it by more than twice what the corrupt ones can change), and the members off
+    /// it posted something wrong: they are returned, to be slashed, and their anchors are void.
+    /// Above `f` a decoding could put honest members off a polynomial of corrupt members' making,
+    /// so nobody is named and the refresh ends without new shares (`Err`).
+    pub(crate) fn refresh_anchor_faults(&self, chain: &Chain) -> Result<BTreeSet<Pid>, ()> {
+        let Some(a) = self.anchor.as_ref() else { return Ok(BTreeSet::new()) };
+        let com = &self.committees[a.committee];
+        let xs: Vec<F> = com.members.iter().map(|p| self.points[p]).collect();
+        let mut wrong = BTreeSet::new();
+        for b in 0..a.keys {
+            let ys: Option<Vec<Ext>> = com.members.iter().map(|&p| self.fingerprints(chain, p).map(|v| v[b])).collect();
+            let Some(ys) = ys else { return Err(()) };
+            if ext_degree_and_value(&xs, &ys, a.degree).is_some() {
+                continue;
+            }
+            if a.degree > com.degree {
+                return Err(());
+            }
+            let cols: Vec<&[F]> = ys.iter().map(|e| &e.0[..]).collect();
+            let (_, bad) = crate::sharing::decode_columns(&xs, a.degree + 1, &[F(0)], &cols, &self.session).ok_or(())?;
+            if bad.len() > com.corrupt_bound {
+                return Err(());
+            }
+            wrong.extend(bad.into_iter().map(|i| com.members[i]));
+        }
+        Ok(wrong)
+    }
+
+    /// Is the post comparable by a dispute's replay as it stands? A refresh member's anchor root
+    /// and fingerprints are of its old shares, which the replay does not have: they are left out
+    /// of the comparison ([`Plan::refresh_anchor_faults`] judges them).
+    fn replayable(&self, round: Round, p: Pid, post: &PostBody) -> PostBody {
+        if !(matches!(self.kind, Kind::Refresh) && self.anchors(p)) {
+            return post.clone();
+        }
+        match (round, post) {
+            (Round::Commit, PostBody::Commits(v)) => PostBody::Commits(v[..1.min(v.len())].to_vec()),
+            (Round::Check, PostBody::Check { values, complaint }) => PostBody::Check { values: values[..self.anchor_values_at(p).min(values.len())].to_vec(), complaint: *complaint },
+            _ => post.clone(),
+        }
     }
 
     /// The rounds before the output phase, in order. Everything in them can be replayed in a
@@ -1012,6 +1146,15 @@ pub struct Party<'p> {
     held: BTreeMap<(Round, Pid), Vec<usize>>,
     /// Packed key generation: this party's state.
     pub(crate) pk: Option<Box<crate::packed::PkState>>,
+    /// Unpacked key generation, from the commit round on: the root of this party's anchor leaves
+    /// and, per key, what it opens them with ([`crate::anchor`]). The openings survive the
+    /// erasure with the shares they open.
+    anchor: Option<(Hash, Vec<crate::anchor::Opening>)>,
+    /// From the commit round to the erasure: the shares it anchored, key after key.
+    anchored: Vec<F>,
+    /// Refresh: this member's stored shares before the refresh, in the pool's layout (all keys'
+    /// blocks, then all keys' rows of `r`). A private input: no dispute publishes it.
+    stored_in: Vec<F>,
 }
 
 /// What a party still holds, by size: what an adversary that corrupts it at this moment finds.
@@ -1040,7 +1183,7 @@ impl<'p> Party<'p> {
                 pair_seeds.insert(other, (0..PAIR_SEED).map(|_| tape.field()).collect());
             }
         }
-        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, output: None, inbox: Vec::new(), outbox: Vec::new(), closed: BTreeSet::new(), held: BTreeMap::new(), pk: None }
+        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, output: None, inbox: Vec::new(), outbox: Vec::new(), closed: BTreeSet::new(), held: BTreeMap::new(), pk: None, anchor: None, anchored: Vec::new(), stored_in: Vec::new() }
     }
 
     /// Messages a party stores per slot `(round, sender)`: the one it reads, and one more with
@@ -1191,6 +1334,7 @@ impl<'p> Party<'p> {
                 if !keygen {
                     self.receive_deals(&inbox(Round::Deal));
                 }
+                self.anchor_shares(chain);
                 (Vec::new(), Some(self.commit()))
             }
             Round::Reveal => (Vec::new(), Some(self.reveal())),
@@ -1198,12 +1342,7 @@ impl<'p> Party<'p> {
             Round::Erase if keygen => {
                 // On seeing the check round final and passed: compute what to keep and what to
                 // post, then erase everything else.
-                if plan.check_passed(chain)
-                    && let Ok(coin) = public_coin(plan, chain)
-                {
-                    let mut view = derive_view(plan, chain, coin);
-                    view.valid_rows = select_rows(plan, &view.y);
-                    self.output = self.keygen_output(&view);
+                if plan.check_passed(chain) && !self.erased {
                     self.erase();
                 }
                 (Vec::new(), None)
@@ -1247,6 +1386,10 @@ impl<'p> Party<'p> {
             m.body.zeroize();
             m.salt.zeroize();
         }
+        self.anchored.zeroize();
+        self.anchored.clear();
+        self.stored_in.zeroize();
+        self.stored_in.clear();
         self.inbox.clear();
         self.outbox.clear();
         self.held.clear();
@@ -1467,8 +1610,71 @@ impl<'p> Party<'p> {
         Tape::new(&self.plan.session, &self.seed, b"coin").bytes32()
     }
 
+    /// Round `Commit`: the commitment to this party's coin and, in key generation, the root of
+    /// its anchor leaves.
     pub fn commit(&self) -> PostBody {
-        PostBody::Commit(coin_commitment(&self.plan.session, self.me, &self.coin()))
+        let coin = coin_commitment(&self.plan.session, self.me, &self.coin());
+        match &self.anchor {
+            Some((root, _)) => PostBody::Commits(vec![coin, *root]),
+            // An anchoring member without rows (it did not hold its deals) still posts the shape.
+            None if self.plan.anchors(self.me) => PostBody::Commits(vec![coin, [0; 32]]),
+            None => PostBody::Commit(coin),
+        }
+    }
+
+    /// Refresh: hand this member its stored shares before the session (see `stored_in`).
+    pub fn hold_stored(&mut self, stored: &[F]) {
+        self.stored_in = stored.to_vec();
+    }
+
+    /// At the commit round: what this party will store is fixed by now, by its rows and the
+    /// final rounds before. It computes it, key by key, and commits to a salted leaf per key of
+    /// what it anchors and its mask share ([`crate::anchor::leaf`]), under one root:
+    /// - key generation: its stored share (with too few usable rows, when the session will end
+    ///   without keys, a zero share, so that the check round still has something to fingerprint);
+    /// - refresh: its old share plus the dealt rows that refresh it;
+    /// - reshare, a member of the new committee: the negated mask `-M'`; its share will be
+    ///   `W - M'` with `W` opened after the coin, and is anchored with the offset `W`.
+    pub(crate) fn anchor_shares(&mut self, chain: &Chain) {
+        let plan = self.plan;
+        let Some(a) = plan.anchor.as_ref() else { return };
+        if !plan.anchors(self.me) || self.rows[a.family].is_empty() {
+            return;
+        }
+        let by_key = |layout: &[F]| -> Vec<F> {
+            let z = a.share_len - a.blocks;
+            (0..a.keys).flat_map(|b| layout[b * a.blocks..(b + 1) * a.blocks].iter().chain(&layout[a.keys * a.blocks + b * z..a.keys * a.blocks + (b + 1) * z]).copied().collect::<Vec<_>>()).collect()
+        };
+        self.anchored = match plan.kind {
+            Kind::KeyGen { .. } => {
+                let (y, _) = public_y(plan, chain);
+                self.output = select_rows(plan, &y).and_then(|valid| self.keygen_output(&PublicView { valid_rows: Some(valid), ..PublicView::default() }));
+                self.output.as_ref().map_or_else(|| vec![F(0); a.keys * a.share_len], |(s, _)| s.clone())
+            }
+            Kind::Refresh => {
+                let delta: Vec<F> = (0..2).flat_map(|t| self.payload_rows(t).to_vec()).collect();
+                let mut new = vec![F(0); delta.len()];
+                for (i, v) in new.iter_mut().enumerate() {
+                    *v = self.stored_in.get(i).copied().unwrap_or(F(0)) + delta[i];
+                }
+                by_key(&new)
+            }
+            Kind::Reshare => by_key(self.payload_rows(0)).into_iter().map(|m| F(0) - m).collect(),
+            Kind::KeyGenPacked => return,
+        };
+        let masks = &self.rows[a.family][plan.anchor_mask_rows().expect("an anchoring session")];
+        let mut tape = Tape::new(&plan.session, &self.seed, b"anchor-salt");
+        let parts: Vec<([u8; 32], Ext)> = (0..a.keys).map(|b| (tape.bytes32(), crate::anchor::mask_of(&masks[b * BLIND..]))).collect();
+        let me = self.me - a.base;
+        let leaves = parts.iter().enumerate().map(|(b, (salt, mask))| crate::anchor::leaf(&plan.session, me, b, salt, *mask, &self.anchored[b * a.share_len..(b + 1) * a.share_len])).collect();
+        let tree = merkle::Tree::new(leaves).expect("at least one key");
+        let openings = parts.into_iter().enumerate().map(|(b, (salt, mask))| crate::anchor::Opening { mask, salt, path: tree.path(b as u32).expect("a leaf per key") }).collect();
+        self.anchor = Some((tree.root(), openings));
+    }
+
+    /// What this party opens its anchored shares with, once it has them.
+    pub fn openings(&self) -> Option<&[crate::anchor::Opening]> {
+        self.anchor.as_ref().map(|(_, o)| &o[..])
     }
 
     pub fn reveal(&self) -> PostBody {
@@ -1501,6 +1707,13 @@ impl<'p> Party<'p> {
                 acc = acc + view.gamma_sq[m].scale(x * x - view.y[m]);
             }
             values.push(acc);
+        }
+        // The anchors: per key, the fingerprint of the stored share it committed to.
+        if let (Some(a), Some((_, openings))) = (&plan.anchor, &self.anchor) {
+            for (b, opening) in openings.iter().enumerate() {
+                let share = &self.anchored[b * a.share_len..(b + 1) * a.share_len];
+                values.push(crate::anchor::fingerprint(&crate::anchor::rho(&view.coin, b, a.share_len), share, opening.mask));
+            }
         }
         PostBody::Check { values, complaint }
     }
@@ -1644,7 +1857,8 @@ fn public_coin(plan: &Plan, chain: &Chain) -> Result<Hash, CoinFault> {
     let mut transcript = Vec::new();
     for p in plan.participants() {
         let c = match chain.get(Round::Commit, p) {
-            Some(PostBody::Commit(c)) => *c,
+            Some(PostBody::Commit(c)) if !plan.anchors(p) => *c,
+            Some(PostBody::Commits(v)) if plan.anchors(p) && v.len() == 2 => v[0],
             _ => {
                 bad.file(chain, p, false, Round::Reveal);
                 continue;
@@ -1735,6 +1949,8 @@ pub enum CheckFailure {
     NonZero { family: usize, target: usize },
     CrossMismatch { family: usize },
     SquareCheck,
+    /// The fingerprints of key `key` do not lie on one polynomial of the stored degree.
+    Anchor { key: usize },
     Packed(crate::packed::PackedCheck),
 }
 
@@ -1763,6 +1979,7 @@ pub(crate) fn check_values(plan: &Plan, chain: &Chain) -> Result<(), CheckFailur
         let c = plan.committee_of(p).unwrap();
         plan.types.iter().filter(|s| s.targets.iter().any(|tg| tg.committee == c)).count()
             + usize::from(plan.keygen_rows().is_some() && c == 0)
+            + if plan.anchors(p) { plan.anchor.as_ref().map_or(0, |a| a.keys) } else { 0 }
     };
     for p in plan.participants() {
         if posted[&p].len() != expected_len(p) {
@@ -1799,10 +2016,23 @@ pub(crate) fn check_values(plan: &Plan, chain: &Chain) -> Result<(), CheckFailur
     if plan.keygen_rows().is_some() {
         let mem = &plan.committees[0].members;
         let xs: Vec<F> = mem.iter().map(|p| plan.points[p]).collect();
-        let ys: Vec<Ext> = mem.iter().map(|p| *posted[p].last().unwrap()).collect();
+        let ys: Vec<Ext> = mem.iter().map(|p| posted[p][plan.types.len()]).collect();
         match ext_degree_and_value(&xs, &ys, 2 * plan.committees[0].degree) {
             Some(v) if v.is_zero() => {}
             _ => return Err(CheckFailure::SquareCheck),
+        }
+    }
+    // The anchors: the fingerprints of each key lie on one polynomial of the stored degree. A
+    // refresh's are of the members' old shares, which a dispute cannot replay; they are judged
+    // apart (`Plan::refresh_anchor_faults`).
+    if let Some(a) = plan.anchor.as_ref().filter(|_| !matches!(plan.kind, Kind::Refresh)) {
+        let mem = &plan.committees[a.committee].members;
+        let xs: Vec<F> = mem.iter().map(|p| plan.points[p]).collect();
+        for b in 0..a.keys {
+            let ys: Vec<Ext> = mem.iter().map(|p| posted[p][plan.anchor_values_at(*p) + b]).collect();
+            if ext_degree_and_value(&xs, &ys, a.degree).is_none() {
+                return Err(CheckFailure::Anchor { key: b });
+            }
         }
     }
     Ok(())
@@ -2019,7 +2249,7 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> Option<DisputeR
         }
         for (round, post) in &exp_posts {
             match chain.get(*round, p) {
-                Some(found) if found == post => {}
+                Some(found) if plan.replayable(*round, p, found) == plan.replayable(*round, p, post) => {}
                 _ if chain.posted(*round, p) => {
                     res.blamed.insert(p);
                 }
@@ -2228,8 +2458,12 @@ pub enum OutputInput<'a> {
 
 #[derive(Clone, Debug)]
 pub enum OutputValue {
-    KeyGen { t_hat: Vec<F>, s_hat: BTreeMap<Pid, Vec<F>> },
-    Shares(BTreeMap<Pid, Vec<F>>),
+    /// `s_hat`: per holder, its stored shares of every key and what it opens their anchors with;
+    /// `anchors`: per key, the public record that makes those shares checkable one by one.
+    KeyGen { t_hat: Vec<F>, s_hat: BTreeMap<Pid, (Vec<F>, Vec<crate::anchor::Opening>)>, anchors: Vec<crate::anchor::KeyAnchor> },
+    /// Refresh and resharing: per holder, its new stored rows (in the pool's layout) and what it
+    /// opens their anchors with; per key, the anchors.
+    Shares { rows: BTreeMap<Pid, Vec<F>>, openings: BTreeMap<Pid, Vec<crate::anchor::Opening>>, anchors: Vec<crate::anchor::KeyAnchor> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2245,6 +2479,10 @@ pub enum AbortReason {
     /// point of the real pairs ([`crate::packed::Packed::fold_exposes`]; probability below
     /// `2^-140` per session). Nothing was opened; a fresh run with no blame.
     ExposingChallenge,
+    /// Refresh: the fingerprints of the refreshed shares do not lie on one polynomial, and the
+    /// stored degree is above what decoding can attribute (`Plan::refresh_anchor_faults`).
+    /// Nothing was opened and nobody is named; the shares are not refreshed by this attempt.
+    AnchorUndecided,
 }
 
 pub enum SessionResult {
@@ -2504,7 +2742,14 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
         if corrupt.contains(&p) {
             adv_seeds.insert(p, s);
         }
-        parties.insert(p, Party::new(plan, p, s));
+        let mut party = Party::new(plan, p, s);
+        // A refresh member anchors its old shares plus the refresh: it holds them from the start.
+        if let (Kind::Refresh, OutputInput::Stored(stored)) = (&plan.kind, &input)
+            && let Some(st) = stored.get(&p)
+        {
+            party.hold_stored(st);
+        }
+        parties.insert(p, party);
     }
     let mut net = Net { plan, pki, parties, corrupt, chain: Chain::default(), adv_seeds, adv_inboxes: BTreeMap::new(), adv_sent: BTreeMap::new() };
     traffic.sessions += 1;
@@ -2558,9 +2803,10 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
             let decoded = decode_open(plan, &net.chain, com, rhos.len() * 768);
             // A late party erases when finality does reach it; it then holds its shares of ŝ.
             net.late_erase(&late);
-            let s_hat = net.parties.iter().filter_map(|(&p, party)| party.kept_shares().map(|s| (p, s.clone()))).collect();
+            let s_hat = net.parties.iter().filter_map(|(&p, party)| Some((p, (party.kept_shares()?.clone(), party.openings()?.to_vec())))).collect();
+            let anchors = plan.session_anchors(&net.chain, coin, &[], &BTreeSet::new());
             match decoded {
-                Some((t_hat, slashed, absent)) => SessionResult::Done { value: OutputValue::KeyGen { t_hat, s_hat }, slashed, absent, pairs, benched: BTreeSet::new() },
+                Some((t_hat, slashed, absent)) => SessionResult::Done { value: OutputValue::KeyGen { t_hat, s_hat, anchors }, slashed, absent, pairs, benched: BTreeSet::new() },
                 None => SessionResult::OutputUndecodable,
             }
         }
@@ -2605,20 +2851,31 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
                 }
             };
             net.late_erase(&late);
-            let s_hat = net.parties.iter().filter_map(|(&p, party)| party.pk.as_ref()?.kept.as_ref().map(|k| (p, k.stored.clone()))).collect();
-            SessionResult::Done { value: OutputValue::KeyGen { t_hat: pk.keys_t_hat(&opened.rows), s_hat }, slashed: opened.slashed, absent: opened.absent, pairs, benched: opened.benched }
+            let s_hat = net.parties.iter().filter_map(|(&p, party)| party.pk.as_ref()?.kept.as_ref().map(|k| (p, (k.stored.clone(), k.openings.clone())))).collect();
+            let coin = crate::packed::public_coin(plan, &net.chain, 0).expect("the coin was drawn");
+            let anchors = pk.anchors(plan, &net.chain, coin);
+            SessionResult::Done { value: OutputValue::KeyGen { t_hat: pk.keys_t_hat(&opened.rows), s_hat, anchors }, slashed: opened.slashed, absent: opened.absent, pairs, benched: opened.benched }
         }
         (Kind::Refresh, OutputInput::Stored(stored)) => {
+            // The fingerprints of the refreshed shares, which no replay can judge: decoded where
+            // that names only liars, otherwise the refresh ends here without new shares.
+            let Ok(wrong) = plan.refresh_anchor_faults(&net.chain) else {
+                return SessionResult::Aborted { reason: AbortReason::AnchorUndecided, dispute: DisputeResult { pairs, ..DisputeResult::default() } };
+            };
+            let coin = plan.coin(&net.chain, 0).expect("the coin was drawn");
             // Nothing is opened in a refresh, so nothing waits for Δ: every party erases when it
             // sees the check round final, keeping its rows of the masks, and adds them to its shares.
             net.erase_round(&BTreeSet::new(), adv, traffic);
-            let mut out = BTreeMap::new();
+            let mut rows = BTreeMap::new();
+            let mut openings = BTreeMap::new();
             for (&p, party) in &net.parties {
-                if let (Some(st), Some(mask)) = (stored.get(&p), party.kept_shares()) {
-                    out.insert(p, st.iter().zip(mask).map(|(&a, &b)| a + b).collect());
+                if let (Some(st), Some(mask), Some(o)) = (stored.get(&p), party.kept_shares(), party.openings()) {
+                    rows.insert(p, st.iter().zip(mask).map(|(&a, &b)| a + b).collect());
+                    openings.insert(p, o.to_vec());
                 }
             }
-            SessionResult::Done { value: OutputValue::Shares(out), slashed: BTreeSet::new(), absent: BTreeSet::new(), pairs, benched: BTreeSet::new() }
+            let anchors = plan.session_anchors(&net.chain, coin, &[], &wrong);
+            SessionResult::Done { value: OutputValue::Shares { rows, openings, anchors }, slashed: wrong, absent: BTreeSet::new(), pairs, benched: BTreeSet::new() }
         }
         (Kind::Reshare, OutputInput::Stored(stored)) => {
             let old = &plan.committees[0];
@@ -2641,12 +2898,22 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
                 return SessionResult::OutputUndecodable;
             };
             let mut out = BTreeMap::new();
+            let mut openings = BTreeMap::new();
             for &p in &plan.committees[1].members {
-                if let Some(mask) = net.parties[&p].kept_shares() {
+                if let (Some(mask), Some(o)) = (net.parties[&p].kept_shares(), net.parties[&p].openings()) {
                     out.insert(p, w.iter().zip(mask).map(|(&a, &b)| a - b).collect());
+                    openings.insert(p, o.to_vec());
                 }
             }
-            SessionResult::Done { value: OutputValue::Shares(out), slashed, absent, pairs, benched: BTreeSet::new() }
+            // A new member anchored `-M'`; its share is `W - M'`, so the offset of each key is its
+            // part of `W` (in the layout of a share: its blocks, then its rows of `r`).
+            let coin = plan.coin(&net.chain, 0).expect("the coin was drawn");
+            let offsets: Vec<Vec<F>> = plan.anchor.as_ref().map_or_else(Vec::new, |a| {
+                let z = a.share_len - a.blocks;
+                (0..a.keys).map(|b| w[b * a.blocks..(b + 1) * a.blocks].iter().chain(&w[a.keys * a.blocks + b * z..a.keys * a.blocks + (b + 1) * z]).copied().collect()).collect()
+            });
+            let anchors = plan.session_anchors(&net.chain, coin, &offsets, &BTreeSet::new());
+            SessionResult::Done { value: OutputValue::Shares { rows: out, openings, anchors }, slashed, absent, pairs, benched: BTreeSet::new() }
         }
         _ => unreachable!("session kind and output input must match"),
     }
@@ -2681,7 +2948,7 @@ fn decode_open(plan: &Plan, chain: &Chain, com: &Committee, rows: usize) -> Opti
     if rows == 0 {
         return Some((Vec::new(), slashed, absent));
     }
-    let (out, bad) = crate::release::decode_columns(&xs, com.degree + 1, &[F(0)], &cols, &plan.session)?;
+    let (out, bad) = crate::sharing::decode_columns(&xs, com.degree + 1, &[F(0)], &cols, &plan.session)?;
     slashed.extend(bad.into_iter().map(|i| who[i]));
     Some((out.to_vec(), slashed, absent))
 }

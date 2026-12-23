@@ -24,7 +24,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const N: usize = 13;
 
-
 fn session() -> (Params, Plan) {
     let p = Params::new(N).unwrap();
     assert_eq!(p.f(), 4);
@@ -58,6 +57,9 @@ fn parties<'p>(plan: &'p Plan, err: &dyn Fn(usize, usize, Pid) -> F) -> Vec<Part
         }
         party.receive_deals(&inbox);
         assert!(!party.complaint());
+        // The commit round's anchors (of zero shares: no squares are announced here), so that the
+        // check posts have their fingerprints.
+        party.anchor_shares(&Chain::default());
     }
     parties
 }

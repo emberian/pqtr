@@ -33,15 +33,18 @@
 //!    king, which returns the same rows at degree `D` and the transposed blocks. The reduced rows
 //!    go into `t̂ = Â ∘ ŝ + ê`, which so has degree `Dc`; the blocks are what a member stores.
 //!    `t̂` gets `Z r` added before anything of it can be opened.
-//! 4. `Commit`: a hash of (salt, the member's shares of `t̂`, its blind share) and one commitment
-//!    per coin. Every coin is revealed only after what it tests is fixed.
+//! 4. `Commit`: a hash of (salt, the member's shares of `t̂`, its blind share), one commitment
+//!    per coin, and the root of the anchors of its stored shares (`crate::anchor`; a leaf per
+//!    key over its stored blocks, its shares of `r` and its mask share). Every coin is revealed
+//!    only after what it tests is fixed.
 //! 5. `Coin(0)`, then the square check: all relations `x^2 = C^2` are compressed, level by level,
 //!    into one product of three opened degree-`D` sharings (Goyal–Song 2020). Each level's
 //!    products go through a king (`MulSend`, `MulReturn`) and are fixed before that level's coin.
-//! 6. `Check`: one post per member with ten values of the challenge field:
+//! 6. `Check`: one post per member with ten values of the challenge field and one per key:
 //!    the public data `U, C` (two), the storage step (three), the fingerprint of the committed
-//!    `t̂` shares, the three openings of the square check, and the degree check of the randomness
-//!    behind `z`.
+//!    `t̂` shares, the three openings of the square check, the degree check of the randomness
+//!    behind `z`, and per requested key the fingerprint of its anchored stored share (the
+//!    fingerprints of a key must lie on one polynomial of degree `Ds`).
 //!
 //! After the check passes comes the wait `Δ` (`Round::Erase`): every member that sees the check
 //! round final erases all but its stored blocks and its committed opening. Nothing of the opening
@@ -92,7 +95,8 @@ pub(crate) const FTILE: usize = 1;
 pub(crate) const FTM: usize = 2;
 pub(crate) const FFP: usize = 3;
 pub(crate) const FZ: usize = 4;
-pub(crate) const FMASK: usize = 5;
+pub(crate) const FANCHOR: usize = 5;
+pub(crate) const FMASK: usize = 6;
 
 /// How one component of a dealt object is laid out. Shared by all components of the same shape.
 pub struct Class {
@@ -395,9 +399,13 @@ impl Packed {
         shapes.push((vec![free_comp(class(&all, dc, 0, 0))], EXT_DEG));
         // FZ: per key, the sharings of the randomness `r` behind `z`, then the blind of their
         // degree check. They are not packed: each has degree `f` and one secret, at 0, whatever
-        // the privacy of this session, because they are stored as they are and nothing public
-        // binds them at release (`Params::release_quorum`).
+        // the privacy of this session, because they are stored as they are, at the privacy `f`
+        // of stored shares. The anchors bind them at release like the blocks.
         shapes.push((vec![free_comp(class(&all, f, 0, 0))], chunks * ell * crate::release::Z_ELEMS + EXT_DEG));
+        // FANCHOR: per requested key, the mask sharing of its anchor (`crate::anchor`): one element
+        // of the challenge field, uniform of the stored degree. The anchor check of the key is
+        // its check: the fingerprints are the stored shares' combination blinded by it.
+        shapes.push((vec![free_comp(class(&all, ds, 0, 0))], keys * EXT_DEG));
         // FMASK: square masks on each collector's basis (multiplied by Z when used).
         for c in &collectors {
             shapes.push((vec![free_comp(class(&c.basis, 2 * d - ell, 0, 0))], c.rows.len()));
@@ -532,7 +540,7 @@ impl Packed {
     /// bit candidates, storage triples, re-randomisers of `t̂`, the fingerprint blind, the
     /// randomness behind `z`, square masks, and the double sharings of the square check. It is the sum of `deal_len` for this
     /// layout; which members get seeds, and so the first entry, moves a little with the session.
-    pub fn deal_breakdown(&self) -> [(&'static str, usize); 8] {
+    pub fn deal_breakdown(&self) -> [(&'static str, usize); 9] {
         let m = self.m();
         let fam_elements = |fam: &Family| -> usize {
             let per_recipient: usize = (0..m).map(|j| fam.n_explicit[j] + if self.prf { 0 } else { fam.n_free[j] }).sum();
@@ -549,6 +557,7 @@ impl Packed {
             ("re-randomisers", fam_elements(&self.fams[FTM])),
             ("fingerprint blind", fam_elements(&self.fams[FFP])),
             ("randomness of z", fam_elements(&self.fams[FZ])),
+            ("anchor masks", fam_elements(&self.fams[FANCHOR])),
             ("square masks", self.fams[FMASK..FMASK + nc].iter().map(fam_elements).sum()),
             ("double sharings", self.fams[FMASK + nc..].iter().map(fam_elements).sum()),
         ]
@@ -866,6 +875,8 @@ pub struct Kept {
     pub opening: Vec<F>,
     /// The coin it committed to for the claim check.
     pub claim_coin: [u8; 32],
+    /// Per requested key, what it opens the anchor of its stored share with.
+    pub openings: Vec<crate::anchor::Opening>,
 }
 
 #[derive(Default)]
@@ -887,6 +898,9 @@ pub struct PkState {
     pub t_hat: Vec<F>,
     pub salt: Vec<F>,
     pub fp_blind: Ext,
+    /// From the commit round to the check round: what the anchors of the stored shares are
+    /// opened with (then moved into what is kept).
+    pub anchor: Vec<crate::anchor::Opening>,
     /// Square check: the pairs entering the current level, their claimed sum, and this member's
     /// masked local products of the level.
     ga: Vec<Ext>,
@@ -920,6 +934,7 @@ impl PkState {
         }
         self.gz.zeroize();
         self.fp_blind.zeroize();
+        self.anchor.clear();
         *self = Self { kept, ..Self::default() };
     }
 
@@ -1405,6 +1420,13 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
             st.fp_blind = ext_of(&st.ext[FFP][0]);
             let mut commits = vec![opening_commitment(&session, party.me, &opening_body(&st.salt, st.fp_blind, &st.t_hat))];
             commits.extend((0..=pk.claim_coin()).map(|i| coin_commitment(&session, party.me, i, &coin_value(&session, &party.seed, i))));
+            // The anchors of the stored shares, which are fixed now: a leaf per requested key.
+            let mut tape = Tape::new(&session, &party.seed, b"anchor-salt");
+            let parts: Vec<([u8; 32], Ext)> = (0..pk.keys).map(|b| (tape.bytes32(), ext_of(&st.ext[FANCHOR][0][b * EXT_DEG..]))).collect();
+            let leaves = parts.iter().enumerate().map(|(b, (salt, mask))| crate::anchor::leaf(&session, party.me, b, salt, *mask, &pk.stored_share(st, b))).collect();
+            let tree = pqtr_core::merkle::Tree::new(leaves).expect("at least one key");
+            commits.push(tree.root());
+            st.anchor = parts.into_iter().enumerate().map(|(b, (salt, mask))| crate::anchor::Opening { mask, salt, path: tree.path(b as u32).expect("a leaf per key") }).collect();
             post = Some(PostBody::Commits(commits));
         }
         // The coin of the claim check belongs to the opening: only a party that has erased reveals it.
@@ -1485,12 +1507,17 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
                 // The randomness behind `z`: a blinded combination of its sharings, to be of degree `f`.
                 let zr = &st.ext[FZ][0];
                 let phi_z = zr.iter().zip(&p0.zeta).fold(ext_of(&zr[p0.zeta.len()..]), |a, (&r, zeta)| a + zeta.scale(r));
-                let values = vec![p1, p2, phi_in, phi_red, phi_out, phi_fp, st.ga[0], st.gb[0], st.gz, phi_z];
+                let mut values = vec![p1, p2, phi_in, phi_red, phi_out, phi_fp, st.ga[0], st.gb[0], st.gz, phi_z];
+                // The anchors: per requested key, the fingerprint of the stored share it committed to.
+                let len = pk.tpc + crate::release::Z_ELEMS;
+                for (b, opening) in st.anchor.iter().enumerate() {
+                    values.push(crate::anchor::fingerprint(&crate::anchor::rho(&coin, b, len), &pk.stored_share(st, b), opening.mask));
+                }
                 post = Some(PostBody::Check { values, complaint: party.complaint | complaint });
                 // What survives the erasure step: per requested key, its blocks and its shares of `r`.
-                let z = crate::release::Z_ELEMS;
                 st.kept = Some(Kept {
-                    stored: (0..pk.keys).flat_map(|key| st.stored[key * pk.tpc..(key + 1) * pk.tpc].iter().chain(&zr[key * z..(key + 1) * z]).copied()).collect(),
+                    stored: (0..pk.keys).flat_map(|key| pk.stored_share(st, key)).collect(),
+                    openings: std::mem::take(&mut st.anchor),
                     opening: opening_body(&st.salt, st.fp_blind, &st.t_hat),
                     claim_coin: coin_value(&session, &party.seed, pk.claim_coin()),
                 });
@@ -1627,14 +1654,14 @@ pub enum PackedCheck {
     Randomness,
 }
 
-/// The ten posted values per member, checked.
+/// The ten posted values per member and the fingerprint of each key's anchor, checked.
 pub fn check_values(plan: &Plan, pk: &Packed, chain: &Chain) -> Result<(), crate::protocol::CheckFailure> {
     use crate::protocol::CheckFailure;
-    let mut cols: Vec<Vec<Ext>> = vec![Vec::with_capacity(pk.m()); 10];
+    let mut cols: Vec<Vec<Ext>> = vec![Vec::with_capacity(pk.m()); 10 + pk.keys];
     for &p in &pk.mem {
         match chain.get(Round::Check, p) {
             Some(PostBody::Check { complaint: true, .. }) => return Err(CheckFailure::Complaint(p)),
-            Some(PostBody::Check { values, .. }) if values.len() == 10 => cols.iter_mut().zip(values).for_each(|(c, &v)| c.push(v)),
+            Some(PostBody::Check { values, .. }) if values.len() == 10 + pk.keys => cols.iter_mut().zip(values).for_each(|(c, &v)| c.push(v)),
             _ => return Err(CheckFailure::Missing(p)),
         }
     }
@@ -1669,10 +1696,48 @@ pub fn check_values(plan: &Plan, pk: &Packed, chain: &Chain) -> Result<(), crate
     if open(9, pk.f, 0).is_none() {
         return fail(PackedCheck::Randomness);
     }
+    // The anchors: the fingerprints of each key lie on one polynomial of the stored degree.
+    for key in 0..pk.keys {
+        if open(10 + key, pk.ds, 0).is_none() {
+            return Err(CheckFailure::Anchor { key });
+        }
+    }
     Ok(())
 }
 
 impl Packed {
+    /// A member's stored share of requested key `key`: its shares of the key's blocks, then of
+    /// the randomness behind `z`. What it keeps, anchors and releases.
+    pub(crate) fn stored_share(&self, st: &PkState, key: usize) -> Vec<F> {
+        let z = crate::release::Z_ELEMS;
+        st.stored[key * self.tpc..(key + 1) * self.tpc].iter().chain(&st.ext[FZ][0][key * z..(key + 1) * z]).copied().collect()
+    }
+
+    /// The anchors of the requested keys of a session whose checks passed, from the chain: each
+    /// member's root (the last of its commitments) and fingerprint (its check values after the
+    /// first ten).
+    pub(crate) fn anchors(&self, plan: &Plan, chain: &Chain, coin: Hash) -> Vec<crate::anchor::KeyAnchor> {
+        let n = plan.points.len();
+        (0..self.keys)
+            .map(|b| crate::anchor::KeyAnchor {
+                header: crate::anchor::AnchorHeader { session: plan.session, coin, key: b as u32, keys: self.keys as u32, n: n as u32, offset: Vec::new() },
+                records: (0..n)
+                    .map(|p| {
+                        self.index_of(p)?;
+                        let root = match chain.get(Round::Commit, p) {
+                            Some(PostBody::Commits(c)) if c.len() == self.claim_coin() as usize + 3 => *c.last()?,
+                            _ => return None,
+                        };
+                        match chain.get(Round::Check, p) {
+                            Some(PostBody::Check { values, .. }) => values.get(10 + b).map(|&fp| (root, fp)),
+                            _ => None,
+                        }
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// Is `body` the opening member `j` committed to, with the shares that its posted fingerprint
     /// (a point of a polynomial that the check found to be of degree `Dc`) speaks for?
     pub fn opening_is_authentic(&self, plan: &Plan, chain: &Chain, j: usize, body: &[F]) -> bool {

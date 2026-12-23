@@ -1,0 +1,88 @@
+# sh crates/pqtr-mpc/research/anchor-bench.sh on the build box, tree at commit a10fa08 (before the anchors), 2026-12-23; times from a shared machine
+
+$ mpc_bench --n 100 --keys 8 --detail
+| n | f | keys per chunk | stored width | keys | trials | sent B/validator/key | of which p2p | of which Merkle paths and leaf salts | of which own chain posts | chain B/key (all posts) | max validator B/key | vote B | signatures (session) | rounds | gen ms/key (all n simulated) | release ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 33 | 1 | 1 | 8 | 1 | 27603 | 25509 | 5362 | 2094 | 209372 | 27608 | 1203 | 200 | 10 | 185.05 | 2.50 |
+
+$ mpc_bench --n 100 --packed --keys 96 --detail
+packed: n = 100, f = 33, ell = 12, stored width = 8, keys = 96 (8 chunks of 12), degrees D = 44, Dc = 55, Ds = 40 (2f = 66), 49536 rows, 16 collectors, 16 storage kings, compression levels [(37, 1339), (37, 37), (38, 1)] (groups x size), seeded dealing: true
+generation: 1.2 s for all 100 validators in one process (12.3 ms per key), 34 rounds, 673 signatures, 1490 chain posts
+
+| round | messages | bodies B/validator/key | Merkle paths | leaf salts | signed roots | other chain posts |
+|---|---:|---:|---:|---:|---:|---:|
+| Deal | 9900 | 1292.1 | 235.1 | 33.0 | 34.8 | 0.0 |
+| Square | 1408 | 681.1 | 19.1 | 4.7 | 34.8 | 0.0 |
+| Announce | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.8 |
+| Commit | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 2.0 |
+| Check | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 2.1 |
+| Roots | 1584 | 1520.6 | 37.6 | 5.3 | 5.6 | 0.0 |
+| TSend | 880 | 52.8 | 11.8 | 2.9 | 24.7 | 0.0 |
+| TReturn | 1584 | 237.6 | 37.6 | 5.3 | 5.6 | 0.0 |
+| Coin(0) | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.3 |
+| Coin(1) | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.3 |
+| Coin(2) | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.3 |
+| Coin(3) | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.3 |
+| Coin(4) | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.3 |
+| MulSend(0) | 88 | 12.9 | 0.0 | 0.3 | 31.0 | 0.0 |
+| MulSend(1) | 88 | 12.9 | 0.0 | 0.3 | 31.0 | 0.0 |
+| MulSend(2) | 88 | 13.2 | 0.0 | 0.3 | 31.0 | 0.0 |
+| MulReturn(0) | 99 | 14.5 | 2.4 | 0.3 | 0.3 | 0.0 |
+| MulReturn(1) | 99 | 14.5 | 2.4 | 0.3 | 0.3 | 0.0 |
+| MulReturn(2) | 99 | 14.9 | 2.4 | 0.3 | 0.3 | 0.0 |
+| KingPost | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 11.5 |
+| Claim | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.2 |
+| OSend | 99 | 95.6 | 0.0 | 0.3 | 34.8 | 0.0 |
+| all | 16016 | 3962.7 | 348.5 | 53.4 | 234.5 | 18.3 |
+
+sent per validator per key: 4617.4 B = bodies 3962.7 + paths 348.5 + leaf salts 53.4 + signed roots 234.5 + other posts 18.3
+chain per key (what every validator downloads): 25280.6 B = signed roots 23449.8 + other posts 1830.8 (of which the public key itself: 1152)
+largest sender: 12512.5 B per key (2.7 times the mean)
+chain posts: 673 signed roots and 817 others, charged their body only. With an ML-DSA-65 signature of its own on each of those: 281.6 B more sent per validator per key, 28161.0 B more on the chain per key
+
+deal round bodies by purpose (from the message layout; B/validator/key):
+  seeds: 34.0
+  bit candidates: 629.6
+  storage triples: 314.1
+  re-randomisers: 79.7
+  fingerprint blind: 0.3
+  randomness of z: 50.0
+  square masks: 139.6
+  double sharings: 44.6
+  (sum 1291.9; measured deal bodies 1292.1)
+
+release: vote 195 B; all votes right 0.8 ms; 33 wrong votes of 100 8.8 ms (all 33 listed)
+
+$ mpc_bench --n 100 --release
+release, n = 100, f = 33, stored width 8, degree 40, vote 195 B
+
+| silent | wrong | votes | right votes | multiplicity | ms | outcome |
+|---:|---:|---:|---:|---:|---:|---|
+| 0 | 0 | 100 | 100 | unique | 0.8 | released, 0 named |
+| 0 | 33 | 100 | 67 | 3 | 8.9 | released, 33 named |
+| 5 | 28 | 95 | 67 | 2 | 3.6 | released, 28 named |
+| 11 | 22 | 89 | 67 | unique | 1.7 | released, 22 named |
+| 16 | 17 | 84 | 67 | unique | 1.4 | released, 17 named |
+| 22 | 11 | 78 | 67 | unique | 1.1 | released, 11 named |
+| 33 | 0 | 67 | 67 | unique | 0.5 | released, 0 named |
+| 0 | 33 | 99 | 66 | 4 | 7.7 | Uncorrectable |
+| 0 | 33 | 98 | 65 | 5 | 2.2 | Uncorrectable |
+| 0 | 33 | 96 | 63 | 11 | 2.6 | Uncorrectable |
+| 0 | 33 | 95 | 62 | above 24 | 2.2 | Uncorrectable |
+
+$ mpc_bench --n 2000 --release
+release, n = 2000, f = 666, stored width 128, degree 793, vote 60 B
+
+| silent | wrong | votes | right votes | multiplicity | ms | outcome |
+|---:|---:|---:|---:|---:|---:|---|
+| 0 | 0 | 2000 | 2000 | unique | 102.2 | released, 0 named |
+| 0 | 666 | 2000 | 1334 | 3 | 3534.5 | released, 666 named |
+| 111 | 555 | 1889 | 1334 | 2 | 882.9 | released, 555 named |
+| 222 | 444 | 1778 | 1334 | unique | 353.2 | released, 444 named |
+| 333 | 333 | 1667 | 1334 | unique | 263.0 | released, 333 named |
+| 444 | 222 | 1556 | 1334 | unique | 183.7 | released, 222 named |
+| 666 | 0 | 1334 | 1334 | unique | 46.7 | released, 0 named |
+| 0 | 666 | 1976 | 1310 | 4 | 1979.0 | Uncorrectable |
+| 0 | 666 | 1952 | 1286 | 5 | 505.8 | Uncorrectable |
+| 0 | 666 | 1904 | 1238 | 24 | 540.0 | Uncorrectable |
+| 0 | 666 | 1903 | 1237 | above 24 | 462.4 | Uncorrectable |

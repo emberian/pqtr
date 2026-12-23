@@ -40,17 +40,20 @@
 //!   which are stored and released with the shares of `ŝ`, and `z` is `r` read as an integer
 //!   modulo `2^256` ([`release::z_from_shared`]). No hash and no assumption is involved: to an
 //!   adversary with at most `f` shares `z` is uniform up to a statistical distance of `2^-143`.
-//! - Release ([`release`]) decodes stored shares (uniquely, or by list decoding when they are
-//!   packed), checks `KeyValid`, and gives out a key only when `2f + 1` votes agree, which is
-//!   what fixes `z`. With `c` validators missing and `e` wrong that is `c + e <= n - 2f - 1`.
+//! - Every stored share is anchored ([`anchor`]): before the check coin each validator commits
+//!   to a salted hash of its share of each key and a mask share, after it it posts the masked
+//!   fingerprint `⟨ρ, share⟩ + mask`, and the fingerprints of a key lie on one polynomial of
+//!   the stored degree. Release ([`release`]) checks each vote by itself against its anchor and
+//!   interpolates any `degree + 1` valid ones; a vote that is not valid is evidence by itself.
+//!   With `c` validators missing and `e` wrong that is `c + e <= n - degree - 1`.
 #![forbid(unsafe_code)]
 
 pub mod beacon;
+pub mod anchor;
 pub mod bft;
 pub mod ext;
 pub mod faults;
 pub mod field;
-pub mod gs;
 pub mod guard;
 pub mod packed;
 pub mod pool;
@@ -71,7 +74,7 @@ pub use release::{ReleaseError, ReleaseReport, Share};
 
 use field::{F, Q};
 use protocol::{
-    BITS_PER_KEY, BLIND, Committee, DisputeResult, Kind, OutputInput, OutputValue, Pki, Plan,
+    AnchorPlan, BITS_PER_KEY, BLIND, Committee, DisputeResult, Kind, OutputInput, OutputValue, Pki, Plan,
     SessionResult, Target, TypeSpec,
 };
 use pqtr_core::sha3_256;
@@ -123,8 +126,8 @@ impl Params {
 
     /// Packed generation and storage with the default widths: `ell` is `floor(f / 3) + 1` rounded
     /// down to a divisor of 768 (12 at `n = 100`, 192 at `n = 2000`), and stored blocks are two
-    /// thirds as wide (8 and 128), which keeps release list-decodable against `f` wrong votes at a
-    /// small multiplicity (4 at most). Where slot points would meet member points (`n >= 3074`)
+    /// thirds as wide (8 and 128), which keeps the stored degree inside the Johnson radius of the
+    /// honest members (see [`Params::with_widths`]). Where slot points would meet member points (`n >= 3074`)
     /// the next narrower width that fits is taken, down to the unpacked protocol at `n = 3328`.
     /// For `n < 10` this is the unpacked protocol too.
     pub fn packed(n: usize) -> Option<Self> {
@@ -137,10 +140,17 @@ impl Params {
     /// Requirements: both widths divide 768 (so there are no padding slots anywhere) and
     /// `ell_s <= ell`; every posted polynomial is fixed by the honest shares
     /// (`f + 2 ell - 2 <= 2f`, which also gives the `2 (f + ell - 1) + 1 <= n` members that
-    /// squaring needs); slot points and member points are distinct (`n + ell <= 3329`); `f` wrong
-    /// votes among all `n` are list-decodable at release by the decoder as it is built, that is at
-    /// a multiplicity of at most [`release::MAX_MULTIPLICITY`] (which needs a little more than
-    /// `(n - f)^2 > n (f + ell_s - 1)`); and a release vote has an even number of elements.
+    /// squaring needs); slot points and member points are distinct (`n + ell <= 3329`); the
+    /// stored degree `D_s = f + ell_s - 1` is inside the Johnson radius of the `n - f` honest
+    /// members, `(n - f)^2 > n D_s`; and a release vote has an even number of elements.
+    ///
+    /// Why the Johnson condition. The anchors' check (the fingerprints of a key on one polynomial
+    /// of degree `D_s`) is sound when every validator is corrupted before the check coin. When
+    /// some are corrupted after it, its soundness is that of a degree check on what is left:
+    /// proved by unique decoding for `e <= 2f - D_s` late corruptions (26 of 33 at `n = 100`, 539
+    /// of 666 at `n = 2000` at the default widths), and resting on mutual correlated agreement up
+    /// to the Johnson radius beyond that (`docs/reports/pqtr-mpc-improve.md` §14). Outside the
+    /// radius nothing bounds it.
     pub fn with_widths(n: usize, ell: usize, ell_s: usize) -> Option<Self> {
         let p = Self::new(n)?;
         let f = p.f;
@@ -152,7 +162,7 @@ impl Params {
             && ell_s <= ell
             && (ell == 1 || 2 * ell <= f + 2)
             && n + ell <= 3329
-            && (ell_s == 1 || gs::gs_params(n, f + ell_s - 1, n - f, release::MAX_MULTIPLICITY).is_some());
+            && (n - f) * (n - f) > n * (f + ell_s - 1);
         ok.then_some(Self { ell, ell_s, ..p })
     }
 
@@ -206,28 +216,13 @@ impl Params {
         self.share_len() * 3 / 2
     }
 
-    /// Agreeing votes a release needs: `2f + 1`. Fewer could be `f` wrong votes and `f` honest
-    /// ones on a polynomial of the corrupt validators' choosing, which `KeyValid` catches for `ŝ`
-    /// and nothing catches for the shared randomness behind `z`.
-    pub fn release_quorum(self) -> usize {
-        2 * self.f + 1
-    }
-
-    /// Minimum witnesses for [`InvalidShareEvidence`]: `2f + 1`. A block has `ell_s` slots that
-    /// `KeyValid` binds (there are no padding slots), so `f` honest witnesses fix it, which is
-    /// `2f` witnesses. A row of the shared randomness behind `z` has degree `f` and no bound slot,
-    /// so it takes `f + 1` honest witnesses to fix it.
-    pub fn evidence_min_witnesses(self) -> usize {
-        self.release_quorum()
-    }
-
     /// Generate one key with no corruption (convenience).
     pub fn generate(self, rho: [u8; 32]) -> Generated {
         let mut out = self
             .generate_keys(&[rho], &mut Honest)
             .expect("honest generation succeeds");
         let k = out.keys.pop().expect("one key");
-        Generated { ek: k.ek, shares: k.shares, traffic: out.report.traffic }
+        Generated { ek: k.ek, shares: k.shares, anchor: k.anchor, traffic: out.report.traffic }
     }
 
     /// The key-generation session among `members` (the validators not yet excluded), of which at
@@ -252,9 +247,12 @@ impl Params {
             // (`Party::square_blind`). One family of degree `f`, one degree check: nothing is
             // dealt at degree `2f`. The square shares themselves are masked by pairwise mask
             // streams, not by dealt sharings.
-            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false, slots: 1 }], rows: BLIND + main_rows + rhos.len() * release::Z_ELEMS + BLIND * f },
+            // Last, per key, the mask sharing of the key's anchor (one element of the challenge
+            // field): every stored share is anchored (`anchor`).
+            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false, slots: 1 }], rows: BLIND + main_rows + rhos.len() * release::Z_ELEMS + BLIND * f + BLIND * rhos.len() },
         ];
-        Plan::new(session, Kind::KeyGen { rhos: rhos.to_vec(), main_rows }, vec![com], types, relay, points)
+        let anchor = AnchorPlan { committee: 0, family: 0, first: BLIND + main_rows + rhos.len() * release::Z_ELEMS + BLIND * f, keys: rhos.len(), share_len: self.share_len(), blocks: self.blocks(), degree: f, base: 0, n: self.n };
+        Plan::new(session, Kind::KeyGen { rhos: rhos.to_vec(), main_rows }, vec![com], types, relay, points).with_anchor(anchor)
     }
 
     /// The packed key-generation session among `members`, of which at most `corrupt_bound` are
@@ -314,18 +312,20 @@ impl Params {
             }
         }, || OutputInput::KeyGen)?;
         report.traffic.keys = k;
-        let OutputValue::KeyGen { t_hat, s_hat } = value else { unreachable!() };
+        let OutputValue::KeyGen { t_hat, s_hat, anchors } = value else { unreachable!() };
         let len = self.share_len();
-        let keys = (0..k)
-            .map(|key| {
+        let keys = anchors
+            .into_iter()
+            .enumerate()
+            .map(|(key, anchor)| {
                 let mut ek = [0u8; 1184];
                 ring::encode(&t_hat[key * 768..(key + 1) * 768], &mut ek[..1152]);
                 ek[1152..].copy_from_slice(&rhos[key]);
                 let shares = s_hat
                     .iter()
-                    .map(|(&p, s)| Share::from_raw(p, s[key * len..(key + 1) * len].to_vec()))
+                    .map(|(&p, (s, openings))| Share::new(p, s[key * len..(key + 1) * len].to_vec(), openings[key].clone()))
                     .collect();
-                GeneratedKey { ek, shares }
+                GeneratedKey { ek, shares, anchor }
             })
             .collect();
         Ok(KeyGenOutput { keys, report })
@@ -343,14 +343,17 @@ pub(crate) fn main_rows_for(k: usize) -> usize {
 pub struct Generated {
     pub ek: [u8; 1184],
     pub shares: Vec<Share>,
+    pub anchor: anchor::KeyAnchor,
     pub traffic: Traffic,
 }
 
 pub struct GeneratedKey {
     pub ek: [u8; 1184],
     /// Shares of `ŝ` and of the randomness behind `z` of every validator that took part (excluded
-    /// validators hold none).
+    /// validators hold none), each with what opens its anchor.
     pub shares: Vec<Share>,
+    /// The public record against which each share is checked at release.
+    pub anchor: anchor::KeyAnchor,
 }
 
 pub struct KeyGenOutput {
@@ -517,9 +520,9 @@ pub mod conformance {
         crate::canonical_root_inv(y)
     }
 
-    /// The release decoder: rows of degree below `k` from the columns `cols[i]` at `xs[i]`.
+    /// The output phase's decoder: rows of degree below `k` from the columns `cols[i]` at `xs[i]`.
     pub fn decode_columns(xs: &[F], k: usize, targets: &[F], cols: &[&[F]], context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {
-        crate::release::decode_columns(xs, k, targets, cols, context).map(|(values, bad)| (values.to_vec(), bad))
+        crate::sharing::decode_columns(xs, k, targets, cols, context).map(|(values, bad)| (values.to_vec(), bad))
     }
 
     /// The plan of an unpacked key-generation session of all validators, with the links of
@@ -556,3 +559,5 @@ mod tests_audit;
 mod tests_packed;
 #[cfg(test)]
 mod tests_late;
+#[cfg(test)]
+mod tests_anchor;

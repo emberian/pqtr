@@ -1010,3 +1010,207 @@ The rows that release are on or inside the boundary c + e ≤ n − 2f − 1 of 
 | `615b990` | draws per multiplicity; the abort on an exposing fold challenge; `not_small`; the mutation list |
 | `6f4ec59` | a pass of the list decoder that may have lost the true candidate is repeated |
 | (next) | this section, `docs/mpc-2f-mode.md`, the README, `docs/MPC_BENCH.md` and `.txt` |
+
+## 14. 2026-12-23: the square check under corruption after the coin, and release by anchors
+
+Lane `routef`. Notes: `docs/horizon/04-precoin-commitment.md` (the precoin note), `docs/horizon/notes-from-01.md`, Route F of the workshop's L12 lane (`lanes/L12-full-quorum/report.md` §3.2), `docs/mpc-2f-mode.md` §3 to §4, the audit's finding 14. Tags as in §11 ([READ], [RAN], [INFERRED]). Every test count, mutation result and measurement below was taken on the build box on a synced copy of the tree; the saved outputs are in `crates/pqtr-mpc/research/`.
+
+### 14.0 Status
+
+| Item | Status |
+|---|---|
+| What fails today under late corruption | **Established in the code** (§14.1): with the dealt degree-`2f` blind each late set has its own passing challenge (220 of 220 sets at n = 13). |
+| Repair of the unpacked checks | **Built** (commit `a10fa08`): the square check's blind is assembled from `f` sharings of degree `f`; nothing is dealt at degree `2f`; C2 and its family are gone. Bound computed from the code's parameters by a script (§14.3). |
+| Release shares checkable one by one | **Built, both modes** (§14.4 to §14.6): anchors in key generation (both engines), refresh and reshare; release is interpolation of any `degree + 1` valid votes; the count rule, the list decoder and `gs.rs` are deleted. |
+| Evidence with one witness | **Built**: `InvalidShareEvidence` is the signed vote and the validator's anchor entry; no honest vote is ever evidence. |
+| Bytes added, time saved, packed tolerance before and after | **Measured** (§14.7). |
+| Packed checks under late corruption (the note's Level 0 for packed) | **Not built** (§14.9): the `Dc` checks keep their unique-regime tolerance (11 of 33 late corruptions at n = 100, 284 of 666 at n = 2000), and the theorem the note would rest the rest on does not cover the code's challenges. |
+| Privacy against more than `f` | **Analysed** (§14.10): the two changes do not give it; they remove the two reasons the degrees were tied to `f`. |
+
+### 14.1 What fails today: the counterexample in the code
+
+The model's counterexample (the stopped worker's `Late_Square_Instance`, reproduced by the precoin note's §A: 126 passing challenges against 105) is about a model with one check of degree `2f`. The code as it was had two: C2, the degree check of family 1 (26 rows dealt at degree `2f` with secret zero, 13 of them C2's own blind and 13 the square check's blind), and C3, the square check. A late corruption has to make both pass on the same set of members, and their challenges are independent. So the question for the code is whether each late set still has its own passing challenges, and I asked it of `check_values` itself.
+
+`research/late-square-before.rs` (the test module as it was run once, against the tree before `a10fa08`; output `late-square-before.out`): n = 13, f = 4, party 0 corrupt from the start and dealing random errors `δ1`, `δ2` on two chunks of family 1 to the twelve others; after the coin the adversary corrupts three of them and posts, for itself and for those three, what fits the nine that are left. The test sets C2's challenges on a line through two weights, so that the error C2 sees at member `j` is `V (g δ1_j − δ2_j)`, and the wrong square's weight in the plane of the two blind coordinates the errors reach. On a set `T` of nine, "zero at 0" holds for C2 at `g_T = λ_T(δ2)/λ_T(δ1)` and for C3 at `λ_T(δ1) U1 + λ_T(δ2) U2`. [RAN] **For each of the 220 late sets, `check_values` accepts a wrong square at that set's own challenge pair; the 220 pairs are distinct; with no late corruption none is accepted.**
+
+What follows for the bound. Each late set is one pair of independent conditions over `K = GF(3329^13)`, so the probability that some late set passes is at most `N/|K|^2`, with `N` the number of sets of at most `e` members. That is 2^-215 at n = 100: **the code at n = 100 was sound**, by a margin the model (`N/|K|`, 2^-63) does not show, because the model has no C2. It exceeds 2^-128 from n = 196 and 1 from n = 337 (`research/late-soundness.out`), so for the unpacked protocol at n = 400, 1000 or 2000, which `Params::new` admits, there was no bound at all. The precoin note's sentence "the pass probability at degree 2f is about the number of late sets over |K|" is right for the model and wrong for the code by that square; its conclusion, that the dealt blind has to go, stands.
+
+### 14.2 The repair: the blind assembled from sharings of degree `f` (commit `a10fa08`)
+
+`Party::square_blind`: in coordinate `c` of `K`, member `j`'s share of the blind is `Z_c(x_j) = Σ_{i<f} x_j^{i+1} b_{i,c}(x_j)`, with `b_{i,c}` the `13 f` rows of family 0 named by `Plan::square_blind_rows` (after the blind of the degree check, the bit candidates and the rows of `r`). `Z_c` has degree at most `2f` and is zero at 0 whatever the dealers did, so it needs no check of its own: family 1 and C2 are deleted, and the degree check C1 covers the new rows with every other row of the one family.
+
+Why it holds when corruption follows the coin (the precoin note's Theorem 2, whose proof I checked; it is a short argument): once C1 passes on the members that are left with every row of degree `f` there (the event whose complement C1's late bound covers), the values those members post for the square check are values of one polynomial `G = Z + Σ γ_m (x_m^2 − y_m)` fixed before the coin, whichever members are left. All `n` posts must lie on one polynomial of degree `2f`, and it agrees with `G` on at least `2f + 1` points, so it is `G`, and "zero at 0" is `G(0) = 0`: the static test. The choice of the late set selects nothing.
+
+Why `f` rows and not fewer (the note's uniformity argument, which I checked): given the shares of `c ≤ f` members, `Z` is uniform up to `x V_C(x) h(x)` with `h` uniform of degree at most `2f − c − 1`, so the opened polynomial is uniform in the coset the corrupt members' own shares leave. With fewer rows the opening gives linear equations in the bit candidates.
+
+Cost: `13 f − 26` extracted rows more per session, one check value fewer, no round. At n = 100 a session of 8 keys sends 27,603 B per validator per key with it, against 27,519 B in the measurement of §12 (taken before the leaf salts' last change; not a clean comparison). [RAN `anchor-bench-before.out`, first table.]
+
+Tests (`src/tests_late.rs`), on the code:
+- `the_challenge_that_beats_a_degree_2f_check_on_a_late_set_is_refused_by_the_degree_check`: the adversary of §14.1 moved to the only family there is (errors on two chunks of the blind's rows, every honest member hit, C1's challenges on the same kind of line): for each of the 220 late sets, the challenge that would beat a degree-`2f` zero-at-0 check on that set is refused by C1 on that set (`CheckFailure::Degree`); and, exhaustively over the 3,329 points of the line and the 220 sets, no challenge makes the error of degree `f` on any set (four conditions on one unknown).
+- `once_the_degree_check_holds_the_square_check_does_not_depend_on_who_is_left`: errors only at three honest members `S0`; with `S0` corrupted late, C1 passes and the square check refuses a wrong square at eight challenges and accepts the right one; every other late set leaves an error and C1 refuses.
+- `the_square_checks_blind_is_assembled_from_f_rows_of_degree_f`: in an honest session the opened blind is the assembled sum at every member, has degree exactly `2f` and is zero at 0.
+- Mutants M65 (blind from one row) and M66 (blind not zero at 0) are killed (§14.8).
+
+### 14.3 The bound, computed from the code's parameters
+
+`research/late-soundness.py` reads `EXT_DEG`, `Z_ELEMS`, `BITS_PER_KEY`, `main_rows_for`, the rows of family 0, the packed degrees and the default widths from the sources (and stops if a formula is no longer written as it expects). Per attempt, worst case `a = 0`, `e = f`:
+
+`ε ≤ (R((2e + f + 1)e + 1) + e)/|K| + 1/|K| + f · keys/|K|`
+
+(the degree check under late corruption, `c1_error_caught_late`, machine-checked, with `R` the rows it combines; the square check, its polynomial then fixed; an anchored share committed wrong passing its fingerprint, §14.4). [RAN `late-soundness.out`]
+
+| n | keys | R | after the repair | literature constant `2n/|K|` | before: the code `N/|K|^2` | before: the model `N/|K|` |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 8 | 50,043 | 2^-124.8 | 2^-143.3 | 2^-215.4 | 2^-63.3 |
+| 400 | 8 | 51,343 | 2^-120.8 | 2^-141.2 | no bound (2^59) | no bound |
+| 2000 | 1 | 14,897 | 2^-117.9 | 2^-139.9 | no bound | no bound |
+| 2000 | 8 | 58,272 | 2^-115.9 | 2^-138.9 | no bound | no bound |
+| 3328 | 8 | 64,031 | 2^-114.3 | 2^-138.2 | no bound | no bound |
+
+At n = 100 the bound after the repair (2^-124.8, with the machine-checked constant) is weaker than the code's before it (2^-215), because the machine-checked late bound for C1 carries the factor `R(2e + f + 1)e`; with the literature's constant (ePrint 2020/654, Theorem 3.1, which the precoin note read the statement of and I did not re-read) it is 2^-143. The repair is what gives a bound at all from n = 337 on, with no loss of resilience: every late corruption up to `f`, `n = 3f + 1`, thirteen coordinates.
+
+### 14.4 Anchors: what is committed, posted and checked
+
+`src/anchor.rs`. In the session that makes a stored share, before the check coin, each holder commits to one Merkle root over its leaves, one per key:
+
+`leaf = H('pqtr/mpc/v2/anchor' ‖ session ‖ validator ‖ key ‖ salt (32 B) ‖ mask share (one element of K) ‖ anchored share)`
+
+and after the coin posts, per key, `ψ = ⟨ρ, anchored share⟩ + mask share` with `ρ = rho(coin, key)`. Per key, all `n` fingerprints must lie on one polynomial of the stored degree. A vote is (share, mask share, salt, path); it is **valid** if it opens the validator's leaf and has the validator's fingerprint (`KeyAnchor::admits`).
+
+Why a valid vote is the generated share whenever its validator was corrupted (the precoin note's Theorem 4, which I checked): the honest fingerprints are at least `2f + 1`, more than the stored degree, and are values of `⟨ρ, S⟩ + M`, so that is the one polynomial all `n` lie on. A validator honest when it committed hashed its true share, and only that opens its leaf. One corrupt when it committed hashed some `(σ′, μ′)` before `ρ` existed, and its vote is valid only if `⟨ρ, σ′ − σ⟩ = μ − μ′`: probability `1/|K| = 2^-152` per validator and key (and a hash collision). Neither half alone suffices, and a test shows each: a share made after the coin to fit the fingerprint (one linear equation) does not open the leaf; a validator that committed to a share of its choice and posts the honest fingerprint has a vote that opens its leaf and does not fit.
+
+The fingerprint field is `K` itself (13 coordinates). The precoin note leaves the choice open (2 to 11 coordinates). A wrong share that passes is not caught by anything else when it is wrong only in the rows of `r`: `ek` binds `ŝ` and nothing public binds `z`, so two releasers with different sets of valid votes would hold different keys. That makes the per-share error the protocol's other statistical error, and `K` is the field the checks already use; four coordinates (2^-47) would save 13 B per validator and key of public record and need arithmetic of their own.
+
+Where it sits in each kind of session (`AnchorPlan` on the session plan):
+
+| session | the mask sharings | what is anchored | the check of the fingerprints |
+|---|---|---|---|
+| unpacked key generation | `13` rows per key at the end of family 0, degree `f` | the stored share, which the commit round can compute (the announced squares are final by then) | in `check_values`, all or abort; a failure is replayed and blamed like every check |
+| packed key generation | family `FANCHOR`, 13 objects per requested key, degree `Ds` | the stored blocks and the rows of `r` (the blocks exist after `TReturn`) | in the packed `check_values`, values 10 on, all or abort, replayed |
+| reshare (new committee) | a family on the new committee, degree `f2` | `−M′`, with the offset `W` in the anchor: the share `W − M′` is fixed only after the coin | in `check_values`, all or abort, replayed |
+| refresh | a family of degree `Ds` | the old share plus the refreshing rows | **not** replayable: a dispute does not publish old shares. `Plan::refresh_anchor_faults`: at stored degree `≤ f` (unpacked) the fingerprints are decoded, the members off the polynomial are slashed and their anchor records void (they keep no share); above `f` (packed) decoding could put honest members off a polynomial of corrupt members' making, so the attempt ends naming nobody (`AbortReason::AnchorUndecided`) and the old shares and anchors stay |
+
+The packed-refresh row is a real limitation and a new finding: f corrupt validators can stop the proactive refresh of a packed pool (never its release, and never with a wrong share installed). Removing it needs the fingerprints to be checkable when they are posted, which is the precoin note's Level 1 (one-time tags, its §4.3), or a stored degree of at most `f`.
+
+The dispute replay compares a refresh member's posts without the anchor root and the fingerprints (`Plan::replayable`); a mutant that compares them blames honest members (A08).
+
+The pool keeps each slot's anchor and commits to all of them under `KeyPool::anchor_root`, which changes with every refresh and reshare; the pool root over `(slot, ek)` does not change.
+
+### 14.5 Release by interpolation; the boundary; evidence with one witness
+
+`Params::release_attributed(ek, anchor, votes)`: every vote is checked by itself; the valid votes are sorted by validator; the first `degree + 1` are interpolated (blocks at the slot points, `r` at 0, which has degree `f`, below the stored degree); `KeyValid` is checked as a sanity test (its failure would mean a broken binding). Invalid votes are listed. Fewer than `degree + 1` valid votes: `Insufficient`.
+
+**Tolerance**, with `c` validators missing and `e` voting wrong: released if and only if `c + e ≤ n − degree − 1`.
+
+| | before (count rule) | after |
+|---|---:|---:|
+| n = 100 unpacked (degree 33) | 33 | 66 |
+| n = 100 packed (degree 40) | 33 | 59 |
+| n = 2000 unpacked (degree 666) | 666 | 1,333 |
+| n = 2000 packed (degree 793) | 666 | 1,206 |
+
+[RAN `anchored_release_on_both_sides_of_its_boundary`: n = 100 and n = 2000, both modes, dealt keys with dealt anchors (`anchor::dealt`; generation at these sizes is measured, not tested), the splits `(0, f)`, `(f, 0)`, `(f/2, f/2)`, `(0, 0)` and, on the boundary, `(slack − f, f)`, `(slack, 0)`, `(0, slack)`, `(slack/2, slack/2)`, each with one more missing; wrong votes of five kinds (a block or an element of `r` shifted, another mask share, another salt, another validator's share). On the boundary the key is released and exactly the wrong voters named; one more missing gives `Insufficient` and names nobody. 2.7 s for the whole test. `generated_keys_release_from_any_degree_plus_one_valid_votes`: the same on keys the protocol generated and anchored, n = 10, both modes, every number of wrong votes up to the boundary and one past it.]
+
+Within the fault model (`c + e ≤ f`) both rules release; what changes there is that no decoder runs and a wrong vote costs nothing. Outside it (honest validators offline) a release now needs `degree + 1` votes, not `2f + 1`: at n = 2000 unpacked, 667.
+
+**Evidence** (`bft::InvalidShareEvidence`): the signed RATIFY and the accused validator's `AnchorEntry`, tied to the pool's anchor root (and the pool entry to the pool root). It holds if the vote's bytes are not a share and an opening, or the share does not open the leaf or does not have the fingerprint. An honest vote always passes, so no evidence names an honest validator, whatever other validators sign; and none needs witnesses. [RAN `regression_evidence_cannot_frame_honest_validator`: every honest vote under its own entry and under another's; each of five kinds of wrong vote convicted alone; a forged entry convicts nobody. `packed_evidence_cannot_frame_an_honest_validator`: the padding attack of P0-4 has nothing to work on. `end_to_end_bft_rounds_sealed_sibling_evidence_and_fork`, `a_bad_share_recorded_after_the_key_opened_is_evidence`: on the harness.] The `Releaser` judges each recorded RATIFY as it reads it and opens a slot at `degree + 1` valid votes.
+
+### 14.6 What a corrupted validator can still do
+
+- Corrupt when it commits: commit to anything. Generation is not slowed (nothing opens the leaf then); its votes are not valid, so it is an erasure at release, and each wrong vote is evidence. [RAN `a_validator_that_committed_to_a_wrong_share_cannot_vote_validly`]
+- Honest when it commits and corrupted after the coin: post a fingerprint that fits a share of its liking. It is off the polynomial the honest fingerprints fix; the session aborts and the replay names it. [RAN `a_fingerprint_posted_after_a_late_corruption_is_refused_and_its_author_named`, both modes] Under all-or-abort its other move is silence, which aborts and excludes it, as before.
+- Present one key's opening with another key's share: the leaf includes the key's index. [RAN `a_vote_opens_only_the_leaf_of_its_own_key`]
+- In a refresh, unpacked: a wrong fingerprint is decoded and slashed; packed: it stops the refresh (§14.4). [RAN `a_wrong_fingerprint_in_a_refresh_is_decoded_unpacked_and_stops_the_refresh_packed`]
+
+Under late corruption the anchors' check in the packed mode is a degree check of degree `Ds` on dealt rows (the stored blocks come from the storage kings). It is proved by unique decoding for `e ≤ 2f − Ds` late corruptions: 26 of 33 at n = 100, 539 of 666 at n = 2000. Beyond that see §14.9. In the unpacked mode the stored share and the masks are derived from the rows of family 0, so the anchors' check is a derived check and holds at every `e ≤ f` (§14.2's argument).
+
+### 14.7 Cost and time
+
+Same machine, same runs, before (tree at `a10fa08`) and after (`research/anchor-bench.sh`, outputs `anchor-bench-before.out`, `anchor-bench-after.out`; times from a shared machine):
+
+| | before | after | added |
+|---|---:|---:|---:|
+| unpacked, n = 100, 8 keys: B sent per validator per key | 27,603 | 27,664 | 61 |
+| of which own chain posts | 2,094 | 2,118 | 24 (20 B fingerprint, 32/8 B root) |
+| chain per key (all posts) | 209,372 | 211,772 | 2,400 |
+| packed, n = 100, 96 keys: B sent per validator per key | 4,617.4 | 4,655.0 | 37.6 (17.3 of mask dealing, 20.3 of fingerprint and root) |
+| chain per key | 25,280.6 | 27,313.7 | 2,033 |
+| vote, packed n = 100 (1 key / 96 keys a session) | 195 | 251 / 475 | 56 + 32 per level of the path |
+| vote, packed n = 2000, 1 key | 60 | 116 | 56 |
+| vote, unpacked | 1,203 | 1,259 | 56 (1 key) |
+
+The public record per key is one root (shared by the session's keys) and 20 B of fingerprint per validator: 2.0 kB at n = 100, 40 kB at n = 2000. The precoin note's E3 estimated 0.3 to 33 kB for fields of 2 to 11 coordinates; at 13 coordinates the n points cost 40 kB, the `Ds + 1` coefficients of the polynomial 15.9 kB (not used: every validator's own point is what its vote is checked against).
+
+Release time:
+
+| | before | after |
+|---|---:|---:|
+| packed n = 2000, all 2,000 right | 102 ms | 15 ms |
+| packed n = 2000, 666 wrong of 2,000 | 3,535 ms (list decoding, multiplicity 3) | 11.9 ms |
+| packed n = 2000, 111 silent and 555 wrong | 883 ms | 11.8 ms |
+| packed n = 2000, past the boundary | 462 to 1,979 ms to refuse | 4.8 ms |
+| packed n = 100, 33 wrong of 100 | 8.9 ms | 1.0 ms |
+| unpacked n = 2000, 666 wrong of 2,000 | (not run before) | 111 ms |
+
+### 14.8 Tests and mutations
+
+The crate's lib suite at the end: **110 passed, 0 failed** (one run, release, on the build box; a first run found `a_message_said_to_be_missing_…` stale, its adversary re-running a party's program without the commit round's anchors, fixed). The workspace builds with every test, bench and example. New tests: `tests_late` (3), `tests_anchor` (7). Rewritten for anchors: `a_vote_with_another_r_is_not_valid_and_names_its_voter` (was `release_fixes_z_by_2f_plus_1…`), `regression_evidence_cannot_frame_honest_validator`, `packed_evidence_cannot_frame_an_honest_validator`, `admitted_widths_keep_the_stored_degree_inside_the_johnson_radius` (was `stated_release_limits_…`), and the release and evidence parts of a dozen others. Deleted with their subject (the count rule, the list decoder, its draws and multiplicities): `release_with_every_honest_vote_succeeds_however_the_corrupt_divide`, `the_release_boundary_is_2f_plus_1_right_votes_in_both_modes`, `release_tolerates_exactly_n_minus_2f_minus_1_missing_or_wrong_voters`, `release_at_n_2000_against_f_wrong_votes_and_against_silent_plus_wrong`, `a_candidate_on_fewer_columns_than_the_quorum_is_passed_over`, `a_wrong_column_hidden_in_the_decoded_combination_is_corrected`, `hidden_wrong_votes_that_decode_to_another_polynomial_are_drawn_again`, `wrong_votes_that_hide_together_cost_a_draw_and_each_multiplicity_has_eight`, `packed_release_with_every_honest_vote_is_not_stopped_by_votes_on_other_polynomials`, `packed_release_corrects_f_wrong_votes_and_names_only_them`, `few_votes_never_attribute_an_honest_voter`; and `crates/pqtr-conformance/tests/release_rule.rs` (its model, `release_unpacked` of `Release_Decoder.thy`, and `gs_params` describe the deleted rule; its owner and the Isabelle lane were told).
+
+Mutants (`research/mutations.py`, which now takes `--filter` so that a mutant runs against the tests that exercise its check, not the suite; M01, M35, M51, M60, M62 to M64 went with the code they mutated; M10 and M11 follow the dispute's comparison):
+
+| Mutant | What it breaks | Failing tests |
+|---|---|---|
+| M10 | dispute: a missing chain post is a wrong post | `silence_is_absence_and_only_a_wrong_post_is_slashed` |
+| M11 | dispute: a chain post that differs from the replay is an omission | `equivocation_in_dispute_is_blamed`, `silence_is_absence_and_only_a_wrong_post_is_slashed`, `a_fingerprint_posted_after_a_late_corruption_is_refused_and_its_author_named` |
+| M65 | square check: the blind is assembled from one row of degree f, not f | `the_square_checks_blind_is_assembled_from_f_rows_of_degree_f` |
+| M66 | square check: the assembled blind is not zero at 0 (its first power is x^0) | `equivocation_in_dispute_is_blamed`, `fuzz_arbitrary_deviations_never_blame_honest`, `honest_keygen_interop_libcrux_and_z_from_shared_randomness`, `proactive_refresh_keeps_key_and_blames_bad_mask_dealer` and 11 more |
+| A01 | anchor: a vote is valid without its fingerprint | `a_validator_that_committed_to_a_wrong_share_cannot_vote_validly` |
+| A02 | anchor: a vote is valid without opening its leaf | `regression_evidence_cannot_frame_honest_validator`, `a_share_made_to_fit_the_fingerprint_after_the_coin_does_not_open_the_leaf`, `a_validator_that_committed_to_a_wrong_share_cannot_vote_validly`, `anchored_release_on_both_sides_of_its_boundary` and 1 more |
+| A03 | unpacked engine: the fingerprints of a key are not checked | `a_fingerprint_posted_after_a_late_corruption_is_refused_and_its_author_named` |
+| A04 | packed engine: the fingerprints of a key are not checked | `a_fingerprint_posted_after_a_late_corruption_is_refused_and_its_author_named` |
+| A05 | refresh: wrong fingerprints that decoding finds are not named | `a_wrong_fingerprint_in_a_refresh_is_decoded_unpacked_and_stops_the_refresh_packed` |
+| A06 | refresh: fingerprints of a stored degree above f are decoded and their authors named | `a_wrong_fingerprint_in_a_refresh_is_decoded_unpacked_and_stops_the_refresh_packed` |
+| A07 | release: degree valid votes are enough | `honest_keygen_interop_libcrux_and_z_from_shared_randomness`, `anchored_release_on_both_sides_of_its_boundary`, `generated_keys_release_from_any_degree_plus_one_valid_votes` |
+| A08 | dispute: a refresh member's anchor posts are compared with a replay that lacks its old shares | `proactive_refresh_keeps_key_and_blames_bad_mask_dealer` |
+| A09 | evidence: an anchor entry is taken without its path to the pool's anchor root | `regression_evidence_cannot_frame_honest_validator` (after its made-up record was added; it survived the first run) |
+| A10 | evidence: a vote is judged against another validator's entry | `regression_evidence_cannot_frame_honest_validator` |
+| A11 | reshare: the new shares are anchored without the offset W | `regression_reshare_bad_old_side_mask_blames_new_dealer` |
+| A12 | pool: a member whose anchor record is void keeps a share | `a_wrong_fingerprint_in_a_refresh_is_decoded_unpacked_and_stops_the_refresh_packed` |
+
+All sixteen are killed (`research/mutations.py --filter …`, runs on the build box; A09 first survived, which is how the test of a made-up anchor record came to be). The list's 71 entries all name one place (`scripts/mutation-sites.py`).
+
+### 14.9 What the notes had wrong or left open, and the packed checks under late corruption
+
+1. The precoin note §1.2: "the pass probability at degree 2f is about the number of late sets over |K|" holds for the model; the code had two independent degree-`2f` checks, `N/|K|^2`, sound at n = 100 and void from n = 337 (§14.1).
+2. The precoin note §2.3 and §4.1 rest the packed protocol's late bound on Theorem 4.6 of ePrint 2025/2055. [READ the local copy: §4.3 and the statement.] It is stated for combinations by powers of **one** challenge `z` in the code's field (`u0 + z u1 + … + z^M uM`), with a bound linear in `M`. Challenges from `GF(3329^13)` for a code over `GF(3329)` are covered, by reading the code over the extension (its domain lies in the base field, and a base-field word that agrees with a polynomial on more than `k` points is a base-field polynomial there). **Independent challenges per row, which every check of the packed protocol uses, are not covered**, and the theorem's proof is an outline ("generalizes Section 3.2 as follows"), credited to a personal communication ([Hab25]). So the packed checks under late corruption are proved by unique decoding only: per degree, `e ≤ 2f − k` late corruptions, which at n = 100 is 26 for `Ds`, 22 for `D` and 11 for `Dc` (of 33), and at n = 2000 539, 475 and 284 (of 666) (`late-soundness.out` §B). The note's Level 0 for packed (assemble the two `Dc` families from `D`, a degree check for the bit candidates, and the Johnson regime for `D` and `Ds`) is not built here; with independent challenges its Johnson step has no theorem, and with powers of one challenge it would rest on an outlined proof. What holds at n = 2000 with no loss of resilience today is the **unpacked** protocol with the repair of §14.2 (2^-115.9 per 8-key attempt).
+3. The precoin note's release design (§5.2) has no refresh, whose fingerprints are of private inputs; and no reshare, whose shares are fixed after the coin. Both are handled here (§14.4), and the packed refresh's limitation is new.
+4. `notes-from-01.md` costs the anchors at 52 B per validator per key "of public record"; the record is 20 B per validator and key plus one 32-byte root per validator and session, and the vote carries the other 56 B and a path.
+5. `Params::with_widths` admitted a stored width only if the list decoder could reach `f` wrong votes. That reason is gone; the condition is now the one the anchors need, the stored degree inside the Johnson radius (`(n − f)^2 > n Ds`, where a late bound for the anchors' check could be had), and it admits the same default widths at every n from 4 to 3,328.
+
+### 14.10 Privacy against more than `f` colluders
+
+The two changes do not give it. Stored keys keep degree `f` unpacked and `f + ℓ_s − 1` packed (`ℓ_s` slots), private against `f`; the anchors' masks have the stored degree, so the fingerprints hide exactly what the shares do; the assembled blind hides the square check's opening against `f` members and no more: against `2f` colluders each of its `f` rows of degree `f` is fixed by their shares, so `Z` is known.
+
+What they change is that the two reasons the degrees were tied to `f` are gone. Release no longer corrects errors, so a stored sharing of degree up to `2f` releases from `2f + 1` valid votes with no decoder (it did not before: unique decoding at degree `2f` corrects nothing at n = 3f + 1). And checks of degree `2f` are sound under late corruption when what they check is derived from sharings with redundancy (§14.2).
+
+What would give privacy beyond `f`, in order of cost:
+- **Stored keys private against `2f`** (after the session erased): store at degree `2f`, anchored at that degree. The degree-`2f` randomness has to have `2f` coefficients unknown to `2f` colluders, which no combination of degree-`f` sharings has (the last paragraph), so it has to be dealt at degree `2f`; under late corruption that needs the check values bound when posted (the precoin note's Level 1: one-time tags, its §4.3, about 70 B per pair, or a linear opening, 17 to 36 kB per validator and attempt). With that and the anchors of this section, the release works unchanged.
+- **Generation private against more than `f`** colluders that pool their views while at most `f` deviate: squaring needs `2D + 1 ≤ n`, so privacy up to about `n/2 − ℓ`, with checks of dealt sharings above the Johnson radius bound by Level 1. Not modelled.
+- **`2f` from the start**: not with information-theoretic multiplication at n = 3f + 1; no commitment changes that.
+
+### 14.11 Open after this lane
+
+1. The packed checks of degree `Dc` (and `D`, `Ds` beyond unique decoding) under late corruption (§14.9).
+2. An attributable refresh of packed anchors (§14.4): Level 1 binding, or stored degree `f`.
+3. Isabelle: the lane `proofs` is modelling Route F (told the names, the leaf's input order and the rules of §14.4 on the bus). Theorem 2 for the core session is not machine-checked; `c1_error_caught_late` is what §14.3 uses.
+4. A conformance binding of the anchored release to that model, in place of `release_rule.rs`.
+5. `papers/threshold-mlkem`: see its `OUTLINE-NOTES.md`, last section.
+6. A judge must use the anchor root in effect when a vote was signed (§14.4).
+7. The tables of `docs/MPC_BENCH.md` above its release paragraph are from before the anchors.
+
+### 14.12 Commits and files of this section
+
+| Commit | |
+|---|---|
+| `a10fa08` | the square check's blind assembled from sharings of degree `f`; `tests_late`; the pre-repair run (`research/late-square-before.*`); M65, M66 |
+| (the commit that adds this section) | anchors (`anchor.rs`), anchored release (`release.rs`), engines (`protocol.rs`, `packed.rs`), pool and evidence (`pool.rs`, `bft.rs`), `gs.rs` and the list decoder deleted, `tests_anchor`, the measurements and the bounds script, this section |

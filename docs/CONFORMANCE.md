@@ -45,7 +45,7 @@ a function would not be seen by these tests.
 ## Threshold release over GF(3329): field, Shamir, decoders, release (pqtr-mpc)
 
 Theories: `threshold_mlkem/{GF3329, Shamir}`, `e2e/{Availability, Release_Decoder}`.
-Exports: `export/threshold`, `export/e2e`. Tests: `gf3329`, `shamir`, `decode`, `release_rule`.
+Exports: `export/threshold`, `export/e2e`. Tests: `gf3329`, `shamir`, `decode`. (`release_rule` bound the release rule and the list decoder's parameters until the release by anchors replaced both, `docs/reports/pqtr-mpc-improve.md` §14; it was deleted with them.)
 
 | Model definition | Rust function | Status | Checked at | What the test would miss |
 |---|---|---|---|---|
@@ -56,12 +56,12 @@ Exports: `export/threshold`, `export/e2e`. Tests: `gf3329`, `shamir`, `decode`, 
 | Availability: `rs_err`, `rs_ok`, `rs_decode` (a definite description; computed by `rs_search`, proved equal to it by `rs_search_sound`, `rs_search_complete`) | `sharing::rs_decode_row_f` (Berlekamp–Massey) | bound by `decode` (errors and erasures around the radius; the radius exactly for every n ≤ 10 and d; wrong values on a second codeword): same values, same positions, failure on the same boards | 89dae4d | n above 12; repeated points and values ≥ q, which the model excludes |
 | Availability: `vec_decode` (by `vec_decode_search`) | `release::decode_columns` | bound by `decode::vector_boards_agree` (whole votes wrong; each coordinate wrong at its own positions; one coordinate past the radius) | 89dae4d | an error hidden from the joint locator (probability 3329⁻¹³ a case): the slow path is reached only through boards past the joint radius |
 | Release_Decoder: `decode_columns`, `slow_path`, `interp_rows`, `col_bad`, with the row decoder `rd_search` (proved in locale `row_decoder`) and the located set as an argument | `release::decode_columns` | bound by `decode::joint_decoder_agrees_with_its_model` (nothing, the wrong columns, an arbitrary set located) | 89dae4d | the locator itself (`rs_locate_errors_ext`, the hashed weights): the model takes its output as a parameter and proves it does not matter |
-| Release_Decoder: `release_unpacked`, `vote_check`, `release_error` | `Params::release_attributed`, `ell_s = 1` | bound by `release_rule` at the share width 802, n = 4 and 7: the released vector, validators named, agreeing count, and each error in the code's order | 89dae4d | `KeyValid` (next row); a share of the wrong length or with an element ≥ q (the model has these by typing) |
+| Release_Decoder: `release_unpacked`, `vote_check`, `release_error` | none since the anchored release (`Params::release_attributed(ek, anchor, votes)`, `pqtr-mpc-improve.md` §14) | **no code to bind**: the model is of the count rule, which is deleted; a binding of the anchored release to the Route F model (lane `proofs`) is to be written | | |
 | Release_Decoder: `kv` (a predicate parameter) | `release::validate_short_s_and_e` | not executable: the model has no definition. The test instantiates it as "is the generated key" | | what `KeyValid` computes |
-| Release_Decoder: `gs_monomials`, `gs_fits`, `gs_params` | `gs::gs_params` | bound by `release_rule::list_decoding_parameters_agree` (the code's own uses at n = 10 … 2000 and 400 seeded cases) | 89dae4d | agreement 0, where the code's `min_agree * s - 1` underflows and the model's truncates (no caller passes it) |
+| Release_Decoder: `gs_monomials`, `gs_fits`, `gs_params` | none (`gs.rs` is deleted) | **no code to bind** | | |
 | Release_Decoder: `bsearch`, `smallest_agreement` | `gs::smallest_agreement` | bound by the same test, floors from 1 to past m | 89dae4d | floor 0 (as above) |
 | Release_Decoder: `stages`, `release_stages`, `release_floor` | the loop and the floor inside `release::list_decode_columns` and `release_attributed` | not bound: the code has no function that returns the stages; the model side is exported (`release_stages`, `release_floor`) | | |
-| Release_Decoder: `release_packed`, `list_decode_columns`, `decode_agreeing`, `packed_blocks`, locale `list_decoder` | `release_attributed` for `ell_s > 1`, `gs::list_decode` | not executable: the list decoder is a locale parameter (Guruswami–Sudan is not formalized) | | |
+| Release_Decoder: `release_packed`, `list_decode_columns`, `decode_agreeing`, `packed_blocks`, locale `list_decoder` | none (the list decoder is deleted) | **no code to bind** | | |
 | Release_Decoder: `row_decode`, `row_tail`, locale `locator` | `sharing::rs_decode_row_f` | not bound as a model of the code path (the locator is a parameter); the function's output is bound two rows up | | |
 | Threshold_Release, ROM_Release, Random_Function, KEM_Steps, Checks, Exec_Stop: games, oracles, reductions | — | not executable: games over an adversary and an abstract KEM | | |
 
@@ -140,7 +140,7 @@ Exports: `export/keybits`, `export/sharedz`. Tests: `keybits_roots`, `keybits_se
 | Sqrt_Bits: `croot`, `squares`, `half` at 3329 | `canonical_root_inv`, `ROOT_INV` | bound by `keybits_roots` (all 3329 residues) | 89dae4d | nothing on this domain |
 | Sqrt_Bits: `sq`, `bit`; MLKEM_Keygen: `gf_bit`, `gf_res` | `F` products; the root the collector publishes | bound by `keybits_roots` (all 3328 units) | 89dae4d | the share formula (x u + 1)/2, reached only in the next row |
 | MLKEM_Keygen: `mpc_key`, `sq_gen`, `bits_keygen`; Sqrt_Bits: `cbd2`, `cbd_coeffs` (each the image of uniform inputs: `mpc_key_of_uniform`, `sq_gen_of_uniform`, `bits_keygen_of_uniform`, `cbd2_of_uniform_bits`) | `protocol::Party::step` to `keygen_output`, `select_rows`, in an unpacked honest session (4 parties and 1 key; 7 parties and 2 keys) | bound by `keybits_session` | 89dae4d | a change that shows only when the square check fails or a party deviates; a change to the matrix map that stays invertible (the coefficients are recovered by inverting it) |
-| Shared_Z: `zint`, `z_of` | `release::z_from_shared` | bound by `keybits_z`, `keybits_session` | 89dae4d | where `z` sits in a released key (bound by `release_rule`) |
+| Shared_Z: `zint`, `z_of` | `release::z_from_shared` | bound by `keybits_z`, `keybits_session` | 89dae4d | where `z` sits in a released key (was bound by `release_rule`, deleted; now unbound) |
 | — (`mpc_key_exact` assumes units) | `protocol::select_rows`: the first rows with a nonzero square | not executable: no model definition. The test fixes this reading of the theorem | | |
 | `mk` of locale `mpc_release` (NTT order, zetas, matrix expansion, encodings) | `ring.rs` | not executable: a locale parameter. `mlkem768_mpc_release_secure` depends on it without saying which map it is | | every transform convention |
 | the packed bit path | `packed.rs` | not bound (only `canonical_root_inv`, which it shares) | | |
@@ -196,12 +196,13 @@ Each was sent to the owning lane with its input.
 Places where the code refuses and the model function has a value, outside the theorems'
 hypotheses (pinned by tests, sent as information): `sharing::reconstruct` on a zero or
 repeated coordinate past the first t points; `Compiled::new` on nesting over 32 gates or a
-member outside its roster; `gs::gs_params` at agreement 0 (not pinned).
+member outside its roster.
 
-One difference found on the way is closed. Availability's decoder (`vec_decode`) has a value
-on every board with f + 2e < m, and `release_attributed` also needs 2f + 1 votes and 2f + 1 of
-them on the decoding. `Release_Decoder.thy` now models the function as coded
-(`release_unpacked`, with `below_quorum_the_decoders_differ`), and `release_rule` binds it.
+One difference found on the way was closed, and its subject is gone: availability's decoder
+(`vec_decode`) has a value on every board with f + 2e < m, and the count rule needed 2f + 1
+votes on the decoding; `Release_Decoder.thy` modelled the function as it was coded
+(`release_unpacked`, `below_quorum_the_decoders_differ`). Release is now by anchors, with no
+decoder (`docs/reports/pqtr-mpc-improve.md` §14).
 
 ## Summary
 

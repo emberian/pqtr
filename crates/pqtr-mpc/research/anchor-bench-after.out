@@ -1,0 +1,119 @@
+# sh crates/pqtr-mpc/research/anchor-bench.sh --after on the build box, working tree with the anchors (the commit that adds this file), 2026-12-23, same machine as anchor-bench-before.out
+
+$ mpc_bench --n 100 --keys 8 --detail
+| n | f | keys per chunk | stored width | keys | trials | sent B/validator/key | of which p2p | of which Merkle paths and leaf salts | of which own chain posts | chain B/key (all posts) | max validator B/key | vote B | signatures (session) | rounds | gen ms/key (all n simulated) | release ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 33 | 1 | 1 | 8 | 1 | 27664 | 25546 | 5362 | 2118 | 211772 | 27669 | 1203 | 200 | 10 | 123.55 | 6.56 |
+
+$ mpc_bench --n 100 --packed --keys 96 --detail
+packed: n = 100, f = 33, ell = 12, stored width = 8, keys = 96 (8 chunks of 12), degrees D = 44, Dc = 55, Ds = 40 (2f = 66), 49536 rows, 16 collectors, 16 storage kings, compression levels [(37, 1339), (37, 37), (38, 1)] (groups x size), seeded dealing: true
+generation: 0.9 s for all 100 validators in one process (9.7 ms per key), 34 rounds, 673 signatures, 1490 chain posts
+
+| round | messages | bodies B/validator/key | Merkle paths | leaf salts | signed roots | other chain posts |
+|---|---:|---:|---:|---:|---:|---:|
+| Deal | 9900 | 1309.4 | 235.1 | 33.0 | 34.8 | 0.0 |
+| Square | 1408 | 681.1 | 19.1 | 4.7 | 34.8 | 0.0 |
+| Announce | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.8 |
+| Commit | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 2.3 |
+| Check | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 22.1 |
+| Roots | 1584 | 1520.6 | 37.6 | 5.3 | 5.6 | 0.0 |
+| TSend | 880 | 52.8 | 11.8 | 2.9 | 24.7 | 0.0 |
+| TReturn | 1584 | 237.6 | 37.6 | 5.3 | 5.6 | 0.0 |
+| Coin(0) | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.3 |
+| Coin(1) | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.3 |
+| Coin(2) | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.3 |
+| Coin(3) | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.3 |
+| Coin(4) | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.3 |
+| MulSend(0) | 88 | 12.9 | 0.0 | 0.3 | 31.0 | 0.0 |
+| MulSend(1) | 88 | 12.9 | 0.0 | 0.3 | 31.0 | 0.0 |
+| MulSend(2) | 88 | 13.2 | 0.0 | 0.3 | 31.0 | 0.0 |
+| MulReturn(0) | 99 | 14.5 | 2.4 | 0.3 | 0.3 | 0.0 |
+| MulReturn(1) | 99 | 14.5 | 2.4 | 0.3 | 0.3 | 0.0 |
+| MulReturn(2) | 99 | 14.9 | 2.4 | 0.3 | 0.3 | 0.0 |
+| KingPost | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 11.5 |
+| Claim | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.2 |
+| OSend | 99 | 95.6 | 0.0 | 0.3 | 34.8 | 0.0 |
+| all | 16016 | 3980.0 | 348.5 | 53.4 | 234.5 | 38.6 |
+
+sent per validator per key: 4655.0 B = bodies 3980.0 + paths 348.5 + leaf salts 53.4 + signed roots 234.5 + other posts 38.6
+chain per key (what every validator downloads): 27313.7 B = signed roots 23449.8 + other posts 3863.8 (of which the public key itself: 1152)
+largest sender: 12551.2 B per key (2.7 times the mean)
+chain posts: 673 signed roots and 817 others, charged their body only. With an ML-DSA-65 signature of its own on each of those: 281.6 B more sent per validator per key, 28161.0 B more on the chain per key
+
+deal round bodies by purpose (from the message layout; B/validator/key):
+  seeds: 34.0
+  bit candidates: 629.6
+  storage triples: 314.1
+  re-randomisers: 79.7
+  fingerprint blind: 0.3
+  randomness of z: 50.0
+  anchor masks: 17.3
+  square masks: 139.6
+  double sharings: 44.6
+  (sum 1309.2; measured deal bodies 1309.4)
+
+release: vote 475 B (195 of shares, 280 of opening); all votes right 1.4 ms; 33 wrong votes of 100 1.1 ms (all 33 listed)
+
+$ mpc_bench --n 100 --release
+release, n = 100, f = 33, stored width 8, degree 40, vote 251 B (195 B of shares and 56 B of opening), released from any 41 valid votes
+
+| silent | wrong | missing honest | votes | valid | ms | outcome |
+|---:|---:|---:|---:|---:|---:|---|
+| 0 | 0 | 0 | 100 | 100 | 1.5 | released, 0 named |
+| 0 | 33 | 0 | 100 | 67 | 1.0 | released, 33 named |
+| 5 | 28 | 0 | 95 | 67 | 1.0 | released, 28 named |
+| 11 | 22 | 0 | 89 | 67 | 1.0 | released, 22 named |
+| 16 | 17 | 0 | 84 | 67 | 1.0 | released, 17 named |
+| 22 | 11 | 0 | 78 | 67 | 1.0 | released, 11 named |
+| 33 | 0 | 0 | 67 | 67 | 1.0 | released, 0 named |
+| 0 | 33 | 13 | 87 | 54 | 0.8 | released, 33 named |
+| 0 | 33 | 26 | 74 | 41 | 0.7 | released, 33 named |
+| 0 | 33 | 27 | 73 | 40 | 0.6 | Insufficient |
+
+$ mpc_bench --n 2000 --release
+release, n = 2000, f = 666, stored width 128, degree 793, vote 116 B (60 B of shares and 56 B of opening), released from any 794 valid votes
+
+| silent | wrong | missing honest | votes | valid | ms | outcome |
+|---:|---:|---:|---:|---:|---:|---|
+| 0 | 0 | 0 | 2000 | 2000 | 15.0 | released, 0 named |
+| 0 | 666 | 0 | 2000 | 1334 | 11.9 | released, 666 named |
+| 111 | 555 | 0 | 1889 | 1334 | 11.8 | released, 555 named |
+| 222 | 444 | 0 | 1778 | 1334 | 11.7 | released, 444 named |
+| 333 | 333 | 0 | 1667 | 1334 | 11.7 | released, 333 named |
+| 444 | 222 | 0 | 1556 | 1334 | 11.5 | released, 222 named |
+| 666 | 0 | 0 | 1334 | 1334 | 11.4 | released, 0 named |
+| 0 | 666 | 270 | 1730 | 1064 | 10.4 | released, 666 named |
+| 0 | 666 | 540 | 1460 | 794 | 9.6 | released, 666 named |
+| 0 | 666 | 541 | 1459 | 793 | 4.8 | Insufficient |
+
+$ mpc_bench --n 100 --release --unpacked
+release, n = 100, f = 33, stored width 1, degree 33, vote 1259 B (1203 B of shares and 56 B of opening), released from any 34 valid votes
+
+| silent | wrong | missing honest | votes | valid | ms | outcome |
+|---:|---:|---:|---:|---:|---:|---|
+| 0 | 0 | 0 | 100 | 100 | 7.9 | released, 0 named |
+| 0 | 33 | 0 | 100 | 67 | 5.5 | released, 33 named |
+| 5 | 28 | 0 | 95 | 67 | 5.4 | released, 28 named |
+| 11 | 22 | 0 | 89 | 67 | 5.4 | released, 22 named |
+| 16 | 17 | 0 | 84 | 67 | 5.4 | released, 17 named |
+| 22 | 11 | 0 | 78 | 67 | 5.3 | released, 11 named |
+| 33 | 0 | 0 | 67 | 67 | 5.3 | released, 0 named |
+| 0 | 33 | 16 | 84 | 51 | 4.2 | released, 33 named |
+| 0 | 33 | 33 | 67 | 34 | 2.9 | released, 33 named |
+| 0 | 33 | 34 | 66 | 33 | 2.7 | Insufficient |
+
+$ mpc_bench --n 2000 --release --unpacked
+release, n = 2000, f = 666, stored width 1, degree 666, vote 1259 B (1203 B of shares and 56 B of opening), released from any 667 valid votes
+
+| silent | wrong | missing honest | votes | valid | ms | outcome |
+|---:|---:|---:|---:|---:|---:|---|
+| 0 | 0 | 0 | 2000 | 2000 | 158.3 | released, 0 named |
+| 0 | 666 | 0 | 2000 | 1334 | 111.1 | released, 666 named |
+| 111 | 555 | 0 | 1889 | 1334 | 110.0 | released, 555 named |
+| 222 | 444 | 0 | 1778 | 1334 | 109.3 | released, 444 named |
+| 333 | 333 | 0 | 1667 | 1334 | 109.1 | released, 333 named |
+| 444 | 222 | 0 | 1556 | 1334 | 108.2 | released, 222 named |
+| 666 | 0 | 0 | 1334 | 1334 | 106.9 | released, 0 named |
+| 0 | 666 | 333 | 1667 | 1001 | 84.2 | released, 666 named |
+| 0 | 666 | 667 | 1333 | 667 | 58.3 | released, 666 named |
+| 0 | 666 | 668 | 1332 | 666 | 55.4 | Insufficient |

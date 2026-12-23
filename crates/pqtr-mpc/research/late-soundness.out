@@ -1,0 +1,40 @@
+A. Unpacked key generation (Params::new), per attempt, worst case a = 0, e = f
+   |K| = 3329^13 = 2^152.1
+   |    n |   f | keys |     R | after: degree check | + square + anchors | literature 2n/|K| | before: N/|K|^2 (code) | N/|K| (model) |
+   |-----:|----:|-----:|------:|----------:|----------:|-----------:|-----------:|-----------:|
+   |   16 |   5 |    1 |  6304 | 2^ -133.1 | 2^ -133.1 | 2^ -146.9 | 2^  -291.5 | 2^  -139.4 |
+   |   16 |   5 |    8 | 49679 | 2^ -130.2 | 2^ -130.2 | 2^ -145.9 | 2^  -291.5 | 2^  -139.4 |
+   |  100 |  33 |    1 |  6668 | 2^ -127.7 | 2^ -127.7 | 2^ -144.2 | 2^  -215.4 | 2^   -63.3 |
+   |  100 |  33 |    8 | 50043 | 2^ -124.8 | 2^ -124.8 | 2^ -143.3 | 2^  -215.4 | 2^   -63.3 |
+   |  400 | 133 |    1 |  7968 | 2^ -123.5 | 2^ -123.5 | 2^ -142.2 | 2^    59.2 | 2^   211.3 |
+   |  400 | 133 |    8 | 51343 | 2^ -120.8 | 2^ -120.8 | 2^ -141.2 | 2^    59.2 | 2^   211.3 |
+   | 1000 | 333 |    1 | 10568 | 2^ -120.4 | 2^ -120.4 | 2^ -140.9 | 2^   609.5 | 2^   761.6 |
+   | 1000 | 333 |    8 | 53943 | 2^ -118.0 | 2^ -118.0 | 2^ -139.9 | 2^   609.5 | 2^   761.6 |
+   | 2000 | 666 |    1 | 14897 | 2^ -117.9 | 2^ -117.9 | 2^ -139.9 | 2^  1527.0 | 2^  1679.1 |
+   | 2000 | 666 |    8 | 58272 | 2^ -115.9 | 2^ -115.9 | 2^ -138.9 | 2^  1527.0 | 2^  1679.1 |
+   | 3328 | 1109 |    1 | 20656 | 2^ -116.0 | 2^ -116.0 | 2^ -139.2 | 2^  2746.4 | 2^  2898.5 |
+   | 3328 | 1109 |    8 | 64031 | 2^ -114.3 | 2^ -114.3 | 2^ -138.2 | 2^  2746.4 | 2^  2898.5 |
+   (a value above 2^0 is no bound)
+   before the repair, N/|K|^2 first exceeds 2^-128 at n = 196 and 1 at n = 337
+
+B. Packed key generation (Params::packed, default widths), a = 0: late corruptions e tolerated
+   by unique decoding (2e + k + 1 <= n - a, i.e. e <= 2f - k) and whether degree k is inside the
+   Johnson radius ((n - f)^2 > n k), per degree of a check
+   n = 100, f = 33, ell = 12, ell_s = 8
+      f (z rows)                         k =    33: unique for e <=   33 of 33; inside Johnson: True
+      Ds (stored blocks, the anchors)    k =    40: unique for e <=   26 of 33; inside Johnson: True
+      D (fresh sharings)                 k =    44: unique for e <=   22 of 33; inside Johnson: True
+      Dc (storage triples, t-hat)        k =    55: unique for e <=   11 of 33; inside Johnson: False
+      2f                                 k =    66: unique for e <=    0 of 33; inside Johnson: False
+   n = 2000, f = 666, ell = 192, ell_s = 128
+      f (z rows)                         k =   666: unique for e <=  666 of 666; inside Johnson: True
+      Ds (stored blocks, the anchors)    k =   793: unique for e <=  539 of 666; inside Johnson: True
+      D (fresh sharings)                 k =   857: unique for e <=  475 of 666; inside Johnson: True
+      Dc (storage triples, t-hat)        k =  1048: unique for e <=  284 of 666; inside Johnson: False
+      2f                                 k =  1332: unique for e <=    0 of 666; inside Johnson: False
+
+C. Release by anchors: c + e <= n - Ds - 1 (c missing, e wrong), against the count rule's c + e <= f
+   n =  100 unpacked                : degree   33, any   34 valid votes release; tolerates c + e <=   66 (count rule: 33)
+   n =  100 packed, stored width 8  : degree   40, any   41 valid votes release; tolerates c + e <=   59 (count rule: 33)
+   n = 2000 unpacked                : degree  666, any  667 valid votes release; tolerates c + e <= 1333 (count rule: 666)
+   n = 2000 packed, stored width 128: degree  793, any  794 valid votes release; tolerates c + e <= 1206 (count rule: 666)
