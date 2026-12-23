@@ -393,6 +393,11 @@ where the cost is, nor that bytes fall much less than rounds.
    0.989 of ((D−1)/M)·c₂^{R′}, with a standard error of about one per cent; at M = 256 over 2,000 schedules it
    is 0.992, 0.992 and 1.009. This is the term that fixes the 15 layers.
 
+7. **The two exact samplers** of §4.3 [RAN, part 6]: the 24 outcomes of the affine sampler give the 24
+   permutation matrices of size four once each, with every row computed from one product of two label bits;
+   the Fisher–Yates walk on field labels sends the B! choices of indices to B! different arrangements at
+   B = 4 and 5, and the Lagrange rows are its permutation matrix.
+
 Not checked: the counts at M = 4,096 in exact or interval arithmetic. They are float evaluations through
 log-gamma, as in the manuscript, and move by a whole layer only when a sum changes by a factor near B². The
 pair term is in closed form and can be evaluated exactly by hand: at B = 16, R′ = 12 it is

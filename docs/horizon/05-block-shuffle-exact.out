@@ -102,3 +102,7 @@
 5. The one-round block step
    20 random blocks of 16 over GF(2^8), n = 7, t = 2: outputs are degree-t sharings of Q x
    B = 3 over GF(4): the opened differences have one law for all 6 permutations and 64 inputs
+
+6. The samplers of the permutation matrix
+   affine sampler, B = 4: 24 outcomes, 24 distinct permutation matrices, rows from one product each
+   inside-out Fisher-Yates on field labels, B = 4 and 5: B! outcomes, B! distinct arrangements; Lagrange rows are the matrix

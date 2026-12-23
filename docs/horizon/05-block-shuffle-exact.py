@@ -19,6 +19,8 @@
 5. The one-round block step over GF(2^8): the output sharings are sharings
    of Q x, and the opened vector is independent of Q and x (exhaustive at
    B = 3 over GF(4)).
+6. The two exact samplers of the permutation matrix (section 4.3), exhaustively
+   at B = 4 (affine) and B = 4, 5 (Fisher-Yates).
 
 Run: python3 -I 05-block-shuffle-exact.py > 05-block-shuffle-exact.out
 """
@@ -498,6 +500,57 @@ def block_step_checks(rng):
     return True
 
 
+def sampler_checks():
+    """(a) The affine sampler of section 4.3(i): the 24 outcomes of (column, coin, translation) give the 24
+    permutation matrices of size 4, each once, with rows computed from one product of two label bits.
+    (b) The inside-out Fisher-Yates walk of 4.3(ii) on labels in GF(2^8): every choice of indices gives a
+    different arrangement (B = 4 and 5, exhaustively), and the Lagrange rows are its permutation matrix."""
+    N = ((0, 1), (1, 1))                                     # order three on the non-zero vectors of GF(2)^2
+    seen = set()
+    for a1 in ((1, 0), (0, 1), (1, 1)):                      # the accepted first columns
+        for s_ in (0, 1):
+            na1 = (N[0][0] * a1[0] ^ N[0][1] * a1[1], N[1][0] * a1[0] ^ N[1][1] * a1[1])
+            a2 = (na1[0] ^ (s_ & a1[0]), na1[1] ^ (s_ & a1[1]))
+            assert a2 != (0, 0) and a2 != a1
+            for c in ((0, 0), (0, 1), (1, 0), (1, 1)):
+                rows = []
+                for x in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                    y = (a1[0] & x[0] ^ a2[0] & x[1] ^ c[0], a1[1] & x[0] ^ a2[1] & x[1] ^ c[1])
+                    p = y[0] & y[1]                          # the one product of the row
+                    row = (1 ^ y[0] ^ y[1] ^ p, y[0] ^ p, y[1] ^ p, p)   # indicator of y among 00, 10, 01, 11
+                    assert sum(row) == 1
+                    rows.append(row)
+                assert all(sum(r[k] for r in rows) == 1 for k in range(4))
+                assert rows[3] == tuple(1 ^ rows[0][k] ^ rows[1][k] ^ rows[2][k] for k in range(4))
+                seen.add(tuple(rows))
+    assert len(seen) == 24
+    F = GF(0x11D, 8)
+    for B in (4, 5):
+        alpha = list(range(1, B + 1))
+        outs = set()
+        for choice in itertools.product(*[range(i + 1) for i in range(1, B)]):
+            y = [alpha[0]]
+            for i, J in zip(range(1, B), choice):
+                h = [1 if k == J else 0 for k in range(i + 1)]
+                p = [F.mul(h[k], y[k]) for k in range(i)]
+                new_i = F.mul(h[i], alpha[i])
+                for v in p:
+                    new_i ^= v
+                y = [y[k] ^ p[k] ^ F.mul(h[k], alpha[i]) for k in range(i)] + [new_i]
+            assert sorted(y) == alpha
+            outs.add(tuple(y))
+            for yi in y:                                     # Lagrange row: L_k(y_i) = [y_i = alpha_k]
+                for k in range(B):
+                    num, den = 1, 1
+                    for l in range(B):
+                        if l != k:
+                            num = F.mul(num, yi ^ alpha[l])
+                            den = F.mul(den, alpha[k] ^ alpha[l])
+                    assert F.mul(num, F.inv(den)) == (1 if yi == alpha[k] else 0)
+        assert len(outs) == math.factorial(B)
+    return True
+
+
 def main():
     print("1. Lemmas B2-B7 on every shape, exact arithmetic")
     cases = check_first_row_share(13, (2, 3, 4, 5))
@@ -557,6 +610,12 @@ def main():
     assert block_step_checks(rng)
     print("   20 random blocks of 16 over GF(2^8), n = 7, t = 2: outputs are degree-t sharings of Q x")
     print("   B = 3 over GF(4): the opened differences have one law for all 6 permutations and 64 inputs")
+    print()
+    print("6. The samplers of the permutation matrix")
+    assert sampler_checks()
+    print("   affine sampler, B = 4: 24 outcomes, 24 distinct permutation matrices, rows from one product each")
+    print("   inside-out Fisher-Yates on field labels, B = 4 and 5: B! outcomes, B! distinct arrangements; "
+          "Lagrange rows are the matrix")
 
 
 if __name__ == "__main__":
