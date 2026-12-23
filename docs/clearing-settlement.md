@@ -1,5 +1,13 @@
 # Settlement for the price-only clearing: deposits and payouts that keep quiet
 
+> **Status: a design that is not built.** No circuit, program instruction or bridge of this document
+> exists, nothing in it is measured except the JoinSplit it reuses, and no paper may claim settlement
+> from it. Revised on 23 December 2026 after an outside audit found three holes in the first version
+> (§6): a refund that minted value, a deposit that anyone could squat on, and a result post that could
+> freeze every deposit. The repairs are in §§1.2, 2.2–2.4, 2.7 and 3, and conservation is now stated as
+> an invariant with its argument (§3.2). The fill an owner reads is its fill in both modes since the
+> clearing's change of the same day (PROOF.md §§2, 3).
+
 2026-12-22. A design; nothing of it is built. Tags: [READ] from the file named, at the revision named;
 [MEASURED] a number some run in the tree produced, with its source; [ESTIMATE] a number derived here
 and not run; [INFERRED] argued here.
@@ -15,8 +23,11 @@ Sources. The clearing: `papers/clearing-price/main.tex` and `appendix.tex`, the 
 - **Funding.** Before it reserves a slot, a trader makes one ordinary pool JoinSplit whose first output
   is a *deposit note*: in the asset its order gives, of exactly the order's worst case (a buyer
   `π(L)·q` money, a seller `q` lots), with an `app_tag` that commits to the *terms*: market, batch,
-  the order, a pad `κ` of the trader's choice, the payout owner and the payout salts. The note's
-  commitment is the reservation's funding reference, a field the code already has. Real JoinSplit
+  the order, a pad `κ` of the trader's choice, the one-time holder key of the slot it will reserve,
+  the payout owner and the payout salts. The note's commitment is the reservation's funding
+  reference, a field the code already has. Any number of reservations may name it; at the decision
+  only the first slot that the validators confirm for it is live, and only its owner can make a slot
+  confirmable (§2.2), so naming somebody else's deposit blocks nothing. Real JoinSplit
   inputs must have `app_tag = 0`, so the trader cannot spend the deposit again; only the new SETTLE
   circuit can.
 - **The link** (§2.3). The clearing hands every trader its shares of two *answer rows*, the packed
@@ -27,12 +38,15 @@ Sources. The clearing: `papers/clearing-price/main.tex` and `appendix.tex`, the 
   and make the deposit hold exactly the worst case. Each validator checks its own leaf against the
   shares it holds, and the slot is funded when `2f + 1` validators confirm. Then `f + 1` honest
   confirmations pin both polynomials.
-- **The clearing does not change.** Same openings, same rounds, same preprocessing, both modes. The
-  order string grows by 34 bytes (`κ̂`, `R_o`).
+- **The clearing does not change for settlement.** Same openings, same rounds, same preprocessing, both
+  modes. The order string grows by 34 bytes (`κ̂`, `R_o`).
 - **Payout** (§2.4). After the result is certified, the trader proves SETTLE on the pool chain. It
   opens its deposit and reads `v_o = z_o + κ̂_o − κ`, which is its own result, from the public opening
   `z_o`. From the result it computes its fill `x` and net units `δ = x − ς·q`, and creates two
-  standard notes for its own owner: money `(1−ς)·π(L)·q − π(p*)·δ` and goods `ς·u·q + u·δ`. No token
+  standard notes for its own owner: money `(1−ς)·π(L)·q − π(p*)·δ` and goods `ς·u·q + u·δ`. The
+  circuit checks that the deposit it spends holds exactly the worst case of the terms' order in the
+  terms' asset, so the payout is a conversion of what was deposited and nothing else. A REFUND pays
+  back the deposit note's own asset and amount, read from the note, not from the terms. No token
   leaves the pool vaults, and the netting is the auction's own: `Σδ = 0`.
 - **Public after it:** the price, the order count, the blank slots, and the times of reservations and
   strings, as now. Added: which pool JoinSplit funded which slot, and when each slot settled or was
@@ -40,10 +54,12 @@ Sources. The clearing: `papers/clearing-price/main.tex` and `appendix.tex`, the 
   stay hidden. A relayer sees only this public data and the network origin of what it relays. A
   committee with at most `f` corrupt validators learns no more than the public, which is Theorem 1
   extended (§3.1).
-- **Funds** (§3.2–3.3). With at most `f` corrupt validators, payouts conserve each asset exactly:
-  no rounding, each deposit is used once, and an aborted or blank slot gets its deposit back. Against
-  any committee, an honest trader either gets its deposit back or makes exactly the trade its order
-  makes at the published price. **The pool's solvency in the market's two assets is not protected
+- **Funds** (§3.2–3.3). With at most `f` corrupt validators, payouts conserve each asset exactly. This
+  is an invariant of every transaction on the pool chain, stated and argued in §3.2: no rounding, each
+  deposit is used once, and an aborted or blank slot gets its deposit back. Against any committee, an
+  honest trader either gets its deposit back or makes exactly the trade its order makes at the
+  published price: the result is posted as an explicit list of live deposits, so every deposit can
+  always take one of the two exits. **The pool's solvency in the market's two assets is not protected
   above `f` corrupt validators.** A counterexample is in §3.3. The only variant we found that bounds
   the damage publishes the multiset of net fills.
 - **Costs** (§2.6). Per order on the pool chain: one standard JoinSplit, measured at 268,890 proof
@@ -114,15 +130,17 @@ transaction happened, when, through which relayer, and fresh random handles for 
    trader may create any deposit.
 1. **Reserve.** As step 0 of `F_price`, with funding reference `d`.
 2. **Orders.** As step 1. An honest trader's order is the one it funded. A corrupt trader's slot is
-   live only if its deposit is exactly `w(order)` in `A(ς)` for batch `b` and is referenced by that
-   slot alone; otherwise the simulator gives `⊥`. The simulator may blank honest slots and learns
+   live only if its deposit is exactly `w(order)` in `A(ς)` for batch `b`, names this slot's holder,
+   and no earlier slot of `b` is live with the same deposit; otherwise the simulator gives `⊥`. A slot
+   that names another party's deposit is blank and changes nothing for that party. The simulator may blank honest slots and learns
    nothing by doing so. With delivery in time it never does.
 3. **Clearing.** As steps 2–3 of `F_price`: everyone gets `(B, R, p*)`, and the owner of a live `o`
    gets `y_o`.
 4. **Settle.** At a time of its choice, the owner of a live `o` with fill `x_o` and `δ_o = x_o − ς_o q_o`
    receives money `(1−ς_o)·π(L_o)·q_o − π(p*)·δ_o` and goods `ς_o·u·q_o + u·δ_o` in fresh notes owned
-   by `ω_o`. The owner of a blank slot, or of a deposit attached to no slot of `b`, receives its
-   deposit back. Everyone learns the slot or deposit handle, the time, and fresh handles.
+   by `ω_o`. The owner of a blank slot, or of a deposit attached to no live slot of `b`, receives its
+   deposit back: the same asset and amount. Everyone learns the slot or deposit handle, the time, and
+   fresh handles.
 5. **Stop.** If the batch stops (the with-stop variant of PROOF.md §3), or no result exists by
    `T_res`, no slot settles and every deposit of `b` is refundable.
 
@@ -211,8 +229,10 @@ Two further candidates were considered for the link.
 **Market id** `mid = keccak256("pqtr/settle/market/v1" || a_M || a_G || N || π table || u || b || mode ||
 committee id || pool scope)`.
 
-**Terms** `T = (mid 32, b 8, κ 8, L 8, q 8, ς 8, ω 32, σ_M 24, σ_G 24)`. That is 152 bytes. `κ` is
-uniform in `GF(P)`, chosen by the trader; `σ_M` and `σ_G` are the payout salts. `termsTag(T) =
+**Terms** `T = (mid 32, b 8, κ 8, L 8, q 8, ς 8, η 32, ω 32, σ_M 24, σ_G 24)`. That is 184 bytes. `κ` is
+uniform in `GF(P)`, chosen by the trader; `η` is the holder of the slot the trader will reserve (the
+hash of a `pqtr_sched::OneTimeKey`, made before the deposit; the slot's cell must be signed by that
+key); `σ_M` and `σ_G` are the payout salts. `termsTag(T) =
 TurboSHAKE256("pqtr/settle/T/v1" || T)`, two blocks.
 
 **Deposit note** `D = note5Commit(A(ς), w(L, q, ς), ω, termsTag(T), s_D)`, created as `out_note0` of a
@@ -247,23 +267,41 @@ shared secret of the reservation's ciphertext for validator `j`. Only the trader
 
 **Admission check of validator `j` for slot `o`:**
 - (a) the string is well formed (`Fields::decode`, with `κ̂ < P`);
-- (b) `cm_D` is a leaf of the pool tree under a *finalized* root, and no other slot of `b` names it;
-- (c) `π_bind` verifies on `(mid, b, o, Δ_o, κ̂_o, cm_D, R_o)`;
+- (b) `cm_D` is a leaf of the pool tree under a *finalized* root;
+- (c) `π_bind` verifies on `(mid, b, o, η_o, Δ_o, κ̂_o, cm_D, R_o)`, where `η_o` is the holder of slot `o`
+  on record;
 - (d) the leaves hash to `R_o`;
 - (e) `ℓ_j` equals the leaf made from its own shares of `Π_o` and `π_o`, which are linear combinations
   of its stock, and from `s_j`.
 
-If all hold, it confirms. The salts are derived from slot keys, which are erased when the batch is
+If all hold, it confirms. Whether another slot names the same `cm_D` is not checked here: the first
+version refused such a slot (here and in `World::request`), and that rule is what let anybody who
+reserved a slot naming a victim's public `cm_D` first lock the victim out of its batch (audit CS-2).
+
+**Decision.** A slot is live iff its string is well formed, its cell is signed by its holder, it has
+`2f + 1` confirmations, and no earlier slot of `b` (in ticket order) that names the same `cm_D` is
+live. A slot that names a deposit but cannot be confirmed is blank and displaces nothing: confirmation
+needs a BIND proof, which needs the opening of `cm_D`, and BIND's statement 7 needs the slot's holder
+to be the `η` in the terms. So for each deposit at most one slot is live, and that slot was reserved by
+the deposit's owner.
+
+The salts are derived from slot keys, which are erased when the batch is
 fixed (PROOF.md §10.4). Confirmation comes before that, so the erasure schedule does not change.
 
-**Result record.** `E_o = (o, cm_D, live | blank, z_o, κ̂_o)` for each reserved slot. `W` is the
-keccak256 Merkle root over the `E_o` in slot order, and `A_b` is the keccak256 root over the sorted
-list of attached `cm_D`. The record is `RES_b = (mid, b, p*, B, W, A_b)`. On a stop the record is
-`STOP_b = (mid, b)`. Both are signed by the validators in their round roots.
+**Result record.** For each *live* slot the entry `E_o = (o, cm_D, z_o, κ̂_o)`, in slot order; the
+list `M_b` of these entries; and `RES_b = (mid, b, p*, B, h(M_b))`, where `h` is a keccak256 hash chain
+over the entries. On a stop the record is `STOP_b = (mid, b)`. Both are signed by the validators in
+their round roots. `M_b` itself is data that anyone may post (§2.4); the signature covers its hash.
+Blank slots and unattached deposits have no entry: absence from `M_b` is what lets them refund. The
+first version published only two Merkle roots (`W` over all entries, `A_b` over the sorted attached
+deposits). A certified record with roots over nothing, or over an unsorted list, then left no deposit
+a path to either exit, and froze every deposit of the batch (audit CS-3). With the list on chain the
+program decides each exit by a lookup, and no form of the record can take both exits from a
+deposit.
 
 ### 2.3 BIND: the link between a deposit and the shares
 
-**Statement** `BIND(mid, b, o, Δ, κ̂, cm_D, R_o)`. There exist:
+**Statement** `BIND(mid, b, o, η, Δ, κ̂, cm_D, R_o)`. There exist:
 - an opening `(A, w, ω, T, s_D)` of `cm_D`;
 - polynomials `Φ_0` and `Φ_1` of degree at most `f` over `GF(P)`, given by their coefficients;
 - salts `s_1..s_n`.
@@ -278,19 +316,22 @@ They satisfy:
    2^{w_j}`, then `ς = Δ_ς ⊕ β` and `q_i = Δ_{q,i} ⊕ r_i`. For units `q = 1`.
 5. `T.κ = κ̂ + Φ_1(0) mod P`.
 6. `A = A(T.ς)` and `w = w(T.L, T.q, T.ς)`.
+7. `T.η = η`, the holder of slot `o` on record.
 
 **Lemma B (binding).** Let at most `f` validators be corrupt. Suppose slot `o` is live, so `2f + 1`
 validators confirmed it, and `π_bind` is accepted. Then, except with the knowledge error of the proof
 system and the probability of a TurboSHAKE collision among the calls of the two traces:
 - `Φ_0` and `Φ_1` are the polynomials of the answer rows that the honest validators hold;
 - the terms in `cm_D` carry the order that the clearing will clear, and `κ = κ̂_o + π_o`;
-- `cm_D` holds exactly the worst case of that order, in its asset.
+- `cm_D` holds exactly the worst case of that order, in its asset;
+- the slot was reserved under the holder that the deposit's owner named.
 
 *Proof.* At least `f + 1` of the confirmers are honest. Each checked (e) against its real shares. By
 collision resistance the proof's preimage of `ℓ_j` is that share pair. So `Φ_0` and `Φ_1` agree with
 the true polynomials at `f + 1` points. Both have degree at most `f`, so they are equal. Statements 4
-to 6 follow. A decision that a slot is funded, made before any opening, also fixes which `cm_D` each
-live slot uses. `T.b = b` and uniqueness in (b) give each deposit at most one slot. ∎
+to 7 follow. A decision that a slot is funded, made before any opening, also fixes which `cm_D` each
+live slot uses. `T.b = b` and the decision's rule (the first confirmed slot naming `cm_D`) give each
+deposit at most one live slot. ∎
 
 A trader that cheats in BIND only loses its own slot, which is then blank. This needs no complaint
 round. Honest validators confirm whatever is right, and nothing they publish depends on an honest
@@ -313,45 +354,54 @@ verified on chain once, after which the validators would read one receipt per sl
 
 ### 2.4 SETTLE: the payout
 
-**Statement** `SETTLE(pool_root, pool_scope, cm_D, nf, mid, b, mode, p*, z, κ̂, cm_M, cm_G)`. There
-exists an opening `(A, w, ω, T, s_D)` such that:
+**Statement** `SETTLE(pool_root, pool_scope, cm_D, nf, mid, b, kind, p*, z, κ̂, cm_M, cm_G)`, with
+`kind ∈ {SETTLE, REFUND}`. There exists an opening `(A, w, ω, T, s_D)` such that:
 1. `cm_D` opens to it and is a member of `pool_root` at depth 12; `nf = H("pqtr/settle/nf/v1" || cm_D
    || pool_scope)`. The nullifier is public by design: `cm_D` is public, and the nullifier only
    prevents a second spend.
 2. `T.mid = mid` and `T.b = b`.
-3. `mode = SETTLE`:
-   - Compute `v = z + κ̂ − T.κ mod P`, which is `v_o` by Lemma B.
-   - The fill `x`:
-     - If `L > p*`, `x = q`; if `L < p*`, `x = 0`.
-     - If `L = p*` in mode `Value`: `x = min(max(τ, 0), q)`, where `τ` is the centered `v·q^{-1}`.
-       The witness supplies `τ`, and the circuit checks `q·τ ≡ v` and `|τ| ≤ (P−1)/2`; `x = 0` if
-       `q = 0`.
-     - If `L = p*` in mode `Bit`: `x = v` if `v ∈ {0, 1}`, else `0`.
+3. `kind = SETTLE`:
+   - `A = A(T.ς)` and `w = w(T.L, T.q, T.ς)`: the deposit holds the worst case of the terms' order in the
+     terms' asset. (The first version left this to BIND, which a deposit that no slot used never ran;
+     with REFUND paying from the terms that minted value, audit CS-1. Checking it here also holds
+     when more than `f` validators confirmed a false BIND.)
+   - Compute `v = z + κ̂ − T.κ mod P`, which is `v_o` by Lemma B: the fill, in both modes.
+   - The fill `x`: `q` if `L > p*`; `0` if `L < p*`; if `L = p*`, `x = v` read as an integer in
+     `[0, P)` when `v ≤ q`, and `0` otherwise.
    - `δ = x − ς·q`.
-   - `mode = REFUND`: `δ = 0`.
-4. `money = (1−ς)·π(L)·q − π(p*)·δ` and `goods = ς·u·q + u·δ`, as integers, both in `[0, 2^64)`.
-5. `cm_M = note5Commit(a_M, money, ω, 0, σ_M)` and `cm_G = note5Commit(a_G, goods, ω, 0, σ_G)`.
+   - `money = (1−ς)·π(L)·q − π(p*)·δ` and `goods = ς·u·q + u·δ`, as integers, both in `[0, 2^64)`;
+     `cm_M = note5Commit(a_M, money, ω, 0, σ_M)` and `cm_G = note5Commit(a_G, goods, ω, 0, σ_G)`.
+4. `kind = REFUND`: one note `cm_M = note5Commit(A, w, ω, 0, σ_M)`, the deposit's own asset and amount,
+   and `cm_G` the pool's empty-output commitment. Nothing of the terms' order enters.
 
 Statement 3 follows `Order::read` (PROOF.md §2, "Delivery") with the order taken from the terms. It is
 total: for every `z`, some `x` within the order is defined. So an honest trader can always settle once
-a result exists. That is why a corrupt result can force at most a trade the order allows at `p*`
-(§3.3).
+its slot is in the result. That is why a corrupt result can force at most a trade the order allows at
+`p*` (§3.3).
 
 **The program's new instructions:**
-- `RESULT(RES_b, certificate)`: accepted only before `T_res(b)` and only once. It stores `p*`, `W` and
-  `A_b`.
-- `DEAD(b)`: anyone may call it after `T_res(b)` if no result is stored, or with a certified `STOP_b`.
-  It marks `b` dead. A result that comes later is refused, so a batch either settles or refunds, never
-  both.
-- `SETTLE`: needs `b` resolved and a keccak256 path to `E_o = (o, cm_D, live, z, κ̂)` under `W`.
-  `REFUND` needs one of three things:
-  - `b` is dead;
-  - a path to `(o, cm_D, blank, ·)`;
-  - a sorted non-membership proof of `cm_D` under `A_b`, for a deposit that no slot used.
+- `RESULT(RES_b, certificate)`: accepted only before `T_res(b)` and only once. It stores `p*` and the
+  certified hash `h(M_b)`, and opens the batch's list for posting.
+- `POST(b, entries)`: anyone appends entries of `M_b` in slot order. The program extends the hash chain
+  and records each entry under its `cm_D`; an entry whose `cm_D` is already recorded for `b`, or whose
+  slot is not above the last one posted, is refused.
+- `FINAL(b)`: accepted before `T_res(b) + T_post` if the chain over the posted entries equals `h(M_b)`.
+  It marks `b` resolved.
+- `DEAD(b)`: anyone may call it after `T_res(b) + T_post` if `b` is not resolved, or at any time with a
+  certified `STOP_b`. It marks `b` dead. A `FINAL` that comes later is refused, so a batch either
+  settles or refunds, never both.
+- `SETTLE`: needs `b` resolved and an entry `(o, cm_D, z, κ̂)` recorded for `b`; the program supplies
+  `z`, `κ̂` and `p*` as public inputs.
+- `REFUND`: needs `b` dead, or `b` resolved and no entry recorded under `cm_D`.
 
-  Both then verify the proof, mark `nf` and append `cm_M` and `cm_G`.
+  Both then verify the proof, mark `nf` and append the output commitments.
 
-**Size** [ESTIMATE]. 1 note, 2 terms, 1 nullifier, 12 path steps and 2 payouts make 18 Keccak calls.
+So for every deposit of `b`, once `b` is resolved or dead, exactly one exit is open: SETTLE if `b` is
+resolved and the deposit has an entry, REFUND otherwise. This depends on nothing but the program's
+own checks, whatever the certified record says.
+
+**Size** [ESTIMATE]. 1 note, 2 terms, 1 nullifier, 12 path steps and 2 payouts make 18 Keccak calls
+(the result's entry is read by the program, not proved).
 That is the slot count of the banked depth-2 JoinSplit (`POOL5_JOINSPLIT_BANKED_D2_SLBC_GZ`: 18 slots,
 6,290 words) plus a few hundred words of arithmetic. It fits the Solana cap. Its compute units are not
 measured. The depth-12 JoinSplit, at 13,410 words and 39.2M CU, is the nearest measured point above
@@ -386,6 +436,7 @@ is open.** Nothing in this document makes it cheaper.
 | Openings and rounds of the clearing | unchanged | [INFERRED] §4 |
 | Pool tree | 4 leaves per order (deposit, change, two payouts), 3 nullifiers; capacity 4^12 = 16,777,216 | [READ] `pool5.rs` |
 | Bridge | once per batch; open | §2.5 |
+| The live list `M_b` on the pool chain | about 38 B a live slot (`o` 2, `cm_D` 32, `z` and `κ̂` 2 each for units): 38 KB for 1,000, about 10 transactions of 4,096 B, and a map entry per live deposit until it settles | [ESTIMATE] §2.2 |
 
 On Solana every order costs two pool verifications. The deposit's 145 stage packets are measured. The
 per-transaction limits are 1.4M CU and 4,096 B (hyperparameters.md, finding 5). A batch of 1,000
@@ -398,10 +449,15 @@ before the reservation. Only SETTLE follows the batch, and it can wait.
 | Case | What happens |
 |---|---|
 | The batch stops (fewer than `2f + 1` honest holders, PROOF.md §3 with a stop) | `STOP_b` or `T_res` makes `b` dead. Every deposit naming `b` refunds with `δ = 0`. |
-| A reserved slot with no string, or whose replies did not decode | blank in `RES_b`, so REFUND |
+| A reserved slot with no string, or whose replies did not decode | blank, so no entry in `M_b`, so REFUND |
 | A string whose funding is not confirmed (bad `π_bind`, a wrong leaf, `cm_D` absent, unfinalized or reused) | blank, so REFUND if `cm_D` exists. A missing `cm_D` has nothing to return. |
-| A deposit naming `b` that no reservation used | REFUND by non-membership under `A_b`, once `b` is resolved or dead |
-| A deposit attached to a live slot, whose owner would rather back out | impossible: REFUND needs dead, blank or unattached. No free option after the decision. |
+| A deposit naming `b` that no reservation used | no entry in `M_b`: REFUND once `b` is resolved or dead |
+| Another party reserves a slot naming my `cm_D`, before me | its slot cannot be confirmed (no opening, and BIND's statement 7 needs my holder); mine is the first confirmed slot naming `cm_D` and is live |
+| I reserve two slots naming my own `cm_D` | only the first confirmed one is live; the other is blank and refunds nothing, because the deposit is attached to the live one |
+| A dust deposit whose terms claim a large order | SETTLE refuses it (statement 3 checks `A` and `w` against the terms); REFUND pays back the dust |
+| A certified record that is malformed: wrong hash, entries never posted | `FINAL` fails, so `b` is dead after `T_res + T_post` and every deposit refunds |
+| A certified record that lists a deposit as live which was not | that deposit settles within its order at `p*` (more than `f` corrupt validators; §3.3) |
+| A deposit attached to a live slot, whose owner would rather back out | impossible: REFUND needs `b` dead or no entry. No free option after the decision. |
 | A trader that never settles | its deposit stays locked, and it alone loses. Others settle independently. |
 | The result comes after `T_res` | refused; the batch is dead |
 | A reorg of the pool chain under a confirmation | ruled out by confirming only against finalized roots |
@@ -409,7 +465,7 @@ before the reservation. Only SETTLE follows the batch, and it can wait.
 
 **The unlinked variant.** Replace `cm_D` in BIND, the string and SETTLE by a membership proof and a
 nullifier `H(T.k || leaf_idx || pool_scope)` with a secret `k` in the terms. Each proof grows by 12
-Keccak calls, and `A_b` and the reservation's funding reference become that nullifier. The gain is
+Keccak calls, and the entries of `M_b` and the reservation's funding reference carry that nullifier. The gain is
 that a deposit's time no longer tells when its owner traded. A deployment that needs deposits long
 before the order and unlinked from it should take this variant.
 
@@ -469,33 +525,52 @@ data and nothing else. Corollary 2 carries over with the same erasure E0.
 
 ### 3.2 Funds with at most `f` corrupt validators (Theorem S2)
 
-Assume P1–P4, Theorem 3 and at most `f` corrupt validators. Then, except with the soundness and
-collision errors of the proofs:
+**Exercisable value.** For a deposit note `D` of batch `b` with opening `(A, w, ω, T, s_D)`, its
+*exercisable value* is a pair of amounts in `(a_M, a_G)`:
+- while `b` is neither resolved nor dead, and whenever `D` has no entry in `M_b`: `(A, w)`, that is `w`
+  in its own asset;
+- when `b` is resolved and `D` has an entry `(o, cm_D, z, κ̂)`: the amounts `(money, goods)` that
+  SETTLE's statement 3 computes from `T`, `p*`, `z` and `κ̂`, provided `A = A(T.ς)` and
+  `w = w(T.L, T.q, T.ς)`; and `(A, w)` again if not, since then no SETTLE exists and the entry is
+  inert. (Such an entry can be certified only by more than `f` validators.)
 
-- **(a)** Each deposit is consumed at most once. The nullifier comes from `cm_D`, and each `cm_D` is
-  attached to at most one slot (Lemma B).
-- **(b)** A SETTLE of a live slot pays exactly `F_settle`'s amounts:
-  - The record is the honest one, because `2f + 1` signers include `f + 1` honest ones and they sign
-    only decoded values. By Theorem 3(b) these are correct.
-  - So `z_o = v_o + π_o`.
-  - By Lemma B, `T.κ − κ̂_o = π_o` and the terms' order is the cleared one, so `v = v_o`.
-  - By Theorem 3(d), statement 3 of SETTLE then gives the tie rule's fill `x_o`.
-- **(c) Conservation per asset.** Define a deposit note's *exercisable value* as what its one
-  admissible spend pays: SETTLE if the batch resolved and the slot is live, REFUND otherwise. The sum
-  of exercisable values over a resolved batch is
-  - money: `Σ_o (1−ς_o)π(L_o)q_o − π(p*)·Σ_o δ_o`;
-  - goods: `Σ_o ς_o u q_o + u·Σ_o δ_o`.
+**Invariant (conservation).** For each asset `a`, the vault's holdings of `a` equal the sum of the
+amounts in `a` of every unspent ordinary note plus the sum of the exercisable values in `a` of every
+unspent deposit note. With at most `f` corrupt validators every transaction of the pool chain keeps
+it, except with the soundness and collision errors of the proofs.
 
-  `Σ_o δ_o = Σ_o x_o − S = 0`, because the fills add up to `S` (Theorem 3(d)). So in each asset the
-  sum equals what the deposits hold. A blank slot has `δ = 0` both in the clearing and in REFUND, and a
-  dead batch has `δ = 0` for all. The arithmetic is in integers with no division (`τ` is checked by a
-  product), so nothing rounds, and no dust appears in either asset.
-- **(d)** No party can mint or lose value. The vaults do not move, and the exercisable claims on each
-  asset are constant at every moment. A deposit that is never settled is a claim never exercised, and
-  the vault holds more than the claims.
-- **(e)** No other party can redirect a payout or change its value. The commitments `cm_M` and `cm_G`
+*Argument, transaction by transaction.*
+- A *JoinSplit*, including the one that creates a deposit: the pool's conservation constraint, with
+  the deposit counted at its face `(A, w)`, which is its exercisable value while `b` is open.
+- `RESULT`, `POST`, `DEAD`: they move no note and change no exercisable value; a dead batch keeps every
+  deposit at `(A, w)`.
+- `FINAL(b)`: it changes the exercisable value of exactly the deposits with an entry, from `(A, w)` to
+  the payout. With at most `f` corrupt validators the certified list is the decision's live set with
+  the true `z_o` (the `2f + 1` signers include `f + 1` honest ones, who sign only decoded values;
+  Theorem 3(b)), and Lemma B gives `A = A(T.ς)`, `w = w(T)`, `T.κ − κ̂_o = π_o`, so the computed fill is
+  the tie rule's `x_o` (Theorem 3(d)). The change summed over the live deposits is, in money,
+  `Σ_o [(1−ς_o)π(L_o)q_o − π(p*)δ_o] − Σ_o (1−ς_o)π(L_o)q_o = −π(p*)·Σ_o δ_o`, and in goods
+  `u·Σ_o δ_o`, because a live deposit's face is `w(T)` in `A(ς)`. The fills add up to the supply,
+  `Σ_o x_o = S`, so `Σ_o δ_o = 0` and both changes are zero. Every term is an integer: `τ` is gone (the
+  owner reads its fill), and nothing is divided, so nothing rounds.
+- `SETTLE` and `REFUND`: each spends one deposit (its nullifier, so at most once) and creates ordinary
+  notes worth exactly its exercisable value at that moment: SETTLE checks `A` and `w` against the
+  terms and computes the payout as defined; REFUND pays `(A, w)` from the note itself, and is allowed
+  exactly when the exercisable value is `(A, w)` (no entry, or `b` dead).
+
+Consequences, all except with the proofs' errors:
+- **(a)** Each deposit is consumed at most once, and at most one slot is live for it (Lemma B and the
+  decision's rule).
+- **(b)** A SETTLE of a live slot pays exactly `F_settle`'s amounts, by the step `FINAL` above.
+- **(c)** No party can mint or lose value. The vaults do not move, and the claims on each asset are
+  constant. A deposit that is never settled is a claim never exercised; the vault holds more than the
+  exercised claims. A deposit whose terms do not match it, the minting route of the first version,
+  has exercisable value `(A, w)` in every state and pays exactly that.
+- **(d)** No other party can redirect a payout or change its value. The commitments `cm_M` and `cm_G`
   are computed in the proof from `T.ω`, `T.σ`, the deposit and public data, and the relayer binding of
   the pool protects the deposit.
+- **(e)** No other party can keep an honest trader out of a batch it funded: a slot naming its deposit
+  that it did not reserve is never confirmed, so never displaces its own.
 
 ### 3.3 Funds against a committee with more than `f` corrupt validators
 
@@ -506,7 +581,11 @@ honest trader:
 - receives exactly the trade its order makes at the certified `p*`. Full fill above its limit, none
   below, and at its limit any rationing within `[0, q]`. So a buyer never pays more than `π(L)` a unit,
   a seller never gets less than `π(L)` a unit, and nobody trades more than `q`;
-- gets its whole deposit back if no record is certified by `T_res`.
+- gets its whole deposit back if no record is certified by `T_res`, if the certified record's list is
+  never posted in full, or if its deposit has no entry in the posted list. Whatever the committee
+  certifies, once the batch is resolved or dead exactly one exit is open for every deposit (§2.4), so
+  nothing can be frozen. In the first version this claim was false: a certified record whose roots
+  committed to nothing froze every deposit of the batch (audit CS-3).
 
 The committee chooses `p*`, the rationing at the price, whether the batch stops, and therefore whether
 a trader is filled at all.
@@ -527,7 +606,10 @@ no buyer paid for it. The money is minted against the pool's money vault, which 
 claim too.
 
 In general a batch can create up to `B·Q` units of imbalance, `|Σδ| ≤ B·Q`, priced at the certified
-`p*` up to `π(N−1)`, and batches repeat. **Above `f` corrupt validators the pool's solvency in the
+`p*` up to `π(N−1)`, and batches repeat. That is the whole of it: SETTLE checks every deposit against
+its terms, so a corrupt committee cannot also pay out on deposits that hold less than their terms
+say. In the invariant of §3.2 the step `FINAL` is the only one that can break conservation, and only
+by `(−π(p*)Σδ, uΣδ)` for the certified `p*`. **Above `f` corrupt validators the pool's solvency in the
 market's assets is not protected.** Its other assets are unaffected: SETTLE creates notes only in
 `a_M` and `a_G`.
 
@@ -542,7 +624,7 @@ batch's deposits:
 1. Every slot locks the same worst case in both assets, `(π(N−1)·Q, u·Q)`, by a *public* withdrawal
    into a vault account of batch `b`. The amounts are public and uniform.
 2. Each payout leaves that account by a public-amount deposit into the pool. A SETTLE variant proves
-   "I own some live slot of `b`" by membership under `W`, with a nullifier, without naming the slot.
+   "I own some live slot of `b`" by membership in a root over `M_b`, with a nullifier, without naming the slot.
 3. The token program then stops the account from paying more than it holds.
 
 The price is threefold:
@@ -559,31 +641,34 @@ for privacy but not for solvency.
 ### 4.1 For the maintainer of `research/function-release-rs`
 
 1. `World::request`: the funding reference is the deposit's `cm_D` instead of the counter of
-   `Funds::pay`. The chain records it per slot and refuses a second slot naming it.
+   `Funds::pay`. The chain records it per slot and accepts any number of slots naming it; the decision
+   keeps the first confirmed one (item 3).
 2. `Fields` and the string: append `κ̂` (`⌈log2 P⌉` bits) and `R_o` (32 B). `Fields::decode` keeps
    rejecting spare bits, and rejects `κ̂ ≥ P`.
 3. Admission: a round before the decision in which each validator runs checks (a) to (e) of §2.2 and
    puts one confirmation leaf per slot in its signed root. `World::decide` makes a slot live only with
-   `2f + 1` confirmations, so an unconfirmed slot joins `R`. `B` counts live slots, as now.
+   `2f + 1` confirmations and only if no earlier live slot names the same `cm_D`, so an unconfirmed
+   slot, or a second one for a deposit, joins `R`. `B` counts live slots, as now.
 4. The channel: a KDF label `"pqtr/frel/v2/settle-salt"` on `K_j`, used by both ends.
 5. The trader's client: keep the decoded polynomials of both answer rows, not only their secrets
    (`read_answer`), and evaluate them at every `α_j`. Build the leaves, the bundle and `π_bind`. Keep
    `κ`, `T` and the note opening until it settles.
 6. `Mask::answer` and `Shape::packing` become part of a public statement (BIND). Their layout is then
    a wire format and must be versioned.
-7. The result: after the last round decodes, build `RES_b` (`E_o`, `W`, `A_b`) and have it signed. On
-   a stop, build `STOP_b`.
-8. **No change** to the openings, the rounds, `F_prep`, the comparison, the fill modes, the field
-   conditions or the erasure schedule. Both `Mode::Value` and `Mode::Bit` settle.
+7. The result: after the last round decodes, build the live list `M_b` and `RES_b` with its hash, and
+   have it signed. On a stop, build `STOP_b`.
+8. **No change for settlement** to the openings, the rounds, `F_prep`, the comparison, the field
+   conditions or the erasure schedule. Both `Mode::Value` and `Mode::Bit` settle, and since 23
+   December both give the owner its fill (`clear.rs`, `clamp`), which is what SETTLE reads.
 9. Proof obligations:
    - Theorem 1 gains a row of the opening table (`κ̂_o`) and the confirmations (H5).
-   - The Isabelle model's "one string per slot" becomes one tuple per slot (`Δ`, `κ̂`, `R_o`, `cm_D`)
-     with a funded bit decided before the first opening.
+   - The Isabelle model's "one string per slot" becomes one tuple per slot (`Δ`, `κ̂`, `R_o`, `cm_D`,
+     `η`) with a funded bit decided before the first opening, by the decision's rule.
    - Lemma B and Theorem S2 are new, on paper, and need P1–P4.
 
 For the pool project, which is not ours to edit: the circuits BIND (a verifier in the validators'
 node) and SETTLE (Lean `SlabM`, as SwapClear and CoReceiptFill are written), and the program
-instructions RESULT, DEAD, SETTLE and REFUND of §2.4. Then the bridge of §2.5.
+instructions RESULT, POST, FINAL, DEAD, SETTLE and REFUND of §2.4. Then the bridge of §2.5.
 
 ### 4.2 What the paper may say after this
 
@@ -615,3 +700,38 @@ settlement. Proposed text:
 5. **Throughput.** Two pool verifications per order at the measured JoinSplit cost.
 6. **Behaviour.** Settlement timing and relayer choice can leak fills. Relayers must be paid outside
    the deposit's and payout's assets.
+
+## 6. The audit of 23 December, and what changed
+
+An outside audit (finding 2A of the 23 December review) found three holes in the first version. Each is
+stated here with its attack on the first version and the repair.
+
+1. **A refund that minted value (CS-1).** REFUND paid `(1−ς)·π(L)·q` money and `ς·u·q` goods from the
+   *terms*, and nothing compared the terms with the note: that was BIND's statement 6, and BIND runs
+   only for slots that are confirmed. The JoinSplit puts no constraint on `out_note0`'s `app_tag`. So
+   anybody could create a deposit of amount 0 whose terms named a huge order, never reserve a slot,
+   and REFUND it for the worst case of that order: every asset of the market could be drained, with no
+   corrupt validator. *Repair* (§2.4): SETTLE checks `A = A(T.ς)` and `w = w(T)` itself; REFUND pays
+   the note's own `(A, w)` and reads nothing of the terms' order. In the invariant of §3.2 a deposit's
+   exercisable value is its face in every state in which REFUND is open.
+2. **A deposit that anyone could squat on (CS-2).** `cm_D` is public on the pool chain from the deposit
+   on, and both `World::request` and the admission check refused a second slot naming it. A bot that
+   watched the pool reserved a blank slot naming each new deposit before its owner did; the owner was
+   locked out of its batch (`T.b` fixes the batch) and could only refund. *Repair* (§2.2, §2.3): any
+   number of slots may name a deposit; the decision keeps the first *confirmed* one; confirmation needs
+   BIND, which needs the opening of `cm_D` and, by the new statement 7, that the slot's holder be the
+   `η` the owner put in the terms. A squatter's slot is blank and displaces nothing; it costs the
+   squatter its reservation fee.
+3. **A result post that froze every deposit (CS-3).** `RESULT` stored two Merkle roots and marked the
+   batch resolved, which disabled `DEAD`. SETTLE needed a path under `W` and REFUND a path under `W` or
+   a sorted non-membership path under `A_b`. A committee with more than `f` corrupt validators could
+   certify roots over nothing (or over an unsorted list): no deposit had a path to either exit, and
+   every deposit of the batch was frozen, which contradicted the claim S3a that held "against any
+   committee". *Repair* (§2.2, §2.4): the result is the explicit list of live entries, posted by anyone
+   and checked against the certified hash; the batch resolves only when the whole list is on chain,
+   and is dead otherwise; each exit is a lookup. For every deposit exactly one exit is open once the
+   batch is resolved or dead. The price is the list on chain, about 38 KB per 1,000 live slots.
+
+What the audit's holes did not touch: the privacy argument (§3.1; the list adds the live deposits'
+`z_o` and `κ̂_o` to the pool chain, which are already public on the committee chain), and the solvency
+counterexample above `f` (§3.3), which stands and is now the only way conservation can fail.
