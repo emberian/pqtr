@@ -1,12 +1,13 @@
-//! Encoded sizes of the three bindings at committee sizes up to 512.
-//! Every member really commits, seals and releases; the numbers are
-//! lengths of encoded messages. Run: cargo run --release --example sizes
+//! Encoded sizes of the bindings at committee sizes up to 512: the slot,
+//! ticket-bound and pad bindings, then the code-indexed one. Every member
+//! really commits, seals and releases; the numbers are lengths of encoded
+//! messages. Run: cargo run --release --example sizes
 use ef_mempool_a::chain::context;
 use ef_mempool_a::shares;
 use ef_mempool_a::slot::{Committee, Member, lane, reservation};
 use ef_mempool_a::ticketbound::{self, Stamper};
 use pqtr_core::sig::SIG_LEN;
-use pqtr_sched::{Cell, OneTimeKey};
+use pqtr_sched::{Cell, CodeIndex, OneTimeKey};
 use std::time::Instant;
 
 const BITS: u8 = 2;
@@ -26,7 +27,7 @@ fn main() {
         let committee = Committee::of(&members, BITS, t);
         let keys: Vec<_> = members.iter().map(|x| x.key(SLOT, 0).unwrap()).collect();
         let key_len = keys[0].encode().unwrap().len();
-        let access = committee.access(SLOT, 0, &keys).unwrap();
+        let access = committee.access(&[1; 32], SLOT, 0, &keys).unwrap();
         // The post's key encapsulation: the threshold layer carries a
         // 32-byte key; the transaction travels ahead under that key.
         let label = context(&[1; 32], 0, &[2; 32]);
@@ -92,5 +93,59 @@ fn main() {
             start.elapsed().as_secs_f64(),
             lane(SLOT).slot.round
         );
+    }
+    indexed();
+}
+
+/// The code-indexed binding. One lane per slot with a key per symbol of
+/// the field; a sender fetches the N selected keys once the block is known;
+/// each member releases one leaf per slot. f = ⌊(N − 1)/3⌋, t = ⌈2N/3⌉,
+/// and the smallest t that closes the twin is f + k.
+fn indexed() {
+    println!();
+    println!(
+        "| N | f | t | field, k | smallest closed t | etx | etx bytes per member | keys per member per slot | key table per member per slot | one selected key with paths | N selected keys | release (one leaf) | t releases |"
+    );
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for n in [128usize, 256, 512] {
+        let start = Instant::now();
+        let code = CodeIndex::for_committee(n).unwrap();
+        let (f, t) = ((n - 1) / 3, (2 * n).div_ceil(3));
+        assert!(code.closes(f, t));
+        let members: Vec<Member> = (0..n)
+            .map(|i| Member::indexed(i as u32, i, code, SLOT..SLOT + 1).unwrap())
+            .collect();
+        let committee = Committee::indexed(&members, code, t).unwrap();
+        let block = [1u8; 32];
+        let keys: Vec<_> = members
+            .iter()
+            .enumerate()
+            .map(|(i, x)| x.key(SLOT, code.index(&block, i)).unwrap())
+            .collect();
+        let key_len = keys[0].encode().unwrap().len();
+        let fetch: usize = keys.iter().map(|k| k.encode().unwrap().len()).sum();
+        let access = committee.access(&block, SLOT, 0, &keys).unwrap();
+        let label = context(&block, 0, &[2; 32]);
+        let ct = access.encrypt(&label, &[7; 32]).unwrap();
+        let releases: Vec<_> = members
+            .iter()
+            .enumerate()
+            .take(t)
+            .map(|(i, x)| x.leak(SLOT, &[code.index(&block, i)]).unwrap())
+            .collect();
+        assert_eq!(access.decrypt(&label, &ct, &releases).unwrap(), [7; 32]);
+        let release_len = releases[0].encode().unwrap().len();
+        let released: usize = releases.iter().map(|r| r.encode().unwrap().len()).sum();
+        let leaves = 1usize << code.bits();
+        println!(
+            "| {n} | {f} | {t} | GF(2^{}), {} | {} | {} | {:.1} | {leaves} | {} | {key_len} | {fetch} | {release_len} | {released} |",
+            code.bits(),
+            code.k(),
+            f + code.k(),
+            ct.len(),
+            ct.len() as f64 / n as f64,
+            leaves * 1184,
+        );
+        eprintln!("indexed N = {n}: {:.1} s", start.elapsed().as_secs_f64());
     }
 }

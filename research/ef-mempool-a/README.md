@@ -15,10 +15,13 @@ under those keys, and a member releases for the seen tickets once it holds B[n+1
 then erases what it held for the slot.
 
 Keys fixed before a block exists are shared by two blocks of one proposer in one slot. The crate
-builds four ways to bind a ciphertext to a fork (`src/lib.rs`): keys per slot with a refusal rule
+builds five ways to bind a ciphertext to a fork (`src/lib.rs`): keys per slot with a refusal rule
 (`slot`), keys per ticket fetched from each member (`ticketbound`), a pad per ciphertext
-(`shares`), and private delivery of a symmetric key per member with 32 bytes per member in the
-public ciphertext (`private`). In the first two a member releases seeds, and its leaves commit a
+(`shares`), private delivery of a symmetric key per member with 32 bytes per member in the
+public ciphertext (`private`), and code-indexed slot keys (`slot`, `Member::indexed`), in which
+each member's key for a block is the symbol of a Reed–Solomon codeword of the block hash at the
+member's position, so that two blocks of one slot share at most k − 1 members' keys and the twin
+stays closed for every t ≥ f + k (REPORT.md §2.7). In the first two a member releases seeds, and its leaves commit a
 hash of each seed. In the last two a member decapsulates what senders chose and never releases a
 seed; its lanes are of `pqtr-sched`'s sealed kind, whose leaves commit the keys and no function
 of a seed (`Member::sealed`; REPORT.md §8).
@@ -61,6 +64,9 @@ Real (computed and checked by this code):
   (§7.6).
 - The twin-block leak under slot keys is shown, not hidden
   (`two_blocks_in_one_slot_share_their_keys`), and each of the other bindings is tested against it.
+  The code-indexed binding is tested at N = 128 against a proposer that searches 2048 × 2048
+  candidate pairs for the most agreement and corrupts f = 42 members after seeing them
+  (`tests/indexed.rs`); the same adversary opens the twin under slot keys.
 - Sizes are lengths of encoded messages from runs in which every member commits, seals and
   releases (`examples/sizes.rs`, `examples/private.rs`; `out/sizes.txt`, `out/private.txt`).
 
@@ -98,7 +104,9 @@ Assumed, simulated or left out:
 It is an application built on construction A as `pqtr-sched` has it, through a path dependency; it
 generates no threshold key and derives no z. REPORT.md records its tests and mutations against
 `pqtr-sched` at commits `9e8804f` and `af18f17` (§7). `src/slot.rs` was changed once after that to
-follow `pqtr-sched`, and the report records no run since.
+follow `pqtr-sched`, and the report records no run since. The fifth binding (code-indexed slot keys,
+REPORT.md §2.7) was added on 2026-12-22 against `pqtr-sched` at `caab329`; its tests, sizes and the
+full mutation run of that day are in `tests/indexed.rs`, `out/sizes.txt` and `out/mutations.txt`.
 
 ## How to run
 
@@ -108,8 +116,9 @@ From the repository root:
 cargo test --manifest-path research/ef-mempool-a/Cargo.toml --release
 ```
 
-Unit tests in `src/`, and `tests/flow.rs` (slot keys), `tests/private.rs`, `tests/shares.rs`,
-`tests/ticketbound.rs`. All run at the toy sizes above; none is marked `#[ignore]`.
+Unit tests in `src/`, and `tests/flow.rs` (slot keys), `tests/indexed.rs` (code-indexed slot keys,
+at N = 128), `tests/private.rs`, `tests/shares.rs`, `tests/ticketbound.rs`. All but
+`tests/indexed.rs` run at the toy sizes above; none is marked `#[ignore]`.
 
 Examples:
 
@@ -119,12 +128,12 @@ cargo run --manifest-path research/ef-mempool-a/Cargo.toml --release --example p
 ```
 
 `sizes` prints a table of encoded sizes for the slot, ticket-bound and pad bindings at 16 to 512
-members, with a line of times per size. `private` prints the sizes and times of the
+members, with a line of times per size, then one for the code-indexed binding at 128, 256 and 512. `private` prints the sizes and times of the
 private-delivery variant; without arguments N is 16, 128, 256 and 512, and its header warns that
 2048 takes about t times N signature checks. `python3 -I scripts/costs.py` (from the crate
 directory) is arithmetic on those sizes; its saved output is `out/costs.txt`.
 
-Mutation list: `research/ef-mempool-a/scripts/mutate.py`, 57 mutations, each of which removes one
+Mutation list: `research/ef-mempool-a/scripts/mutate.py`, 62 mutations, each of which removes one
 mechanism and names the test that must then fail. Run it from the crate directory:
 
 ```sh
@@ -135,4 +144,4 @@ It edits one source file in place per mutation, runs `cargo test` filtered to th
 restores the file and compares it byte for byte. A mutation whose text is not found exactly once
 is reported `STALE` and one that does not compile `BROKEN`; neither counts as killed. When it ends
 it removes this crate's build products. Do not edit the sources while it runs. The saved output of
-the last recorded run is `out/mutations.txt` (57 of 57 killed).
+the last recorded run is `out/mutations.txt` (62 of 62 killed).

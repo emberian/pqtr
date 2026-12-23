@@ -32,9 +32,9 @@ use pqtr_core::{
     sig::{self, SigningKey, VerifyKey},
 };
 use pqtr_sched::{
-    Access, Ack, Admission, Cell, Commitment, Decision, Epoch, Error, Evidence, Funding, Grant,
-    Kind, Master, PublishedTicketKey, Receipt, Reservation, Resolution, Resolver, Slot, Tag,
-    Ticket, TicketRelease, sealed_under,
+    Access, Ack, Admission, Cell, CodeIndex, Commitment, Decision, Durable, Epoch, Error, Evidence,
+    Funding, Grant, Kind, Master, PublishedTicketKey, Receipt, Reservation, Resolution, Resolver,
+    Slot, Tag, Ticket, TicketRelease, sealed_under,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -198,6 +198,23 @@ pub enum Action {
     Refuse(Refusal),
 }
 
+/// A member's stable storage: the last state it persisted. A restart reads
+/// it ([Member::restart]); nothing older is kept.
+#[derive(Default)]
+pub struct Disk {
+    state: Option<zeroize::Zeroizing<Vec<u8>>>,
+    /// Number of writes, for tests.
+    pub writes: usize,
+}
+
+impl Durable for Disk {
+    fn persist(&mut self, state: &[u8]) -> Result<(), Error> {
+        self.state = Some(zeroize::Zeroizing::new(state.to_vec()));
+        self.writes += 1;
+        Ok(())
+    }
+}
+
 /// One member of the release committee.
 pub struct Member {
     pub id: u32,
@@ -212,8 +229,14 @@ pub struct Member {
     end: u64,
     /// Refuse, for good, a slot for which this member holds two signed
     /// blocks. Without it the block that wins releases the keys that the
-    /// tickets of the block that lost were sealed to.
+    /// tickets of the block that lost were sealed to. Code-indexed members
+    /// need no such rule and start with it off.
     pub refuse_twins: bool,
+    /// For the code-indexed binding ([Member::indexed]): the index and this
+    /// member's position in the committee.
+    index: Option<(CodeIndex, usize)>,
+    /// Where an erasure is made durable before a release leaves.
+    disk: Disk,
 }
 
 impl Member {
@@ -229,6 +252,41 @@ impl Member {
     /// seed. Its leaves hold no function of a seed.
     pub fn sealed(id: u32, slots: std::ops::Range<u64>, bits: u8) -> Result<Self, Error> {
         Self::of_kind(Kind::Sealed, id, slots, bits)
+    }
+
+    /// A fresh member of the code-indexed binding: one ticketed lane per
+    /// slot with a key per symbol of the index's field (256 for GF(2^8)),
+    /// at committee position `position`. For a decided block it releases
+    /// the one leaf the index selects for that block's hash and its own
+    /// position, and erases the slot ([Member::act]). Two blocks of one
+    /// slot share at most k − 1 members' leaves, so the twin of a released
+    /// block stays closed without a refusal rule.
+    pub fn indexed(
+        id: u32,
+        position: usize,
+        code: CodeIndex,
+        slots: std::ops::Range<u64>,
+    ) -> Result<Self, Error> {
+        if position >= code.members() {
+            return Err(Error::WrongMember);
+        }
+        let mut m = Self::of_kind(Kind::OwnChain, id, slots, code.bits())?;
+        m.index = Some((code, position));
+        m.refuse_twins = false;
+        Ok(m)
+    }
+
+    /// The member restarted from its disk. Whatever it released before the
+    /// last durable write it cannot release again.
+    pub fn restart(&mut self) {
+        if let Some(state) = &self.disk.state {
+            self.master = Master::import(state).expect("own export");
+        }
+    }
+
+    /// Number of durable writes so far.
+    pub fn writes(&self) -> usize {
+        self.disk.writes
     }
 
     fn of_kind(kind: Kind, id: u32, slots: std::ops::Range<u64>, bits: u8) -> Result<Self, Error> {
@@ -251,6 +309,8 @@ impl Member {
             kind,
             end,
             refuse_twins: true,
+            index: None,
+            disk: Disk::default(),
         })
     }
 
@@ -436,6 +496,25 @@ impl Member {
         let Some(decision) = self.decide(view, block, b, child, &seen)? else {
             return Ok(Action::Refuse(self.refusal(block, Reason::NoCell)));
         };
+        if let Some((code, position)) = self.index {
+            // The slot's one leaf for this block, then the slot is erased
+            // and the erasure made durable before the release leaves. No
+            // seen ticket, nothing to open: the slot is erased all the same.
+            if seen.included().is_empty() {
+                self.master.puncture_lane(self.tag(slot));
+                self.disk.persist(&self.master.export())?;
+                return Ok(Action::Empty);
+            }
+            let tag = self.tag(slot);
+            return Ok(Action::Release(self.master.release_indexed(
+                &self.epoch,
+                tag,
+                &code,
+                &block,
+                position,
+                &mut self.disk,
+            )?));
+        }
         Ok(match self.master.resolve_tickets(&self.epoch, &decision)? {
             Some(r) => Action::Release(r),
             None => Action::Empty,
@@ -542,11 +621,14 @@ impl Member {
 }
 
 /// The committee as the chain knows it: a record and a signing key per
-/// member, the ticket space, and the threshold. Senders pick neither.
+/// member, the ticket space, and the threshold. Senders pick neither. For
+/// the code-indexed binding, also the index: the records are then in the
+/// order of the members' positions.
 pub struct Committee {
     pub bits: u8,
     pub t: usize,
     pub records: Vec<(Commitment, VerifyKey)>,
+    pub index: Option<CodeIndex>,
 }
 
 impl Committee {
@@ -558,6 +640,33 @@ impl Committee {
                 .iter()
                 .map(|m| (m.commitment(), m.verify.clone()))
                 .collect(),
+            index: None,
+        }
+    }
+
+    /// The committee of code-indexed members, in position order.
+    pub fn indexed(members: &[Member], code: CodeIndex, t: usize) -> Result<Self, Error> {
+        if members.len() != code.members()
+            || members
+                .iter()
+                .enumerate()
+                .any(|(i, m)| m.index != Some((code, i)))
+        {
+            return Err(Error::InvalidAccess);
+        }
+        Ok(Self {
+            index: Some(code),
+            ..Self::of(members, code.bits(), t)
+        })
+    }
+
+    /// Which ticket of the slot's lane member `position` holds the key for,
+    /// for ticket `index` of `block`: the ticket index itself, or under the
+    /// code index the symbol of the block's hash at the position.
+    pub fn leaf(&self, block: &Hash, index: u32, position: usize) -> u32 {
+        match &self.index {
+            Some(code) => code.index(block, position),
+            None => index,
         }
     }
 
@@ -565,11 +674,14 @@ impl Committee {
         self.records.len()
     }
 
-    /// The policy "t of the committee" for one ticket. `keys` holds one
-    /// fetched key per member, in committee order; each is checked against
-    /// its member's record.
+    /// The policy "t of the committee" for one ticket of `block`. `keys`
+    /// holds one fetched key per member, in committee order, for the leaf
+    /// [Committee::leaf] names; each is checked against its member's
+    /// record. Under the code index the policy is the block's, the same
+    /// for every ticket of it.
     pub fn access(
         &self,
+        block: &Hash,
         slot: u64,
         index: u32,
         keys: &[PublishedTicketKey],
@@ -583,19 +695,35 @@ impl Committee {
             .zip(keys)
             .map(|((c, _), k)| (*c, k.clone()))
             .collect();
-        Access::ticket_threshold(Ticket::new(lane(slot), self.bits, index)?, self.t, &pairs)
+        match &self.index {
+            Some(code) => Access::indexed_threshold(lane(slot), code, block, self.t, &pairs),
+            None => {
+                Access::ticket_threshold(Ticket::new(lane(slot), self.bits, index)?, self.t, &pairs)
+            }
+        }
     }
 
-    /// The members whose release is exactly the cover of the bitfield.
+    /// The members whose release is exactly the cover of the bitfield, or
+    /// under the code index exactly the member's one leaf for the block.
     /// Hashing only.
-    pub fn releasers(&self, slot: u64, seen: &Seen, releases: &[TicketRelease]) -> BTreeSet<u32> {
+    pub fn releasers(
+        &self,
+        block: &Hash,
+        slot: u64,
+        seen: &Seen,
+        releases: &[TicketRelease],
+    ) -> BTreeSet<u32> {
         let included = seen.included();
         releases
             .iter()
             .filter(|r| {
-                self.records.iter().any(|(c, _)| {
+                self.records.iter().enumerate().any(|(i, (c, _))| {
+                    let expected = match &self.index {
+                        Some(code) => vec![code.index(block, i)],
+                        None => included.clone(),
+                    };
                     c.member == r.member
-                        && r.verify_exact(c, lane(slot), self.bits, &included).is_ok()
+                        && r.verify_exact(c, lane(slot), self.bits, &expected).is_ok()
                 })
             })
             .map(|r| r.member)
@@ -633,7 +761,7 @@ impl Committee {
         releases: &[TicketRelease],
     ) -> Result<KeyPart, Error> {
         let b = chain.get(&block).ok_or(Error::WrongLane)?;
-        let good = self.releasers(b.slot, seen, releases);
+        let good = self.releasers(&block, b.slot, seen, releases);
         if good.len() < self.t {
             return Err(Error::InsufficientReleases);
         }
@@ -646,7 +774,7 @@ impl Committee {
             let ticket = b.tickets.get(j as usize).ok_or(Error::WrongSlot)?;
             let etx = etxs.get(&j).filter(|c| admits(chain, self.bits, block, c));
             let tx = etx.and_then(|etx| {
-                let access = self.access(b.slot, j, &keys(j).ok()?).ok()?;
+                let access = self.access(&block, b.slot, j, &keys(j).ok()?).ok()?;
                 access
                     .decrypt(
                         &context(&block, j, &ticket.id()),

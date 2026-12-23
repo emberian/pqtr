@@ -121,7 +121,7 @@ impl World {
         let slot = self.chain.get(&block).unwrap().slot;
         let access = self
             .committee
-            .access(slot, index, &self.keys(slot, index).unwrap())
+            .access(&block, slot, index, &self.keys(slot, index).unwrap())
             .unwrap();
         let ct = access
             .encrypt(&context(&block, index, &u.ticket.id()), &u.tx)
@@ -139,7 +139,7 @@ impl World {
     fn open(&self, u: &User, etx: &Sent, releases: &[TicketRelease]) -> Result<Vec<u8>, Error> {
         let slot = self.chain.get(&etx.block).unwrap().slot;
         self.committee
-            .access(slot, etx.index, &self.keys(slot, etx.index)?)?
+            .access(&etx.block, slot, etx.index, &self.keys(slot, etx.index)?)?
             .decrypt(
                 &context(&etx.block, etx.index, &u.ticket.id()),
                 &etx.cell.ciphertext,
@@ -230,7 +230,7 @@ fn three_blocks_open_the_seen_tickets_in_ticket_order() {
     assert!(refusals.is_empty());
     assert_eq!(releases.len(), 7);
     let seen = w.chain.get(&b11).unwrap().seen.clone().unwrap();
-    assert_eq!(w.committee.releasers(10, &seen, &releases).len(), 7);
+    assert_eq!(w.committee.releasers(&b10, 10, &seen, &releases).len(), 7);
 
     // The key part of B[n+2], from any t releases.
     let keys = |j| w.keys(10, j);
@@ -389,7 +389,7 @@ fn withholding_is_tolerated_up_to_m_minus_t() {
     let short = w.members[5].leak(10, &[0]).unwrap();
     let mut padded = releases[..4].to_vec();
     padded.push(short);
-    assert_eq!(w.committee.releasers(10, &seen, &padded).len(), 4);
+    assert_eq!(w.committee.releasers(&b10, 10, &seen, &padded).len(), 4);
     assert_eq!(
         w.committee
             .key_part(&w.chain, b10, &seen, &by_index(&refs), &keys, &padded)
@@ -487,7 +487,7 @@ fn a_cell_counts_only_for_the_block_its_context_names() {
     // is none for the victim's ticket.
     let ct = w
         .committee
-        .access(10, 0, &w.keys(10, 0).unwrap())
+        .access(&b10, 10, 0, &w.keys(10, 0).unwrap())
         .unwrap()
         .encrypt(&context(&b10, 0, &victim.ticket.id()), b"x")
         .unwrap();

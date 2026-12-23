@@ -3,10 +3,18 @@
 | 16 | 11 | 18125 | 686 | 1335 | 128 | 160 | 229 | 18120 | 4671 | 146 | 18591 | 3381 |
 m = 16: 0.0 s for everything, 0.6 ms to open with 11 releases; lane 10
 | 128 | 86 | 143565 | 686 | 1335 | 128 | 160 | 229 | 143560 | 4671 | 146 | 147615 | 3381 |
-m = 128: 0.3 s for everything, 5.0 ms to open with 86 releases; lane 10
+m = 128: 0.2 s for everything, 4.6 ms to open with 86 releases; lane 10
 | 255 | 170 | 285805 | 686 | 1335 | 128 | 160 | 229 | 285800 | 4671 | 146 | 293919 | 3381 |
-m = 255: 0.5 s for everything, 10.2 ms to open with 170 releases; lane 10
+m = 255: 0.5 s for everything, 9.5 ms to open with 170 releases; lane 10
 | 256 | 171 | 286925 | 686 | 1335 | 128 | 160 | 229 | 286920 | 4671 | 146 | - | - |
-m = 256: 0.4 s for everything, 10.1 ms to open with 171 releases; lane 10
+m = 256: 0.4 s for everything, 9.3 ms to open with 171 releases; lane 10
 | 512 | 342 | 573645 | 686 | 1335 | 128 | 160 | 229 | 573640 | 4671 | 146 | - | - |
-m = 512: 0.9 s for everything, 22.0 ms to open with 342 releases; lane 10
+m = 512: 0.7 s for everything, 20.4 ms to open with 342 releases; lane 10
+| N | f | t | field, k | smallest closed t | etx | etx bytes per member | keys per member per slot | key table per member per slot | one selected key with paths | N selected keys | release (one leaf) | t releases |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 42 | 86 | GF(2^8), 32 | 74 | 143593 | 1121.8 | 256 | 303104 | 1527 | 195456 | 384 | 33024 |
+indexed N = 128: 0.6 s
+| 256 | 85 | 171 | GF(2^8), 32 | 117 | 286953 | 1120.9 | 256 | 303104 | 1527 | 390912 | 384 | 65664 |
+indexed N = 256: 1.2 s
+| 512 | 170 | 342 | GF(2^9), 29 | 199 | 573673 | 1120.5 | 512 | 606208 | 1559 | 798208 | 416 | 142272 |
+indexed N = 512: 4.5 s

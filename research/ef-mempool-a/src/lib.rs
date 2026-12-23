@@ -4,7 +4,7 @@
 //! timeliness committee, the `etx_seen` bitfield, a release committee and
 //! a circuit breaker. See REPORT.md beside this crate.
 //!
-//! Four ways to bind a ciphertext to a fork are built:
+//! Five ways to bind a ciphertext to a fork are built:
 //! * [slot]: keys per (slot of the ticket block, ticket index), committed
 //!   ahead; a member releases the cover of the seen tickets.
 //! * [ticketbound]: keys per ticket, fetched from each member when the
@@ -14,6 +14,10 @@
 //! * [private]: the committed keys of [slot] carry a symmetric key per
 //!   member and context, point to point; the public ciphertext holds 32
 //!   bytes per member, and a member releases the symmetric key.
+//! * [slot] with [slot::Member::indexed]: keys per (slot, symbol), and each
+//!   member's key for a block is the symbol of a Reed–Solomon codeword of
+//!   the block hash at its position; two blocks of one slot share at most
+//!   k − 1 members' keys, so the twin stays closed without a rule.
 #![forbid(unsafe_code)]
 pub mod chain;
 pub mod private;

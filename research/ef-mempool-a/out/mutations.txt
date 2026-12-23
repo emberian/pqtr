@@ -1,3 +1,8 @@
+indexed-member-releases-a-cover: KILLED by a_restarted_member_does_not_release_twice (a member of the code-indexed binding releases its one leaf for the block)
+indexed-committee-seals-to-a-ticket: KILLED by the_searched_twin_stays_closed_under_the_code_index (a sender under the code index seals to each member's own leaf)
+indexed-releasers-take-a-cover: KILLED by a_restarted_member_does_not_release_twice (the key part counts a member's release only if it is the member's leaf for the block)
+indexed-committee-any-order: KILLED by an_indexed_committee_is_in_position_order (the committee's order is the members' positions)
+indexed-empty-slot-kept: KILLED by an_indexed_committee_is_in_position_order (a slot with nothing seen is erased all the same)
 admit-without-context: KILLED by a_cell_counts_only_for_the_block_its_context_names (a cell is admitted only under the context of its block)
 admit-any-holder: KILLED by a_cell_counts_only_for_the_block_its_context_names (a cell is admitted only for the holder the block lists)
 release-on-any-cell: KILLED by a_member_releases_only_with_a_valid_cell_for_every_seen_ticket (a member releases only on cells that are valid for this block)
@@ -55,4 +60,4 @@ sealed-member-commits-seeds: KILLED by pad_keys_commit_no_seed_and_released_keys
 pad-from-a-released-lane: KILLED by pad_keys_commit_no_seed_and_released_keys_answer_no_pad (a key whose seed is committed and may be released answers no decapsulation)
 keeper-of-released-lanes: KILLED by a_keeper_of_released_lanes_is_refused (a keeper's lanes are sealed)
 pk-bad-without-proof: KILLED by seen_tickets_open_with_t_of_n_and_the_block_carries_one_key (a ciphertext is held to be badly made only on t keys with paths)
-summary: 57 of 57 mutations killed
+summary: 62 of 62 mutations killed
