@@ -700,7 +700,11 @@ My recommendation, as one opinion to be argued with:
 - To `c1onemsg` (writing the one-message note), 22 December: §4.1's hypothesis; §4.2's step without
   rejection; §4.3's factor in the statement; §4.4's loss of Theorem B; and that with the cap the
   average-case hint bound is no longer used in that variant. Its note did not exist yet when this file was
-  committed (the directory `docs/c1/v2/one-message/` was empty), so I have not read it.
+  committed, so I have not read it. The directory `docs/c1/v2/one-message/` held a parameter script and
+  its output, which I looked at and did not check: it already puts the regularity term of §4.1 and the
+  preimage error of §4.2 ("steering") into σ₁, and replaces the horizon note's sketched regularity width of
+  2^32.9 by a counted 2^34.1. So on those two points the builder and this file agree independently.
+- To `codeindex` (research/srpw), 22 December: §6.1 and §6.3.
 
 ---
 
