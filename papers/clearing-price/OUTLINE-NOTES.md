@@ -86,7 +86,10 @@ What the paper may then state, and what it must stop stating.
   the units ran out before it.
 - *Results table (main.tex 357, 376, 387–391, 425; appendix.tex 100–101, 222–233).* `malicious_private`,
   `malicious_correct`, `clearing_view` and `simout_opens` are about the old fill computation (PROOF.md
-  §11.6 lists every definition and theorem). Until they are restated the paper may cite them only for
+  §11.6 lists every definition and theorem). The two clear lemmas the new fills rest on are
+  machine-checked (`Function_Release_Clamp`: `fills_telescoped`, `nothing_left_at_equilibrium`,
+  `falling.clip`) and may be cited as such once that theory is in the tree's `ROOT`; the programs and
+  the view theorems are not restated. Until they are restated the paper may cite them only for
   the protocol as it was before 23 December, and must say that for the code as built Results 2 to 4 are
   proved on paper (PROOF.md §§5, 6 with Lemmas 13, 14) and tested by exact views
   (`view_around_a_victim_depends_only_on_its_own_fills`, `view_with_the_adversarys_own_orders`: 5
