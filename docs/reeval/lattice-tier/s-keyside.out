@@ -1,0 +1,12 @@
+rank5 ternary, no release : beta=468 m=1160 core-SVP=136.7
+rank4 ternary, no release : beta=347 m=984 core-SVP=101.3
+rank5 binary stand-in      : beta=451 m=1072 core-SVP=131.7
+rank4 after one release   : unknown secret 796, exact equations 228, noisy 796, sd 0.655 : beta=141 m=287 core-SVP=41.2
+rank5 after one release   : unknown secret 996, exact equations 284, noisy 996, sd 0.655 : beta=200 m=369 core-SVP=58.4
+residual entropy per coefficient: 0.973 bits
+
+mask = sum of 1 ternaries: known 22.2%, posterior sd 0.655, entropy 0.97 bits/coeff, |z|<=2 : rank 5 core-SVP after one release 58.4 (modulus +0 bits)
+mask = sum of 2 ternaries: known 7.4%, posterior sd 0.693, entropy 1.26 bits/coeff, |z|<=3 : rank 5 core-SVP after one release 102.5 (modulus +1 bits)
+mask = sum of 3 ternaries: known 2.5%, posterior sd 0.716, entropy 1.37 bits/coeff, |z|<=4 : rank 5 core-SVP after one release 119.1 (modulus +1 bits)
+mask = sum of 4 ternaries: known 0.8%, posterior sd 0.733, entropy 1.42 bits/coeff, |z|<=5 : rank 5 core-SVP after one release 119.4 (modulus +2 bits)
+mask = sum of 6 ternaries: known 0.1%, posterior sd 0.756, entropy 1.47 bits/coeff, |z|<=7 : rank 5 core-SVP after one release 122.3 (modulus +2 bits)
