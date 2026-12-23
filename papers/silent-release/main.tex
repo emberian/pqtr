@@ -55,6 +55,8 @@
 {\small \texttt{ember@ember.software} \quad$\cdot$\quad ORCID 0009-0002-3750-9516\par}
 \vspace{0.2ex}
 {\small Preprint v0.1.0 \quad$\cdot$\quad December 2026 \quad$\cdot$\quad \emph{IACR AI Policy: Predominantly AI-generated work}\par}
+\vspace{0.2ex}
+{\small \href{https://doi.org/10.5281/zenodo.25568605}{\texttt{doi:10.5281/zenodo.25568605}} \quad$\cdot$\quad \href{https://doi.org/10.5281/zenodo.25568604}{\texttt{doi:10.5281/zenodo.25568604}} (all versions)\par}
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
@@ -558,10 +560,17 @@ index. Each committee member holds one ticketed tag per slot of its period, and 
 block of slot $s$ is ticket $j$ of that instance. The block's own list assigns the tickets, so no acknowledger
 signs a grant certificate. The sender fetches the $n$ keys for $(s, j)$, checks them, and encrypts a 32-byte
 key to $t$ of $n$ under the context $H(\text{hash of } B_0 \cat j \cat \text{ticket})$. The transaction itself
-is sent beforehand, encrypted under that key, as the post proposes. The bitfield is the instance's outcome. A
+is sent beforehand as a ticket-committed symmetric ciphertext sidecar, as the post proposes, so only the
+32-byte key encapsulation and the 608-byte WOTS+C ticket-spending signature sit on the half-slot critical path
+(3.22\kB{} total in Construction~S ramp mode, 8.85\kB{} in ROM mode). The bitfield is the instance's outcome. A
 member releases the cover of the set bits once it holds $B_1$ as confirmed, and erases the instance. Otherwise
-it signs a refusal and keeps the instance, so that the key can follow in a later block. $B_2$ contains $t$
-releases that are exactly the cover of the bitfield, or more than $n - t$ refusals. A member erases an instance
+it signs a refusal bound to $B_1$'s beacon block hash and keeps the instance, so that the key can follow in a
+later block without allowing a rejected-block refusal to be replayed. $B_2$ contains $t$ releases that are
+exactly the cover of the bitfield, or more than $n - t$ refusals; if $B_1$'s beacon header was confirmed and
+attested while its execution payload was rejected (so shares for $B_0$ may already be public), the recovery
+block carries both $B_{-1}$'s and $B_0$'s releases (or $B_0$'s refusal certificate) and executes both batches
+back-to-back top-of-block before ordinary transactions, bounding prepaid \texttt{Void} dispute keysets in a
+recovery block to at most two batches (110.4\kB{}, 4.42\,M gas). A member erases an instance
 that it has not released when the payload of $B_0$ is rejected, when a chain with no block in slot $s$ is
 finalized, or when a run of slots without a key voids the pending tickets.
 
@@ -702,10 +711,13 @@ backed by a slashable deposit $S$ exceeding the largest single MEV gain. Buterin
 \emph{leanSeal}~\cite{buterin2026leanseal} removes the committee altogether via 30\,s Mahmoody--Moran--Vadhan
 chained-SHA-256 puzzles (452\,B, 21\,s all-core M4 build assuming $\ell^* = 3.5$\,ns ASIC latency, plus a bond for
 malformed puzzles), at the cost of per-ciphertext parallel hashing, hardware-latency risk, and inevitable disclosure
-of excluded transactions. By contrast, non-interactive public ciphertexts at $t = 2f+1$ have $n - t + 1 = f + 1 > f$,
-so \emph{no} $f$-coalition can block release or exercise an endogenous option—achieving forced opening with zero
-time-locks, zero hardware-speed assumptions, and zero slashing stake. What remains is achieving $t = 2f+1$ public
-ciphertexts in kilobytes rather than $1{,}120\,n$ bytes.
+of excluded transactions. By contrast, non-interactive public ciphertexts across any threshold $t \in [f + k,\, n - f - d]$ tolerate $d$
+offline honest members while keeping $n - t + 1 \ge f + d + 1 > f$ (for instance $t = 74$ at $n = 128, f = 42,
+k = 32, d = 12$, where $86 - 12 = 74$ online honest members still reconstruct unconditionally, $f = 42$ falls
+short of privacy in Construction~A and both Construction~S wrap modes, and $f + k - 1 = 73 < 74$ closes
+twin-block equivocation)—eliminating $f$-coalition blocking and endogenous options with zero time-locks, zero
+hardware-speed assumptions, and zero slashing stake. What remains is achieving public ciphertexts in kilobytes
+rather than $1{,}120\,n$ bytes.
 
 \subsection{Construction S: compact public ciphertexts at \texorpdfstring{$t = 2f+1$}{t = 2f+1}}\label{sec:srpw}
 
@@ -800,11 +812,22 @@ without synchrony. The post releases earlier, on a block that ``has sufficiently
 votes (essentially looking at some form of fast confirmation rule)''. The fast confirmation rule of the
 specification holds under synchrony and at most 25\% Byzantine stake, and its text says that otherwise
 ``confirmed blocks can be reorged without any adversarial behavior and without
-slashing''~\cite{ethereum2026specs}. The post acknowledges this and accepts the failure cases. The construction
-does not change the risk: without synchrony every honest member can release for a block that is later
-reorganized, and no threshold helps. The evidence
-that a member released a ticket outside the final bitfield also incriminates an honest member that released on
-a confirmed block which was later reorganized. Evidence is fit for slashing only if release waits for finality.
+slashing''~\cite{ethereum2026specs}. The post acknowledges this and accepts two post-$B_0$ reorganization cases once shares for $B_0$ are released on
+one fork: a sibling $B'_1$ with a different bitfield (Case~3), and a sibling fork with $n_2 > n_1$ missed slots
+before $B'_1$ whose proposer learns plaintexts before choosing $B'_1$'s bitfield or ordinary transactions
+(Case~4). On Case~3, ticketed \texttt{CodeIndex} Construction~A releases only the tree cover of the first fork's
+bitfield so tickets omitted there stay encrypted, whereas block-level release opens every ticket of $B_0$
+(including partially propagated transactions excluded by the timeliness vote, unless Construction~S advances one
+registered column pair per ticket rather than per block). On Case~4, notice an asymmetry between the two slot
+transitions: skipping empty slots between $B_1$ and $B_2$ executes no intervening transactions, whereas skipping
+empty slots between $B_0$ and $B_1$ creates the $n_1 < n_2$ window before any key is released. Requiring strict
+slot adjacency $\mathrm{slot}(B_1) = \mathrm{slot}(B_0) + 1$ (voiding and refunding $B_0$'s tickets at consensus
+whenever slot $s + 1$ is empty, while still skipping empty slots between $B_1$ and $B_2$) forces $n_1 = n_2 = 0$
+on every executing fork, eliminating Case~4 frontrunning without per-slot committee attestations or EVM-revert
+gas burn. Beyond that, without synchrony every honest member can still release for a fast-confirmed $B_1$ that
+is later reorganized, and the evidence that a member released a ticket outside the final bitfield also
+incriminates an honest member that released on such a block; evidence is fit for slashing only if release waits
+for finality.
 
 \section{Formal results}\label{sec:proved}
 

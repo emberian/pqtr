@@ -79,10 +79,12 @@ def metadata(name, p, md, license, date, tar):
             "upload_type": "publication", "publication_type": "preprint", "language": "eng", "access_right": "open",
             "license": license, "version": p["version"], "publication_date": date, "description": desc,
             "keywords": [k.strip() for k in " ".join(sec["keywords"].split()).split(";") if k.strip()]}
-    related = []
+    related, seen_doi = [], set()
     for line in items(sec.get("companion papers cited", "")):
         for doi in DOI.findall(line):
-            related.append({"identifier": doi, "relation": "cites", "resource_type": "publication-preprint"})
+            if doi not in seen_doi:
+                seen_doi.add(doi)
+                related.append({"identifier": doi, "relation": "cites", "resource_type": "publication-preprint", "scheme": "doi"})
     if related:
         meta["related_identifiers"] = related
     without = [l.split(" (")[0] for l in items(sec.get("companion papers cited", "")) if not DOI.search(l)]

@@ -1,0 +1,146 @@
+\section{Full statements}\label{app:statements}
+
+This appendix states every machine-checked result of session \isa{Threshold\_Signing} (theory
+\isa{Threshold\_Signing.thy}, building on \isa{Consensus\_Coupling} and \isa{Threshold\_MLKEM\_Release}) in full,
+together with its locale assumptions and non-vacuity instances.
+
+\subsection{Vote-attached timing impossibility}
+
+Locale \isa{threshold\_sig\_scheme} fixes seat count $n$, threshold $k$ ($1 \le k \le n$), lossless key generation
+\isa{ts\_keygen} outputting $(\mathit{vk}, \mathit{sk}, \mathit{shs})$ with $|\mathit{shs}| = n$, partial signer
+\isa{ts\_part}, combiner \isa{ts\_combine}, and external verifier \isa{ts\_verify}, assuming reconstruction
+completeness: for any distinct list $\mathit{js} \subseteq \{0, \dots, n-1\}$ of length at least $k$, combining
+$\{(j, \isa{ts\_part}\ (\mathit{shs}!j)\ m)\}_{j \in \mathit{js}}$ returns $\mathrm{Some}\ \sigma$ with
+$\isa{ts\_verify}\ \mathit{vk}\ m\ \sigma = \mathrm{True}$.
+
+\begin{athm}[\isa{precommit\_signing\_forges\_undecided}]\label{thm:precommitforge}
+In \isa{threshold\_sig\_scheme} with $n = 4$ and any $1 \le k \le 4$, let
+$(\mathit{vk}, \mathit{sk}, \mathit{shs}) \in \mathrm{set\_spmf}\ \isa{ts\_keygen}$ and let
+$\mathit{realize} : \mathrm{bool} \to \text{'msg}$ satisfy $\mathit{realize}\ \mathrm{False} \ne
+\mathit{realize}\ \mathrm{True}$. There exist a state $\mathit{st}$ reached from \isa{tinit} by \isa{six\_rounds} under
+\isa{tstep 1 True}, a distinct list $\mathit{js} = [0, 1, 2, 3]$, and a signature $\sigma$ such that:
+(i)~$|\isa{corr}\ \mathit{st}| = 1$, $0 \notin \isa{corr}\ \mathit{st}$, and
+$\isa{dec}\ (\isa{ps}\ \mathit{st}\ 0) = \mathrm{Some}\ (5, \mathrm{True})$;
+(ii)~for every state $\mathit{st}'$ later than $\mathit{st}$ under \isa{tstep 1 False}, no validator $q$ ever has
+$\isa{dec}\ (\isa{ps}\ \mathit{st}'\ q) = \mathrm{Some}\ (r', \mathrm{False})$;
+(iii)~every $j \in \mathit{js}$ is either in $\isa{corr}\ \mathit{st}$ or has sent a precommit for $\mathrm{False}$ in
+$\mathit{st}$; and
+(iv)~$\isa{ts\_combine}\ \mathit{vk}\ (\mathit{realize}\ \mathrm{False})\ \mathit{psigs} = \mathrm{Some}\ \sigma$ with
+$\isa{ts\_verify}\ \mathit{vk}\ (\mathit{realize}\ \mathrm{False})\ \sigma = \mathrm{True}$.
+\end{athm}
+
+\begin{athm}[\isa{round\_bound\_precommit\_signs\_before\_decision}]\label{thm:roundboundearly}
+In \isa{threshold\_sig\_scheme} with $n = 3f + 1$, $k = 2f + 1$, and $f \ge 1$, for every
+$(\mathit{vk}, \mathit{sk}, \mathit{shs}) \in \mathrm{set\_spmf}\ \isa{ts\_keygen}$, block $v$, and payload constructor
+$\mathit{round\_msg}$, running \isa{pre\_decide\_events f v} under \isa{tstep f True} reaches a state $\mathit{st}$
+with $|\isa{corr}\ \mathit{st}| = f$ in which $\isa{dec}\ (\isa{ps}\ \mathit{st}\ q) = \mathrm{None}$ for all $q$, yet
+$2f + 1$ distinct seats belong to $\isa{round\_precommit\_exposed}\ \mathit{st}\ 0\ v$ and reconstruct $\sigma$
+satisfying $\isa{ts\_verify}\ \mathit{vk}\ (\mathit{round\_msg}\ 0\ v)\ \sigma = \mathrm{True}$.
+\end{athm}
+
+\subsection{Consensus-coupled multi-slot EUF-CMA reduction}
+
+Locale \isa{consensus\_threshold\_signing} extends \isa{single\_key\_sig} (with secret key $\mathit{sk} : \text{'m} \to
+\text{'f}$ over a finite field $\text{'f}$ and finite index type $\text{'m}$) and \isa{release\_after\_decision} over
+consensus outcomes $(s, m) \in \text{'slot} \times \text{'msg}$ with $m_1 \ne m_2 \implies \isa{conflict}\ (s, m_1)\
+(s, m_2)$, fixing $M = |\mathit{slot\_list}| \ge 1$ distinct slots, Shamir degree $d$ with $f \le d < 3f + 1$, and
+$3f + 1$ distinct nonzero evaluation points $\mathit{xs}$.
+
+\begin{athm}[\isa{decision\_rule\_undecided\_share\_bound}, \isa{decision\_rule\_conflicting\_share\_bound}]\label{thm:expbound}
+In any reachable state $\mathit{cst}$ of \isa{consensus\_threshold\_signing}:
+(i)~if $\forall i.\ (s, m^*) \notin \isa{decided}\ \mathit{cst}\ i$, then $\isa{honest\_shares}\ \mathit{cst}\ (s, m^*)
+= \emptyset$ and $|\isa{exposed}\ \mathit{cst}\ (s, m^*)| \le f \le d$;
+(ii)~if $(s, m) \in \isa{decided}\ \mathit{cst}\ i$ and $m^* \ne m$, then in every later state $\mathit{cst}'$ no
+validator decides $(s, m^*)$, $\isa{honest\_shares}\ \mathit{cst}'\ (s, m^*) = \emptyset$, and
+$|\isa{exposed}\ \mathit{cst}'\ (s, m^*)| \le f$.
+\end{athm}
+
+\begin{athm}[\isa{decision\_rule\_threshold\_euf\_cma}]\label{thm:coupledred}
+For every CryptHOL adversary $\mathcal{A}$ in \isa{coupled\_sign\_game} (having oracle access to \isa{CSVk},
+\isa{CSStep} including up to $f$ adaptive corruptions, \isa{CSShare}, \isa{CSSign} on decided outcomes, and
+\isa{CSOpen} on non-target slots), the explicit reduction $\isa{sign\_reduction}\ \mathcal{A}$ in the single-key game
+\isa{euf\_cma\_game} satisfies
+\[
+  \isa{coupled\_euf\_adv}\ \mathcal{A} = M \cdot \isa{euf\_adv}\ (\isa{sign\_reduction}\ \mathcal{A}) .
+\]
+\end{athm}
+
+\subsection{Durable pool locks, Lemma~X, trace positivity, and Rule~P}
+
+\begin{athm}[\isa{lock\_quorums\_unique\_digest}, \isa{lock\_prevents\_two\_challenge\_pool\_fork}]\label{thm:lockfork}
+In locale \isa{durable\_pool\_locks} ($3f + 1 \le n$, $|\isa{b\_corrupted}\ \mathit{st}| \le f$, uncorrupted seats lock
+at most one digest per pool $\pi$, and honest signing on $(\pi, d)$ requires $n - f$ locks for $(\pi, d)$):
+(i)~any two $(n - f)$ lock quorums on pool $\pi$ in a reachable state satisfy $d_1 = d_2$;
+(ii)~if $(i, \pi, d_1) \in \isa{signed\_pool}\ \mathit{st}_1$ and $(k, \pi, d_2) \in \isa{signed\_pool}\ \mathit{st}_2$
+for reachable states $\mathit{st}_1, \mathit{st}_2$ with a common later state $\mathit{st}$, then $d_1 = d_2$.
+\end{athm}
+
+\begin{athm}[\isa{lemma\_x\_signing\_sim}]\label{thm:lemmax}
+Let $\Phi : \text{'a}\ \isa{spmf}$ be any countable sub-probability distribution over an abelian group $\text{'a}$, and
+let $1 \le r \le m$. For every adaptive CryptHOL adversary $\mathcal{A} : \text{'a} \to (\text{'out}, \mathrm{nat},
+\text{'a}\ \mathrm{option})\ \isa{gpv}$ receiving $S = \sum_{j < m} \varphi_j$ and querying up to $m - r$ distinct
+dealer indices $< m$,
+\[
+  \isa{real\_dealer\_game}\ m\ r\ \Phi\ \mathcal{A} = \isa{sim\_dealer\_game}\ m\ r\ \Phi\ \mathcal{A} .
+\]
+\end{athm}
+
+\begin{athm}[\isa{trace\_pow\_bounds\_max\_sq}, \isa{durable\_puncture\_no\_double\_sign},
+\isa{closed\_epoch\_erases\_unused\_slots}]\label{thm:aux}
+(i)~For any list $\mathit{xs}$ of nonnegative reals, $i < |\mathit{xs}|$, $B \ge 0$, and $k > 0$,
+$\sum_{x \leftarrow \mathit{xs}} x^k \le B^k \implies \mathit{xs}!i \le B$.
+(ii)~In \isa{durable\_puncture\_quorum}, two valid signatures at one $(\mathit{ep}, \mathit{sl})$ on $d_1 \ne d_2$ imply
+$i \in \isa{p\_corrupted}\ \mathit{st}$, and $\isa{epoch\_closed}\ \mathit{st}\ i\ \mathit{ep}$ implies
+$\forall \mathit{sl}.\ \neg\,\isa{holds\_leaf}\ \mathit{st}\ i\ \mathit{ep}\ \mathit{sl}$.
+\end{athm}
+
+\para{Concrete locale interpretations.} Section~5 of \isa{Threshold\_Signing.thy} discharges concrete non-trivial
+instances for every locale: \isa{threshold\_sig\_scheme\_4\_instance} ($\forall k \in \{1..4\}$),
+\isa{consensus\_threshold\_signing\_tm\_instance} (four-validator \isa{Tendermint\_Model} over $\GF(3329)$),
+\isa{durable\_pool\_locks\_board\_instance} (executable forked-board state machine \isa{bp\_step} with adaptive
+corruption and Byzantine lock equivocation), and \isa{durable\_puncture\_quorum\_instance} (executable puncturing machine
+\isa{pu\_step}).
+
+\section{Parameters and secondary measurements}\label{app:params}
+
+Table~\ref{tab:params} records the fixed algebraic parameters and security estimates of Regime~A, and
+Table~\ref{tab:hashw} gives secondary measurements comparing Winternitz bases $w = 256$ (compact) and $w = 16$ (fast
+verification) in Regime~B across committee sizes.
+
+\begin{table}[h]
+\caption{Regime~A parameters, wire sizes (exact), and BKZ Core-SVP estimates (argued from primal uSVP and MSIS root
+Hermite factor $\delta_0(\beta)$).}\label{tab:params}
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Quantity & Value & Basis \\
+\midrule
+Ring $R_q$ & $d = 256,\; q = 268{,}369{,}921$ & exact \\
+Module ranks & $(k, \ell) = (6, 6)$, BDLOP $(4, 8)$ & exact \\
+Secret / mask $\sigma$ & $\sigma_{s} = 1,\; \sigma_{p} = 26{,}755$ (per dealer) & exact \\
+Challenge cap & $\kappa = 32,\; \tau_{\mathrm{sq}} = 256$ ($\|c\|_{\mathrm{spec}} \le 16$) & proved \\
+Epoch capacity & $Q_{\mathrm{epoch}} = 2{,}796{,}202$ signatures & argued \\
+Hint-MLWE $\sigma_0$ & $\beta \ge 510$ ($148.9$c / $135.1$q bits) & argued \\
+Master MSIS & $\beta = 786$ ($229.5$c / $208.3$q bits) & argued \\
+Wire lengths & $5{,}416$ B $\mathit{vk}$, $11{,}562$ B $\sigma_i$, $9{,}256$ B $\sigma$ & measured \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\caption{Regime~B secondary measurements (\texttt{bench.out}, $S = 16$ slots): Winternitz $w = 256$ versus $w = 16$
+($n = 2{,}000$ verification multiplies measured single-share verification by quorum $1{,}333$).}\label{tab:hashw}
+\centering\footnotesize\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+$n$ & Quorum & \multicolumn{2}{c}{$w = 256$ (compact)} & \multicolumn{2}{c}{$w = 16$ (fast)} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+ & $2f{+}1$ & $|\sigma|$ (B) & Verify & $|\sigma|$ (B) & Verify \\
+\midrule
+4 & 3 & 2,606 & 5.22 ms & 4,334 & 0.64 ms \\
+16 & 11 & 9,478 & 19.42 ms & 15,814 & 2.30 ms \\
+100 & 67 & 57,582 & 118.27 ms & 96,174 & 14.13 ms \\
+2,000 & 1,333 & 1,145,076 & 2,351.22 ms & 1,912,884 & 278.26 ms \\
+\bottomrule
+\end{tabular}
+\end{table}

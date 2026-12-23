@@ -16,9 +16,9 @@ threshold identity-based encryption; lattice-based cryptography; adaptive corrup
 
 ## Companion papers cited
 
-- When May a Validator Release Its Share? (consensus-coupled release timing and BFT execution models)
-- Threshold Release Without a Ceremony (silent ML-KEM schedules and Construction S common-matrix Module-LWE mempool release)
-- Stock ML-KEM Keys Without a Dealer (dealer-free threshold ML-KEM and linear Module-LWE slot keys for enumerable outcomes)
+- When May a Validator Release Its Share? (doi:10.5281/zenodo.25568603; consensus-coupled release timing and BFT execution models)
+- Threshold Release Without a Ceremony (doi:10.5281/zenodo.25568605; silent ML-KEM schedules and Construction S common-matrix Module-LWE mempool release)
+- Stock ML-KEM Keys Without a Dealer (doi:10.5281/zenodo.25568610; dealer-free threshold ML-KEM and linear Module-LWE slot keys for enumerable outcomes)
 
 ## Licence
 

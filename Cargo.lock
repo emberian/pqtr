@@ -960,6 +960,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqtr-sign"
+version = "0.0.0"
+dependencies = [
+ "getrandom",
+ "pqtr-arith",
+ "pqtr-bft",
+ "pqtr-core",
+ "pqtr-sched",
+ "sha3",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "pqtr-tske"
 version = "0.0.0"
 dependencies = [

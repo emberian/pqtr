@@ -23,8 +23,10 @@
   "search": [
    "docs/reports/",
    "docs/",
+   "docs/horizon/",
    "docs/papers/consensus-release/",
    "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/isabelle/shuffle/",
    "docs/papers/consensus-release/lanes/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
@@ -83,7 +85,15 @@
    ],
    "bft.rs": [
     "pqtr",
-    "crates/pqtr-tske/src/bft.rs"
+    "crates/pqtr-tske/src/app.rs"
+   ],
+   "crates/pqtr-tske/src/bft.rs": [
+    "pqtr",
+    "crates/pqtr-tske/src/app.rs"
+   ],
+   "pqtr-tske/src/bft.rs": [
+    "pqtr",
+    "crates/pqtr-tske/src/app.rs"
    ],
    "roundkey.rs": [
     "pqtr",
@@ -245,8 +255,10 @@
   "search": [
    "docs/reports/",
    "docs/",
+   "docs/horizon/",
    "docs/papers/consensus-release/",
    "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/isabelle/shuffle/",
    "docs/papers/consensus-release/lanes/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
@@ -365,12 +377,15 @@
   ],
   "crates": [
    "crates/pqtr-sched",
-   "research/ef-mempool-a"
+   "research/ef-mempool-a",
+   "research/srpw"
   ],
   "files": {
    "pqtr:docs/authentication-layer-checks/costs.py": "arithmetic of the per-slot totals",
    "pqtr:docs/authentication-layer-checks/costs.out": "its output",
-   "pqtr:docs/reports/pqtr-a-late-corruption.md": "the report with the argument for a policy chosen after the keys"
+   "pqtr:docs/reports/pqtr-a-late-corruption.md": "the report with the argument for a policy chosen after the keys",
+   "pqtr:docs/qrom.md": "quantum random-oracle derivations for committed schedules and selective opening",
+   "pqtr:research/ef-lateral-carbon/REPORT.md": "Reed-Solomon code-indexed schedules and private-delivery reveal-optionality analysis"
   },
   "reproduce": [
    {
@@ -495,8 +510,10 @@
   "search": [
    "docs/reports/",
    "docs/",
+   "docs/horizon/",
    "docs/papers/consensus-release/",
    "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/isabelle/shuffle/",
    "docs/papers/consensus-release/lanes/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
@@ -546,6 +563,14 @@
    "audit-4-astra": [
     "workshop",
     "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
+   ],
+   "Proximity_Gap.thy": [
+    "workshop",
+    "docs/papers/consensus-release/isabelle/mpc_active/Proximity_Gap.thy"
+   ],
+   "release.rs": [
+    "pqtr",
+    "crates/pqtr-mpc/src/release.rs"
    ]
   },
   "not_references": {
@@ -555,7 +580,11 @@
    "isa-audit3": "a lane name; its report is audit-3.md",
    "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record",
    "CR/lanes/L4-crypthol-games/isa-mpc-4-logs/real-1.log": "a build log of the proof lane, not tracked in its repository; replaced by the archive's build record",
-   "real-2.log": "a build log of the proof lane, not tracked in its repository; replaced by the archive's build record"
+   "real-2.log": "a build log of the proof lane, not tracked in its repository; replaced by the archive's build record",
+   "release_tolerates_exactly_n_minus_2f_minus_1_missing_or_wrong_voters": "test name from an earlier NOTES.md snapshot",
+   "the_release_boundary_is_2f_plus_1_right_votes_in_both_modes": "test name from an earlier NOTES.md snapshot",
+   "wrong_votes_that_hide_together_cost_a_draw_and_each_multiplicity_has_eight": "test name from an earlier NOTES.md snapshot",
+   "hidden_wrong_votes_that_decode_to_another_polynomial_are_drawn_again": "test name from an earlier NOTES.md snapshot"
   },
   "superseded_sections": [
    "Editorial pass",
@@ -704,8 +733,10 @@
   "search": [
    "docs/reports/",
    "docs/",
+   "docs/horizon/",
    "docs/papers/consensus-release/",
    "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/isabelle/shuffle/",
    "docs/papers/consensus-release/lanes/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
@@ -769,7 +800,9 @@
     "research/function-release/PROOF.md"
    ]
   },
-  "not_references": {},
+  "not_references": {
+   "gao_decode": "Gao's polynomial-decoding algorithm, named in prose"
+  },
   "superseded_sections": [],
   "exclude": {
    "^papers/": "another paper of the series"
@@ -891,8 +924,10 @@
   "search": [
    "docs/reports/",
    "docs/",
+   "docs/horizon/",
    "docs/papers/consensus-release/",
    "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/isabelle/shuffle/",
    "docs/papers/consensus-release/lanes/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
@@ -986,7 +1021,9 @@
     "docs/papers/consensus-release/lanes/L22-beyond-c1/report.md"
    ]
   },
-  "not_references": {},
+  "not_references": {
+   "gao_decode": "Gao's polynomial-decoding algorithm, named in prose"
+  },
   "superseded_sections": [
    "Notes on the old draft \\(superseded\\)"
   ],
@@ -1157,8 +1194,10 @@
   "search": [
    "docs/reports/",
    "docs/",
+   "docs/horizon/",
    "docs/papers/consensus-release/",
    "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/isabelle/shuffle/",
    "docs/papers/consensus-release/lanes/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
@@ -1212,7 +1251,9 @@
     "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
    ]
   },
-  "not_references": {},
+  "not_references": {
+   "gao_decode": "Gao's polynomial-decoding algorithm, named in prose"
+  },
   "superseded_sections": [
    "True, in the old draft, and not in",
    "superseded by the one list",
@@ -1359,8 +1400,10 @@
   "search": [
    "docs/reports/",
    "docs/",
+   "docs/horizon/",
    "docs/papers/consensus-release/",
    "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/isabelle/shuffle/",
    "docs/papers/consensus-release/lanes/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
@@ -1416,23 +1459,60 @@
     "docs/papers/consensus-release/lanes/L24-anon-pir/report.md"
    ]
   },
-  "not_references": {},
+  "not_references": {
+   "gao_decode": "Gao's polynomial-decoding algorithm, named in prose"
+  },
   "superseded_sections": [],
   "exclude": {
    "^papers/": "another paper of the series"
   },
-  "sessions": [],
+  "sessions": [
+   "Shuffle_Security"
+  ],
   "crates": [
    "research/pq-shuffle-rs"
   ],
-  "files": {},
+  "files": {
+   "pqtr:docs/horizon/05-block-shuffle.md": "derivation and cost model for B x B block-permutation layers",
+   "pqtr:docs/horizon/05-block-shuffle-bound.out": "layer counts across B = 2 to 64",
+   "pqtr:docs/horizon/05-block-shuffle-cost.out": "unit-cost communication and sampler model across B = 2 to 64",
+   "pqtr:research/pq-shuffle/block_bound.py": "independent exact-integer recount of Theorem B2 layer bounds",
+   "pqtr:research/pq-shuffle/block_bound-exact3.out": "its output with exact j = 3 radix-pass factors",
+   "pqtr:research/pq-shuffle/pass3.py": "exact rational three-item radix-pass factors (Lemma B10) and Young-subgroup j = 3 orbit counts",
+   "pqtr:research/pq-shuffle/pass3.out": "its output",
+   "pqtr:research/pq-shuffle/wreath.py": "exact j <= 4 Fourier factors for the wreath product S_4 wr S_4 on blocks of 16",
+   "pqtr:research/pq-shuffle/wreath.out": "its output",
+   "pqtr:research/pq-shuffle-rs/measurements/n100-blocks.out": "saved n = 100 measurements for B = 4 affine block-permutation shuffles"
+  },
   "reproduce": [
    {
     "id": "bound",
-    "shows": "the layer counts of the proved bound and of the conjecture (needs numpy)",
+    "shows": "the layer counts of the proved B = 2 bound and of the conjecture (needs numpy)",
     "cwd": "code/research/pq-shuffle",
     "cmd": "python3 -I bound.py",
     "saved": "bound.out"
+   },
+   {
+    "id": "block-bound",
+    "shows": "independent exact-integer recount of Theorem B2 block-permutation layer bounds with exact j = 3 pass factors (needs numpy)",
+    "cwd": "code/research/pq-shuffle",
+    "cmd": "python3 -I block_bound.py --exact3 --big",
+    "saved": "block_bound-exact3.out",
+    "by_name": "a few minutes for M = 16,384"
+   },
+   {
+    "id": "pass3",
+    "shows": "exact rational three-item radix-pass factors (Lemma B10) and Young-subgroup j = 3 orbit checks",
+    "cwd": "code/research/pq-shuffle",
+    "cmd": "python3 -I pass3.py",
+    "saved": "pass3.out"
+   },
+   {
+    "id": "wreath",
+    "shows": "exact j <= 4 orbit multiplicities and Fourier ratios for (S_4 wr S_4)^m on blocks of 16 against S_16^m and S_4^(4m)",
+    "cwd": "code/research/pq-shuffle",
+    "cmd": "python3 -I wreath.py",
+    "saved": "wreath.out"
    },
    {
     "id": "spectrum",
@@ -1470,6 +1550,15 @@
     "saved": "measurements/n100.out",
     "mixed": true,
     "by_name": "eight runs of about three minutes"
+   },
+   {
+    "id": "n100-blocks",
+    "shows": "n = 100 with B = 4 affine block-permutation layers (29 layers at 2^-40, 41 at 2^-64, full and systematic reconstruction, 16-byte items, withholding, and a preprocessing fault)",
+    "cwd": "code/research/pq-shuffle-rs",
+    "cmd": "sh measurements/run.sh blocks",
+    "saved": "measurements/n100-blocks.out",
+    "mixed": true,
+    "by_name": "seven runs of about three minutes"
    },
    {
     "id": "n100-silent",
@@ -1537,23 +1626,38 @@
     "docs/design/atomic-commit.md"
    ]
   },
-  "not_references": {},
+  "not_references": {
+   "gao_decode": "Gao's polynomial-decoding algorithm, named in prose"
+  },
   "superseded_sections": [],
   "exclude": {},
   "sessions": [
    "Atomic_Commit_Rosters",
-   "Atomic_Commit_Confirmed"
+   "Atomic_Commit_Confirmed",
+   "Atomic_Commit_Erased"
   ],
-  "crates": [],
+  "crates": [
+   "crates/pqtr-sched"
+  ],
   "files": {
    "pqois:docs/design/scripts/atomic-commit": "the explicit-state model, its saved output and the scripts for the tables",
+   "pqois:docs/design/ideal-l1.md": "derivation of positives versus negatives under SemVM books and the four-operation witness authority",
    "pqois:LICENSE": "licence of the software",
    "pqois:papers/atomic-commit/REFEREE.md": "internal review report",
    "pqois:papers/atomic-commit/SECOND-READER.md": "internal review report",
    "pqois:papers/atomic-commit/READER-3.md": "internal review report",
    "pqois:papers/atomic-commit/READER-4.md": "internal review report",
    "pqois:papers/atomic-commit/MECHANIZED.md": "what is machine-checked, and what the proofs found",
-   "pqois:papers/atomic-commit/TERMINATION.md": "the change of the rules that keeps termination, the alternatives, and what is machine-checked of it"
+   "pqois:papers/atomic-commit/TERMINATION.md": "the change of the rules that keeps termination, the alternatives, and what is machine-checked of it",
+   "pqois:papers/atomic-commit/ERASURE.md": "closed-epoch handover erasure and Rule W convicted-arbiter commit theorems",
+   "pqtr:docs/horizon/03-pqois-consensus.md": "analysis of Dovetail cut aggregation, one-time hash votes, and the token-buffer lower bound",
+   "pqtr:docs/horizon/03-pqois-layer.md": "Rule P durable-puncture votes, closed-epoch bounds, and Rule W explicit-state evaluation",
+   "pqtr:docs/horizon/03-ots-votes.py": "one-time vote chain counts and double-vote exposure bounds",
+   "pqtr:docs/horizon/03-ots-votes.out": "its output",
+   "pqtr:docs/horizon/03-layer-budget.py": "crash-on-top rosters, hot-path vote budgets, 66,205 closed-epoch cases, and 448 interior Rule W assignments",
+   "pqtr:docs/horizon/03-layer-budget.out": "its output",
+   "pqtr:docs/horizon/03-layer-rulew.py": "explicit-state transition-system checker for Rule W across forked arbiters and late-corruption controls",
+   "pqtr:docs/horizon/03-layer-rulew.out": "its output"
   },
   "reproduce": [
    {
@@ -1577,6 +1681,105 @@
     "cwd": "pqois/docs/design/scripts/atomic-commit",
     "cmd": "python3 -I figures.py",
     "saved": "figures.out"
+   },
+   {
+    "id": "layer-budget",
+    "shows": "Table 1 vote bandwidths, crash-on-top roster counts, 66,205 closed-epoch threshold cases, and 448 interior Rule W checks",
+    "cwd": "code/docs/horizon",
+    "cmd": "python3 -I 03-layer-budget.py",
+    "saved": "03-layer-budget.out"
+   },
+   {
+    "id": "ots-votes",
+    "shows": "Winternitz fixed-sum hash counts across w = 16, 32, 256 and double-vote salt trials",
+    "cwd": "code/docs/horizon",
+    "cmd": "python3 -I 03-ots-votes.py",
+    "saved": "03-ots-votes.out"
+   },
+   {
+    "id": "rulew",
+    "shows": "explicit-state verification of Rule W across forked-arbiter topologies, non-forking controls, and retired-set late-corruption controls",
+    "cwd": "code/docs/horizon",
+    "cmd": "python3 -I 03-layer-rulew.py",
+    "saved": "03-layer-rulew.out",
+    "by_name": "about two minutes"
+   },
+   {
+    "id": "vote-tests",
+    "shows": "position-bound WOTS+C one-time votes, per-height and handover puncturing, double-vote conviction, and every-crash-point durable restart tests",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-sched --test votes --test erasure",
+    "by_name": "a Rust build; runs the durable vote and erasure test suites of pqtr-sched"
+   }
+  ]
+ },
+ "threshold-signing": {
+  "title": "When May a Committee Sign?",
+  "version": "0.1.0",
+  "source": [
+   "pqtr",
+   "papers/threshold-signing"
+  ],
+  "roots": {
+   "PQTR/": [
+    "pqtr",
+    ""
+   ],
+   "CR/": [
+    "workshop",
+    "docs/papers/consensus-release/"
+   ],
+   "dregg-winter-workshop/": [
+    "workshop",
+    ""
+   ]
+  },
+  "search": [
+   "docs/reports/",
+   "docs/",
+   "docs/papers/consensus-release/",
+   "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/isabelle/signing/"
+  ],
+  "prefer": [
+   "crates/pqtr-sign/"
+  ],
+  "aliases": {},
+  "not_references": {
+   "gao_decode": "Gao's polynomial-decoding algorithm, named in prose"
+  },
+  "superseded_sections": [],
+  "exclude": {
+   "^papers/(?!threshold-signing/)": "another paper of the series"
+  },
+  "sessions": [
+   "Threshold_Signing"
+  ],
+  "crates": [
+   "crates/pqtr-sign",
+   "crates/pqtr-arith",
+   "crates/pqtr-core",
+   "crates/pqtr-bft",
+   "crates/pqtr-sched"
+  ],
+  "files": {
+   "pqtr:crates/pqtr-sign/research/bench.out": "single-core release-build sizes and timings across committee sizes"
+  },
+  "reproduce": [
+   {
+    "id": "tests",
+    "shows": "six-round Tendermint precommit forgery vs decision rule, forked-board nonce-reuse recovery vs pre-sign Lock quorum, BDLOP share blame, and Rule P durable-puncture quorum accountability and closed-epoch erasure",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-sign",
+    "by_name": "a Rust build; runs the full unit and adversarial test suite of pqtr-sign"
+   },
+   {
+    "id": "bench",
+    "shows": "Tables 2, 4 and 6: Regime A Module-LWE 1-message pool signing and Regime B durable-puncture WOTS+C quorum sizes and single-core timings at n = 4, 16, 100 and 2,000",
+    "cwd": "code",
+    "cmd": "cargo run --release -p pqtr-sign --example sign_bench",
+    "saved": "crates/pqtr-sign/research/bench.out",
+    "mixed": true
    }
   ]
  }

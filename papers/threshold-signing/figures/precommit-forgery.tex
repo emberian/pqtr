@@ -1,0 +1,38 @@
+\begin{tikzpicture}[x=1.0cm,y=0.68cm]
+  % Left panel: Vote-attached precommit signing on un-rounded voucher (100, A)
+  \node[font=\footnotesize\bfseries] at (4.15, 4.55) {(a) Precommit-attached shares on $(100, A)$: external forgery};
+  \draw[faint] (0.0, 0.2) rectangle (8.3, 4.15);
+
+  \node[lbl,anchor=west] at (0.16, 3.7) {Val.\ 0 (hon.):};
+  \node[bx] (v0r0) at (3.65, 3.7) {r0 precommit $u$: $\sigma_0(A)$};
+  \node[bx,grey] (v0r5) at (7.0, 3.7) {r5 decide $w$};
+
+  \node[lbl,anchor=west] at (0.16, 2.8) {Val.\ 1 (hon.):};
+  \node[bx] (v1r2) at (3.65, 2.8) {r2 precommit $u$: $\sigma_1(A)$};
+  \node[bx,grey] (v1r5) at (7.0, 2.8) {r5 decide $w$};
+
+  \node[lbl,anchor=west] at (0.16, 1.9) {Val.\ 2 (hon.):};
+  \node[bx] (v2r4) at (3.65, 1.9) {r4 precommit $u$: $\sigma_2(A)$};
+
+  \node[lbl,anchor=west] at (0.16, 1.0) {Val.\ 3 (corr.):};
+  \node[bx] (v3c) at (3.65, 1.0) {holds corrupt share $\sigma_3(A)$};
+
+  \node[bx,align=center] (extA) at (7.0, 1.45) {Stateless bridge\\accepts $\sigma(100, A)$\\(undecided $u$!)};
+  \draw[->] (v0r0.east) -- (5.55, 3.7) -- (5.55, 1.85) -- (extA.west);
+  \draw[->] (v1r2.east) -- (5.55, 2.8) -- (5.55, 1.65) -- (extA.west);
+  \draw[->] (v2r4.east) -- (5.55, 1.9) -- (5.55, 1.45) -- (extA.west);
+  \draw[->] (v3c.east)  -- (5.55, 1.0) -- (5.55, 1.25) -- (extA.west);
+
+  % Right panel: Decision rule + single-use pool consumption
+  \node[font=\footnotesize\bfseries] at (12.85, 4.55) {(b) Decision rule + durable pool spend: only decided $B$ signed};
+  \draw[faint] (8.7, 0.2) rectangle (17.0, 4.15);
+
+  \node[bx] (r04) at (10.25, 2.95) {Rounds 0--4\\locks on $u$ overridden\\0 partial sigs sent};
+  \node[bx,grey] (decw) at (12.90, 2.95) {Round 5\\validators decide $w$\\(realizes batch $B$)};
+  \node[bx] (ratw) at (15.55, 2.95) {1 message ($\mathbf{z}_i$)\\pool $\pi$ marked\\spent in \texttt{Durable}};
+  \node[bx,grey] (extB) at (12.85, 1.05) {Combine $f{+}1 = 2$ valid shares $\to \sigma(100, B)$ (9,256 B, 0.27 ms verify)\\Exposure on undecided $(100, A)$: corrupt share $\sigma_3$ alone ($1 < k$)};
+
+  \draw[->] (r04) -- (decw);
+  \draw[->] (decw) -- (ratw);
+  \draw[->] (ratw.south) -- (15.55, 1.75) -- (extB.north -| 15.55, 1.75);
+\end{tikzpicture}

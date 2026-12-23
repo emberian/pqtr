@@ -1,0 +1,19 @@
+[package]
+name = "pqtr-sign"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+description = "Post-quantum threshold and durable-puncture quorum signatures on BFT consensus outcomes."
+
+[dependencies]
+getrandom = "0.4"
+pqtr-arith = { path = "../pqtr-arith" }
+pqtr-bft = { path = "../pqtr-bft" }
+pqtr-core = { path = "../pqtr-core" }
+pqtr-sched = { path = "../pqtr-sched" }
+sha3 = { version = "0.10.9", features = ["zeroize"] }
+subtle = "2.6"
+zeroize = "1.9"
+
+[lints]
+workspace = true

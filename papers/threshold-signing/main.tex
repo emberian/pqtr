@@ -1,0 +1,665 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[top=0.95in,bottom=1.0in,left=0.82in,right=0.82in,columnsep=0.3in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amsthm}
+\usepackage{newtxtext,newtxmath}
+\usepackage{microtype}
+\usepackage{booktabs,array,tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage[hyphens]{url}
+\definecolor{linkc}{rgb}{0.0,0.36,0.52}
+\usepackage[colorlinks=true,linkcolor=linkc,citecolor=linkc,urlcolor=linkc,
+  pdftitle={When May a Committee Sign? Post-quantum threshold and durable-puncture quorum signatures on the outcome of BFT consensus},
+  pdfauthor={Ember Arlynx}]{hyperref}
+\input{figures/preamble}
+
+\titleformat{\section}{\Large\bfseries}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.7em}{}
+\titlespacing*{\section}{0pt}{2.2ex plus .6ex minus .2ex}{1.1ex}
+\titlespacing*{\subsection}{0pt}{1.7ex plus .5ex minus .2ex}{0.8ex}
+\captionsetup{font=small,labelfont=bf,labelsep=colon}
+\setlist{nosep,leftmargin=1.6em}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dblfloatpagefraction}{0.85}
+
+\newtheoremstyle{result}{0.9ex}{0.6ex}{}{}{\bfseries}{.}{0.5em}{}
+\theoremstyle{result}
+\newtheorem{res}{Result}
+\newtheorem{athm}{Theorem}
+\renewcommand{\theathm}{A.\arabic{athm}}
+
+\newcommand{\GF}{\mathrm{GF}}
+\newcommand{\Adv}{\mathrm{Adv}}
+\newcommand{\euf}{\mathrm{euf}}
+\newcommand{\mlwe}{\mathrm{mlwe}}
+\newcommand{\msis}{\mathrm{msis}}
+\newcommand{\isa}[1]{\relax\ifmmode\text{\small\ttfamily #1}\else{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}\fi}
+\newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
+\newcommand{\RR}{\raggedright\arraybackslash}
+\newcommand{\rpart}[1]{\par\smallskip\noindent\emph{#1}\ }
+
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+{\LARGE\bfseries When May a Committee Sign?\par}
+\vspace{0.6ex}
+{\large Post-quantum threshold and durable-puncture quorum signatures on the outcome of BFT consensus\par}
+\vspace{1.6ex}
+{\large Ember Arlynx\par}
+\vspace{0.3ex}
+{\small \texttt{ember@ember.software} \quad$\cdot$\quad ORCID 0009-0002-3750-9516\par}
+\vspace{0.2ex}
+{\small Preprint v0.1.0 \quad$\cdot$\quad December 2026 \quad$\cdot$\quad \emph{IACR AI Policy: Predominantly AI-generated work}\par}
+\vspace{0.2ex}
+{\small \href{https://doi.org/10.5281/zenodo.25568676}{\texttt{doi:10.5281/zenodo.25568676}} \quad$\cdot$\quad \href{https://doi.org/10.5281/zenodo.25568675}{\texttt{doi:10.5281/zenodo.25568675}} (all versions)\par}
+\end{center}
+\vspace{0.6ex}
+{\small\noindent\textbf{Abstract.}\quad
+A Byzantine-fault-tolerant committee of $n = 3f + 1$ validators often signs consensus outcomes for external verifiers
+that hold only the committee's verification key. We determine when an honest validator may emit a partial signature and
+present two post-quantum signing constructions meeting that bound. First, attaching partial signatures of an un-rounded
+outcome to Tendermint precommits is insecure at every reconstruction threshold $k \le 3f + 1$: in a six-round
+execution, an adversary controlling $f$ validators obtains all $3f + 1$ valid shares and reconstructs a verifiable
+signature on an outcome that is never decided, while even round-bound precommit signing at $k = 2f + 1$ yields a valid
+signature before any validator decides. External verifiers without consensus finality state therefore require the
+decision rule, under which multi-slot unforgeability across $M$ slots and $f$ adaptive corruptions reduces in
+Isabelle/CryptHOL with loss $M$ to single-key EUF-CMA security. Second, we construct a one-post-decision-message
+Module-LWE threshold signature scheme with durable pre-sign lock quorums, an exact integer cyclotomic-trace challenge
+cap, BDLOP share attribution, and erasure-free adaptive dealer simulation; signatures are $9{,}256$~bytes and verify in
+$0.266$~ms independently of $n$ up to $n = 2{,}000$. Third, for committees avoiding distributed key generation and
+lattice assumptions, durable-puncture WOTS+C quorum signatures over $56$-byte epoch roots sign at $2{,}606$~bytes for
+$n = 4$.\par}
+\vspace{2.5ex}
+}]
+
+\section{Introduction}\label{sec:intro}
+
+A cross-chain treasury contract on an external network holds $1{,}000$ coins controlled by a four-validator committee,
+of whom at most one may be corrupt. If the committee's blockchain decides at height 100 that payout batch $A$ settles,
+the treasury contract should accept a signature on the voucher $(100, A)$ and transfer the coins. If the chain decides
+batch $B$ instead, no valid signature on $(100, A)$ may ever exist. The treasury contract tracks neither the
+committee's rounds nor its internal votes: it stores one public verification key $\mathit{vk}$ and executes any
+voucher carrying a valid signature under $\mathit{vk}$. We ask when an honest validator may publish its partial
+signature, and how to instantiate the signature against quantum adversaries across committee sizes from $n = 4$ to
+$n = 2{,}000$.
+
+Premature reconstruction of a threshold signature is more damaging than premature reconstruction of a threshold
+decryption key. In threshold key release~\cite{arlynx2026when,boneh2025context}, an early share leak is a passive
+confidentiality failure: an adversary that reconstructs a key before decision reads a ciphertext early, and if the
+locked block later finalizes, the only loss was timing. In threshold signing for an external verifier, a reconstructed
+signature $\sigma(m)$ is an active capability. Once an adversary holds $k$ partial signatures for a voucher $(100, A)$,
+it submits $\sigma(100, A)$ to the external treasury contract and withdraws the funds irreversibly, even if the
+committee's chain has not yet decided—or subsequently decides conflicting batch $B$.
+
+Throughout, a committee consists of $n = 3f + 1$ validators running BFT consensus under partial synchrony. An
+adversary adaptively corrupts at most $f$ validators and schedules all network deliveries and timeouts. At each height
+$h$ the chain decides one block, which determines an external action $a$; we say the block \emph{realizes} $(h, a)$. A
+threshold or quorum signature scheme distributes signing authority with reconstruction threshold $k$ ($f < k \le 2f+1$
+for liveness without corrupt validators) so that an external verifier holding $\mathit{vk}$ accepts $(m, \sigma)$
+without inspecting consensus certificates.
+
+Two properties are required of committee signing on consensus outcomes.
+\begin{itemize}
+\item \emph{Consensus-coupled unforgeability.} The adversary cannot produce a signature accepted by $\mathit{vk}$ on
+  any payload $(h, a^*)$ that no honest validator has decided, even after obtaining signatures on decided outcomes and
+  adaptively corrupting $f$ validators.
+\item \emph{Single-message post-decision availability.} Once honest validators decide a block realizing $(h, a)$, one
+  broadcast message per honest validator suffices to assemble a valid signature despite $f$ silent or actively
+  malicious validators.
+\end{itemize}
+Section~\ref{sec:timing} proves in Isabelle/HOL that attaching partial signatures to Tendermint precommits violates
+unforgeability at every threshold $k \le 3f + 1$ when the external message omits the round, and produces a valid
+external signature before any validator decides even when the round is included at $k = 2f + 1$. External verifiers
+without consensus state therefore force the \emph{decision rule}: honest validators sign only after deciding (or after
+an $(n - f)$ durable lock quorum on an untrusted log). Section~\ref{sec:lattice} derives a compact Module-LWE
+threshold signature scheme that signs in one post-decision message of $11{,}562$~bytes, attributes bad shares via
+homomorphic BDLOP commitments~\cite{baum2018more}, prevents forked-board nonce reuse via durable locks, and achieves
+adaptive dealer security with zero randomness erasure. Section~\ref{sec:hash} presents a complementary setup-free
+hash-only quorum signature scheme using $56$-byte GGM/Merkle WOTS+C epoch roots and durable puncturing before send.
+Section~\ref{sec:security} proves the multi-slot CryptHOL reduction to single-key EUF-CMA and analyses Hint-MLWE,
+Module-SIS, and QROM bounds; Section~\ref{sec:proved} states all formal results in Klein's three-part discipline; and
+Sections~\ref{sec:eval}--\ref{sec:limits} report single-core measurements and scope limits.
+
+\section{Timing lower bounds for vote-attached signatures}\label{sec:timing}
+
+To eliminate a post-commit communication round, validator implementations frequently attach threshold signature shares
+directly to consensus precommits (for example via ABCI++ vote extensions). In Tendermint~\cite{buchman2018latest}, a
+validator precommits a block $v$ in round $r$ upon seeing $2f + 1$ prevotes (a \emph{polka}) for $v$ in round $r$,
+simultaneously acquiring a lock on $(r, v)$, and decides $v$ only upon seeing $2f + 1$ precommits for $v$ in one round.
+
+The distributed-systems reason vote-attached signing fails for external vouchers lies in Tendermint's liveness rule for
+overriding locks. Under partial synchrony, if fewer than $f + 1$ honest validators lock block $u$ in round $r$ while
+timeouts prevent the remaining honest validators from seeing that polka, a permanent lock would halt the chain;
+Tendermint therefore permits a polka for a conflicting block $w$ in a higher round $vr > r$ to unlock those validators.
+Because each overridden lock already emitted a precommit carrying a partial signature on the voucher $(h, A)$ realized
+by $u$, an adversary that delays messages can harvest honest partial signatures for $(h, A)$ across successive rounds,
+at most $f$ per round, and then decide $w$.
+
+\begin{figure*}[t]
+\centering
+\input{figures/precommit-forgery}
+\caption{The four-validator treasury bridge at height 100 ($n = 4, f = 1$; validator 3 corrupt). (a)~When partial
+signatures for voucher $(100, A)$ ride on precommits for block $u$, validators 0, 1, and 2 precommit $u$ in rounds 0,
+2, and 4 while round 5 decides $w$ (batch $B$): the adversary combines all four shares and drains the stateless bridge
+on undecided $(100, A)$. (b)~Under the decision rule with durable single-use pool consumption, zero honest shares leave
+for $(100, A)$ and one post-decision message reconstructs $\sigma(100, B)$.}\label{fig:forgery}
+\end{figure*}
+
+\para{Forgery on an undecided outcome.} Apply this schedule to the four-validator treasury committee at height 100
+(Figure~\ref{fig:forgery}(a)). Validators 0, 1, and 2 are honest; validator 3 is corrupt. Block $u$ realizes voucher
+$(100, A)$ and conflicting block $w$ realizes $(100, B)$. Across even rounds 0, 2, and 4, validator 3 helps form a
+polka of three prevotes for $u$ that reaches only one fresh honest validator before timeout: validator 0 locks and
+precommits $u$ in round 0, validator 1 in round 2, and validator 2 in round 4. Across odd rounds 1, 3, and 5, polkas
+for $w$ unlock validators 0 and 1 in turn; in round 5 validators 0, 1, and 3 precommit $w$, and every honest validator
+decides $w$. Yet validators 0, 1, and 2 each emitted a valid partial signature on $(100, A)$ while following the
+protocol. Together with validator 3's corrupt share, the adversary holds all $4 = 3f + 1$ shares of $(100, A)$,
+reconstructs a complete signature $\sigma(100, A)$, and withdraws the $1{,}000$ coins for an action the chain never
+decided (Result~\ref{res:imposs}(i)).
+
+\begin{table}[t]
+\caption{Vote-attached versus post-decision signing ($n = 3f + 1$, $f$ corruptions). ``Undec.\ shares'': max shares
+the adversary holds on a losing outcome. ``Early $\sigma$'': valid signature before any validator decides.}\label{tab:timing}
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llrrl@{}}
+\toprule
+Signed on & Payload & \multicolumn{2}{c}{Undec.\ shares} & Early $\sigma$ \\
+ & & $f{=}1$ & any $f$ & \\
+\midrule
+precommit & $(h, a)$ & 4 & $3f{+}1$ & yes (losing $a$) \\
+prevote & $(h, r, v)$ & 3 & $3f$ & yes (losing $v$) \\
+precommit & $(h, r, v)$ & 2 & $2f$ & yes ($0$ decided) \\
+own decision & $(h, a)$ & 1 & $f$ & no ($f < k \le 2f{+}1$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Why round-binding does not save stateless verifiers.} In threshold decryption~\cite{arlynx2026when}, binding a
+key to $(h, r, v)$ at threshold $k = 2f + 1$ prevents decrypting a losing block because $f + 1$ honest locks in round
+$r$ prevent any conflicting block $w \ne v$ from ever deciding. For external threshold signatures, two obstacles remain
+(Table~\ref{tab:timing}, row 3). First, an external contract verifying a treasury voucher $(h, a)$ does not know which
+consensus round $r$ finalized height $h$ unless it also verifies a $(2f + 1)$-vote consensus commit certificate—in
+which case the threshold signature did not replace consensus verification. Second, even if the external verifier
+accepts $(h, r, v)$ at $k = 2f + 1$, let $f + 1$ honest validators precommit $v$ in round 0 while timeouts delay the
+remaining $f$ honest validators from precommitting. Zero validators have decided, yet the $f + 1$ honest precommits
+plus $f$ corrupt shares give the adversary $2f + 1 = k$ valid shares and a complete external signature $\sigma(h, 0, v)$
+before any decision exists on the chain (Result~\ref{res:imposs}(ii)). Whenever external execution requires actual
+consensus finality without shipping consensus certificates, honest validators must sign under the \emph{decision rule}:
+a validator emits a partial signature for $(h, a)$ only after it has itself decided a block realizing $(h, a)$.
+
+\section{Erasure-free one-message lattice threshold signatures}\label{sec:lattice}
+
+Under the decision rule, every round spent interactive signing after consensus adds post-finality latency. Standard
+Fiat--Shamir lattice threshold conversions of ML-DSA~\cite{nist2024fips204} face two structural costs: distributed
+rejection sampling aborts unless commitments are repeated or flooded, and generating the nonce commitment after the
+message arrives requires at least two post-decision rounds (commit, then respond). We avoid both by pre-dealing
+wide-mask signing pools before consensus and coupling single-message post-decision responses with four algebraic
+guards.
+
+\para{Algebraic setup and erasure-free dealing.} Work over the power-of-two cyclotomic ring
+$R_q = \mathbb{Z}_q[X]/(X^d + 1)$ with $d = 256$ and prime modulus $q = 268{,}369{,}921 = 8190 \cdot 2^{15} + 1$.
+Because $2^{15} \mid (q - 1)$, $R_q$ admits both a complete eight-layer negacyclic number-theoretic transform (NTT)
+and multiplicative radix-2 Shamir evaluation domains $\alpha_i = \omega^i \in \mathbb{Z}_q^\times$ for up to $32{,}768$
+seats. Fix module dimensions $(k, \ell) = (6, 6)$ and public matrix $A \in R_q^{k \times \ell}$ expanded from a
+$32$-byte seed $\rho_A$.
+
+Why the key ceremony omits per-dealer public keys is an exchangeability principle (\emph{Lemma~X}). In distributed key
+generations where each dealer $j$ publishes its own $A\mathbf{s}^{(j)} + \mathbf{e}^{(j)}$, that equation pins dealer
+$j$'s short contribution, so an adaptive corruption of dealer $j$ after dealing forces either secure randomness erasure
+or knowledge of the target Hint-MLWE secret. If instead a qualified set $\mathit{Qual}$ of $m \ge 2f + 1$ dealers each
+deals degree-$f$ Shamir shares of short $\varphi_j = (\mathbf{s}^{(j)}, \mathbf{e}^{(j)}) \leftarrow \mathrm{CBD}_2^\ell
+\times \mathrm{CBD}_2^k$ and the committee publishes \emph{only} the aggregate verification key
+\begin{equation}\label{eq:vk}
+  \mathbf{b} = A\mathbf{s} + \mathbf{e} \bmod q, \qquad
+  (\mathbf{s}, \mathbf{e}) = \sum_{j \in \mathit{Qual}} (\mathbf{s}^{(j)}, \mathbf{e}^{(j)}),
+\end{equation}
+then conditioned on the public sum $S = \sum_{j} \varphi_j$, the uncorrupted honest dealers' fresh parts form an
+exchangeable vector whose joint law is invariant under coordinate permutations. When an adaptive adversary corrupts its
+$t$-th honest dealer ($t \le f$, leaving $r = m_{\mathrm{hon}} - f \ge 1$ honest dealers uncorrupted), a simulator
+holding $m_{\mathrm{hon}} - r$ pre-sampled draws $v_1, v_2, \dots$ and only the aggregate challenge secret $U$ hands
+over $v_t$ regardless of which index the adversary named, matching the real conditional distribution identically with
+\emph{zero randomness erasure} (Result~\ref{res:lemmax}). In our four-validator committee ($f = 1$), three dealers
+contribute to $\mathbf{b}$; corrupting one dealer reveals one $\mathrm{CBD}_2$ sample while the sum of the two
+uncorrupted dealers remains an intact Module-LWE secret.
+
+\para{Pre-dealt pools and one-message post-decision signing.} Each signing pool $\pi$ is dealt ahead of consensus by
+the same $2f + 1$ summing rule: each dealer $j \in \mathit{Qual}$ samples wide triangular masks
+$(\mathbf{p}_\pi^{(j)}, {\mathbf{p}'_\pi}^{(j)}) \in R^\ell \times R^k$ of coordinate variance
+$\sigma_{p,\mathrm{deal}}^2 = (2^{32}-1)/6 \approx (2^{14.71})^2$, deals degree-$f$ Shamir shares $\mathbf{p}_{\pi,i}$
+of $\mathbf{p}_\pi = \sum_j \mathbf{p}_\pi^{(j)}$, and the committee certifies only the aggregate nonce commitment
+\begin{equation}\label{eq:poolw}
+  \mathbf{w}_\pi = A\mathbf{p}_\pi + \mathbf{p}'_\pi \bmod q .
+\end{equation}
+Note that seat $i$ need not even store Shamir shares of the error mask $\mathbf{p}'_\pi$ or $\mathbf{e}$: once the
+combiner reconstructs $\mathbf{z} = \mathbf{p}_\pi + c\mathbf{s} \bmod q$ at $X = 0$, the short companion vector is
+recovered algebraically from public quantities as
+\begin{equation}\label{eq:zprime}
+  \mathbf{z}' = \mathbf{w}_\pi + c\mathbf{b} - A\mathbf{z} \equiv \mathbf{p}'_\pi + c\mathbf{e} \pmod q .
+\end{equation}
+On the four-validator bridge, once validators 0 and 1 decide block $w$ realizing voucher $m = (100, B)$ on pool $\pi$,
+each derives the challenge $c$ from $(\mathit{vk}, \pi, \mathbf{w}_\pi, m)$, marks pool $\pi$ spent in durable storage
+before sending, and broadcasts one partial signature carrying $\mathbf{z}_i = \mathbf{p}_{\pi,i} + c\mathbf{s}_i \bmod
+q$. Any $f + 1 = 2$ valid shares Lagrange-interpolate $\mathbf{z}$, compute $\mathbf{z}'$ by~\eqref{eq:zprime}, and
+pack the standalone signature $\sigma = (\pi, \mathit{ctr}, \tilde{c}, \mathbf{z}, \mathbf{z}')$ in $9{,}256$~bytes
+($3$~bytes per signed coefficient in $[-B_\infty, B_\infty]$ with $B_\infty = 2^{23} - 1 < q/31$). An external verifier
+holding only $\mathit{vk} = (\rho_A, B_2^2, \mathbf{b})$ checks $\|(\mathbf{z}, \mathbf{z}')\|_\infty \le B_\infty$,
+$\|(\mathbf{z}, \mathbf{z}')\|_2^2 \le B_2^2$, expands $c$ from $\tilde{c}$, reconstructs $\mathbf{w}' = A\mathbf{z} +
+\mathbf{z}' - c\mathbf{b} \bmod q$, and checks $\tilde{c} = H(\mathit{vk}, \pi, \mathbf{w}', m, \mathit{ctr})$.
+
+\para{Why forked logs leak the master key, and the pre-sign lock that blocks it.} Collapsing post-decision signing to
+one message trades interactive nonce agreement for single-use pool discipline. Because $\mathbf{w}_\pi$ is fixed before
+the message $m$ is chosen, emitting partial signatures on the \emph{same} pool $\pi$ for two distinct messages $m_1 \ne
+m_2$ yields $\mathbf{z}^{(1)} = \mathbf{p}_\pi + c_1\mathbf{s}$ and $\mathbf{z}^{(2)} = \mathbf{p}_\pi + c_2\mathbf{s}$.
+Subtracting cancels $\mathbf{p}_\pi$ and gives $(c_1 - c_2)\mathbf{s} \equiv \mathbf{z}^{(1)} - \mathbf{z}^{(2)} \pmod
+q$; because $q$ splits completely over $R_q$, $c_1 - c_2$ is invertible in the NTT domain whenever its $256$ point
+values are nonzero modulo $q$, immediately recovering $(\mathbf{s}, \mathbf{e} = \mathbf{b} - A\mathbf{s})$.
+
+When the signing trigger is the committee's own BFT decision at height $\pi$, consensus agreement guarantees at most
+one decided message per pool. When validators instead read signing requests from an external log or third-party RPC
+that may present forked views to different seats, each validator enforces a durable pre-sign lock: seat $i$ persists a
+single record $\mathsf{Lock}(\pi, \mathit{seq}, d)$ to stable storage before signing it, refuses any conflicting digest
+$d' \ne d$ on pool $\pi$, and emits $\mathbf{z}_i$ only upon verifying $n - f = 2f + 1$ distinct valid locks for
+$(\pi, \mathit{seq}, d)$ (persisting $\mathsf{Spent}$ before $\mathbf{z}_i$ leaves). Two $(n - f)$-quorums among $n \ge
+3f + 1$ seats intersect in at least $2(n - f) - n \ge f + 1$ seats, so even after $f$ adaptive corruptions at least one
+still-honest seat belongs to both quorums and forces $d_1 = d_2$ (Result~\ref{res:lockfork}). On our four-validator
+committee, if a dishonest relay shows seats $\{1, 2\}$ digest $d_A$ and seat $3$ digest $d_B$ while corrupt seat $0$
+signs both, $d_A$ collects $3 = n - f$ locks whereas $d_B$ collects at most $2$, so zero honest shares ever leave for
+$d_B$.
+
+\para{Exact integer cyclotomic-trace challenge cap.} In the Hint-MLWE reduction~\cite{hwang2026proving}, an adversary
+that can grind block contents or log proposals inspects candidate challenges $c$ before selecting which message is
+signed, so the flooding width must bound the worst-case operator norm $\|M(c)\|_2^2 = \max_{\zeta^d = -1} |c(\zeta)|^2$
+of every valid challenge rather than its average. Evaluating $|c(\zeta)|^2$ in floating-point complex arithmetic risks
+cross-platform rounding disagreement near the cap boundary. We replace floating-point roots by an exact integer trace
+identity. Let $c^*(X) = c(X^{-1}) = c_0 - \sum_{j=1}^{d-1} c_{d-j} X^j$ be the Hermitian adjoint in $R$; at every root
+$\zeta$ of $X^d + 1 = 0$, $(c c^*)(\zeta) = |c(\zeta)|^2 \ge 0$ is real and nonnegative. Squaring $g_1 = c c^*$ twice
+in $\mathbb{Z}[X]/(X^d + 1)$ gives $g_2 = g_1^2$ and $g_4 = g_2^2$, both self-adjoint ($g_4^* = g_4$), so the
+constant term of $g_4^2 = g_4 g_4^*$ is $\|g_4\|_2^2 = \sum_{j=0}^{d-1} g_{4,j}^2$ and the cyclotomic trace satisfies
+\begin{equation}\label{eq:tracecap}
+  \max_{\zeta^d = -1} |c(\zeta)|^{16} \le \sum_{\zeta^d = -1} |c(\zeta)|^{16} = d \cdot \|(c c^*)^4\|_2^2 .
+\end{equation}
+Drawing $c \in \{-1, 0, +1\}^{256}$ of Hamming weight $\kappa = 32$ from counter $\mathit{ctr} = 0, 1, \dots$ and
+accepting the first $\mathit{ctr}$ satisfying $d \cdot \|(c c^*)^4\|_2^2 \le \tau_{\mathrm{sq}}^8$ with
+$\tau_{\mathrm{sq}} = 256$ ($\|c\|_{\mathrm{spec}} \le 16$, a $4\times$ variance reduction below $\|c\|_1^2 = 1{,}024$)
+uses only $128$-bit integer arithmetic ($d \cdot \kappa^{16} = 2^{88} < 2^{128}$), accepts over $90\%$ of counters on
+the first draw, and enforces $|c(\zeta)|^2 \le \tau_{\mathrm{sq}}$ at every complex embedding
+(Result~\ref{res:trace}).
+
+\para{Attributable share blame via summed BDLOP commitments.} If $f$ honest seats are slow while $f$ corrupt seats send
+malformed partial signatures alongside $f + 1$ honest ones, polynomial degree alone cannot distinguish which of $2f + 1$
+points on degree $f$ are wrong (Reed--Solomon unique decoding corrects $\lfloor f/2 \rfloor$ errors at $2f + 1$
+points), nor can a verifier check shortness of $\mathbf{z}_i$ directly because Shamir shares at $\alpha_i \ne 0$ are
+uniform modulo $q$. We bind each seat's non-short Shamir shares $\mathbf{s}_i, \mathbf{p}_{\pi,i} \in R_q^\ell$ using
+linearly homomorphic BDLOP commitments~\cite{baum2018more} with public matrices $B_0 \in R_q^{k_0 \times m_r}$ and
+$B_1 \in R_q^{\ell \times m_r}$ ($k_0 = 4, m_r = 8$). Summed across $j \in \mathit{Qual}$ (again publishing zero
+per-dealer commitments so Lemma~X holds unchanged), seat $i$ receives short randomness $\mathbf{r}_{s,i} \in R^{m_r}$
+(from $\mathrm{CBD}_2$) and wide pool randomness $\mathbf{r}_{p,\pi,i} \in R^{m_r}$, while the public headers record
+\begin{equation}\label{eq:bdlop}
+\begin{aligned}
+  C_{s,i} &= (B_0 \mathbf{r}_{s,i},\; B_1 \mathbf{r}_{s,i} + \mathbf{s}_i) \bmod q, \\
+  C_{p,\pi,i} &= (B_0 \mathbf{r}_{p,\pi,i},\; B_1 \mathbf{r}_{p,\pi,i} + \mathbf{p}_{\pi,i}) \bmod q .
+\end{aligned}
+\end{equation}
+Seat $i$'s partial signature is $(\mathbf{z}_i, \mathbf{r}_{z,i} = \mathbf{r}_{p,\pi,i} + c\mathbf{r}_{s,i})$
+($11{,}562$~bytes on the wire). Anyone verifies seat $i$'s share in $O(1)$ ring operations by checking that
+$\mathbf{r}_{z,i}$ meets its short norm bound, $B_0 \mathbf{r}_{z,i} \equiv \mathbf{t}_{0,p,\pi,i} +
+c\mathbf{t}_{0,s,i} \pmod q$, and $B_1 \mathbf{r}_{z,i} + \mathbf{z}_i \equiv \mathbf{t}_{1,p,\pi,i} +
+c\mathbf{t}_{1,s,i} \pmod q$. Any altered $\tilde{\mathbf{z}}_i \ne \mathbf{z}_i$ requires a short Module-SIS kernel
+vector $B_0(\tilde{\mathbf{r}}_{z,i} - \mathbf{r}_{z,i}) \equiv \mathbf{0} \pmod q$; invalid shares produce standalone
+blame proofs and are dropped before $\mathbf{r}_{z,i}$ is discarded from the $9{,}256$-byte combined signature.
+
+\section{Setup-free durable-puncture hash quorum signatures}\label{sec:hash}
+
+Not every committee wants an interactive key-generation ceremony or structured-lattice hardness assumptions: small
+custody rosters and rotating bridge committees often prefer security resting on hash functions alone, with local key
+generation per validator. Replacing algebraic share aggregation by a quorum of $2f + 1$ hash-based signatures trades
+$O(1)$ signature size for $O(n)$ quorum certificates; the design challenge is making each validator's key compact,
+fast, self-provingly accountable on double signing, and forward-secure across roster handovers without large stateless
+SPHINCS+ signatures.
+
+\begin{figure}[t]
+\centering
+\input{figures/signing-flow}
+\caption{The two post-quantum committee signing regimes implemented in \texttt{pqtr-sign}: Regime~A ($O(1)$ lattice
+threshold aggregation from $f+1$ shares) and Regime~B (setup-free hash-only quorum signing from $2f+1$ durable-puncture
+WOTS+C shares).}\label{fig:flow}
+\end{figure}
+
+\para{56-byte epoch roots and Rule~P.} Because a validator signs at most one decided outcome per consensus slot of an
+epoch, stateful one-time hash signatures fit naturally once crash-induced key reuse is eliminated structurally. In
+Regime~B (Figure~\ref{fig:flow}, bottom), each validator $i$ holds a single $32$-byte master secret at the root of a
+puncturable Goldreich--Goldwasser--Micali (GGM) binary tree~\cite{goldreich1986construct}. For an epoch of $S$ signing
+slots plus one roster-handover slot, validator $i$ derives a WOTS+C one-time key~\cite{hulsing2022sphincsc} (chain
+width $24$~bytes, Winternitz base $w \in \{16, 32, 256\}$, fixed digit-sum checksum eliminating checksum chains) at
+each slot leaf and publishes one $56$-byte \texttt{EpochRoot} committing $(\mathit{chain\_id}, \mathit{epoch}, i,
+(w, S), \mathit{merkle\_root})$. Zero distributed key generation takes place.
+
+To prevent crashes or restarts from signing two messages at one WOTS+C leaf (which would expose shorter chain prefixes
+at that leaf), every validator obeys \emph{Rule~P} (puncture and persist before send): upon deciding outcome $m$ at
+slot $s$, validator $i$ extracts slot $s$'s signing seed in volatile memory, punctures slot $s$'s prefix in its GGM
+tree (replacing the covering subtree root by its co-path siblings and zeroizing old nodes in place), writes and
+directory-syncs the punctured master state to stable storage (\texttt{Durable::persist}), and computes and transmits
+the WOTS+C signature plus Merkle path \emph{only after} stable storage confirms completion. A crash before the durable
+rename emits nothing; a crash after the rename restarts from a master tree from which slot $s$'s key can no longer be
+derived. Two valid WOTS+C openings at the same slot on distinct digests $d_1 \ne d_2$ therefore prove that seat $i$
+violated Rule~P by retaining an unpunctured backup, forming standalone \texttt{DoubleSignEvidence} verified against
+seat $i$'s $56$-byte \texttt{EpochRoot} alone (Result~\ref{res:puncture}(i)). When the epoch closes, signing the
+handover statement to the next roster punctures the entire epoch GGM subtree before returning, providing closed-epoch
+forward security: compromising all $n$ validators afterwards recovers zero signing keys for any unused slot of the
+retired epoch (Result~\ref{res:puncture}(ii)).
+
+\begin{table*}[t]
+\caption{Comparison of the two post-quantum committee signing regimes across assumptions, ceremony, adaptive
+erasure, and measured sizes and single-core verification times ($S = 16$ epoch slots in Regime~B).}\label{tab:regimes}
+\centering\footnotesize\setlength{\tabcolsep}{3.4pt}
+\begin{tabular}{@{}llllrrrr@{}}
+\toprule
+Regime & Hardness & Setup & Adaptive dealer / & \multicolumn{2}{c}{Signature size} & \multicolumn{2}{c}{Verify time} \\
+ & assumption & ceremony & seat erasure & $n{=}4$ & $n{=}2{,}000$ & $n{=}4$ & $n{=}2{,}000$ \\
+\midrule
+A: Module-LWE pool & MLWE, Hint-MLWE, MSIS & $(2f{+}1)$ DKG + pools & none (Lemma~X); pool spend & 9,256 B & 9,256 B & 0.268 ms & 0.266 ms \\
+B: WOTS+C ($w{=}256$) & SHAKE256 / Keccak & none ($56$ B root/seat) & Rule~P GGM slot puncture & 2,606 B & 1.15 MB & 5.22 ms & 2,351 ms \\
+B: WOTS+C ($w{=}16$) & SHAKE256 / Keccak & none ($56$ B root/seat) & Rule~P GGM slot puncture & 4,334 B & 1.91 MB & 0.64 ms & 278 ms \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\para{Scaling crossover and succinct aggregation.} Table~\ref{tab:regimes} contrasts the two regimes across $n$. At
+$n = 4$ (our running bridge committee, quorum $2f + 1 = 3$), Regime~B with $w = 256$ produces a $2{,}606$-byte quorum
+signature over an entire $224$-byte roster key with zero ceremony and hash-only assumptions—$3.5\times$ smaller than
+Regime~A's $9{,}256$-byte lattice signature. At $n = 16$ (quorum $11$), Regime~B reaches $9{,}478$~bytes, crossing
+Regime~A's constant $9{,}256$~bytes. By $n = 2{,}000$ (quorum $1{,}333$), Regime~B grows linearly to $1.15$~MB
+($2.35$~s verification) or $1.91$~MB ($278$~ms at $w = 16$), whereas Regime~A remains $9{,}256$~bytes and verifies in
+$0.266$~ms—or, when hash-only committees at large $n$ require succinct external verification without DKG, the $2f + 1$
+WOTS+C openings can be proved inside a hash-based or lattice succinct argument at the prover's offline cost.
+
+\section{Consensus-coupled unforgeability and QROM analysis}\label{sec:security}
+
+\para{Reduction from multi-slot BFT signing to single-key EUF-CMA.} Consider $M$ signing slots in an adversary-scheduled
+BFT system satisfying agreement and decision monotonicity, where slot $s$'s secret vector over $\mathbb{Z}_q$ is shared
+by Shamir's scheme at degree $d$ ($f \le d < 3f + 1$). In the consensus-coupled game, the adversary schedules arbitrary
+consensus deliveries, timeouts, Byzantine votes, and up to $f$ adaptive corruptions; reads corrupted validators' shares
+across all $M$ slots; obtains threshold signatures on any outcome $(s, m)$ that some honest validator has decided; and
+may compromise the full secret key of any non-target slot. It wins by outputting a valid signature $(s^*, m^*,
+\sigma^*)$ on an unopened slot $s^*$ and an outcome $(s^*, m^*)$ that no honest validator has decided.
+
+Two invariants drive the CryptHOL reduction. First, under the decision rule, any undecided outcome $(s^*, m^*)$ has
+zero honest shares published (\isa{decision\_rule\_undecided\_share\_bound}), so the adversary's share reads on $s^*$
+are confined to the at most $f \le d$ adaptively corrupted validators; by degree-$d$ Shamir uniformity, lazily sampling
+uniform share vectors answers adaptive corruptions identically without knowing $\mathit{sk}_{s^*}$. Second, because BFT
+decisions are monotonic (\isa{decided\_stable}), an outcome $(s^*, m^*)$ that is undecided when the adversary outputs
+its forgery was undecided at every earlier query, so the reduction never queried its single-key signing oracle on
+$m^*$. Guessing $g = s^*$ uniformly among the $M$ slots yields an exact reduction
+\begin{equation}\label{eq:eufred}
+  \Adv^{\mathrm{coupled\text{-}euf}}(\mathcal{A}) = M \cdot \Adv^{\euf\text{-}\mathrm{cma}}(\mathcal{R}(\mathcal{A}))
+\end{equation}
+with no loss from adaptive corruption (Result~\ref{res:eufcma}).
+
+\para{Hint-MLWE and Module-SIS bounds of Regime~A.} For one epoch key of Regime~A, unforgeability rests on
+Module-LWE, Hint-MLWE~\cite{kim2023toward,hwang2026proving}, and Module-SIS over $R_q$ ($d = 256, q = 268{,}369{,}921,
+k = \ell = 6$). By Lemma~X (Result~\ref{res:lemmax}), adaptive corruption of up to $f$ of $m_{\mathrm{qual}} \ge 2f +
+1$ qualified dealers leaves $m_h \ge f + 1$ uncorrupted dealers whose summed secret $(\mathbf{s}_H, \mathbf{e}_H)$ has
+variance $m_h \sigma_{s,\mathrm{deal}}^2 = m_h$ and whose summed pool masks have variance $m_h
+\sigma_{p,\mathrm{deal}}^2$. Under the exact integer spectral cap $\|M(c)\|_2^2 \le \tau_{\mathrm{sq}} = 256$,
+Gaussian/subgaussian hint rerandomization~\cite{hwang2026proving} (Lemma~4 and Lemma~7) relates $Q$ released pool
+responses to standard Module-LWE at effective residual width $\sigma_0$ satisfying
+$1/\sigma_0^2 = 2\bigl(1/(m_h \sigma_{s,\mathrm{deal}}^2) + Q \tau_{\mathrm{sq}} / (m_h \sigma_{p,\mathrm{deal}}^2)\bigr)$.
+Notice that $m_h$ cancels from the ratio of mask to secret variance: for every committee size $n \ge 4$, up to
+\[
+  Q_{\mathrm{epoch}} = \frac{\sigma_{p,\mathrm{deal}}^2}{\tau_{\mathrm{sq}} \sigma_{s,\mathrm{deal}}^2}
+  = \frac{715{,}827{,}883}{256} = 2{,}796{,}202
+\]
+signatures per epoch maintain $\sigma_0 \ge \sqrt{m_h}/2 \ge 1/\sqrt{2}$, where primal/dual BKZ lattice reduction on
+$(k, \ell) = (6, 6)$ requires block size $\beta \ge 510$ ($\ge 148.9$ classical and $\ge 135.1$ quantum Core-SVP bits,
+rising to $\beta = 678$, $179.7$ quantum bits at $n = 100$). Once masks hide the secret, a valid forgery $(\pi,
+\mathit{ctr}^*, \tilde{c}^*, \mathbf{z}^*, {\mathbf{z}'}^*)$ either collides SHAKE256 or yields via random-oracle
+forking two distinct challenges $c_1 \ne c_2$ at one reconstructed $\mathbf{w}'$ satisfying
+$[\,A \mid I_k \mid -\mathbf{b}\,](\mathbf{z}_1 - \mathbf{z}_2,\; \mathbf{z}'_1 - \mathbf{z}'_2,\; c_1 - c_2)^\top
+\equiv \mathbf{0} \pmod q$ of Euclidean norm at most $2 B_2$, an inhomogeneous Module-SIS solution at block size $\beta
+= 786$ ($229.5$ classical / $208.3$ quantum Core-SVP bits). Forging a BDLOP partial-signature share requires a kernel
+vector of $B_0 \in R_q^{4 \times 8}$ at $\beta \ge 510$.
+
+\para{Quantum random-oracle status.} Against quantum adversaries querying the random oracle in superposition,
+Regime~B's WOTS+C chains and GGM punctures rely only on PRF, preimage, and second-preimage resistance of
+SHAKE256/Keccak ($24$-byte chains give $192$-bit classical collision/preimage margins and $\ge 96$-bit Grover preimage
+resistance). For Regime~A, programming salted dealing envelopes under Lemma~X incurs standard semi-classical
+one-way-to-hiding loss $O(Q_H \cdot 2^{-128})$~\cite{ambainis2019semiclassical}, while Fiat--Shamir challenge
+simulation over pre-committed $\mathbf{w}_\pi$ with high min-entropy ($\ge k d \log_2 \sigma_{p,\mathrm{deal}} >
+22{,}000$ bits) admits adaptive QROM reprogramming~\cite{grilo2021tight}; full QROM multi-forking tightness for the
+MSIS extraction step without trapdoor loss remains an analytical open problem shared with standard Fiat--Shamir lattice
+signatures.
+
+\section{Formal results}\label{sec:proved}
+
+Results~\ref{res:imposs} to~\ref{res:puncture} are machine-checked in Isabelle2026/HOL with
+CryptHOL~\cite{basin2020crypthol} in session \isa{Threshold\_Signing} (theory \isa{Threshold\_Signing.thy}), building
+on \isa{Consensus\_Coupling}. Appendix~\ref{app:statements} gives exact theorem statements and locale parameters, and
+Table~\ref{tab:status} lists verification status across both machine-checked and paper proofs.
+
+\begin{res}[vote-attached signing impossibility]\label{res:imposs}
+(i)~In the four-validator Tendermint model ($f = 1$, strict timeout guards) composed with any $(k, 4)$-threshold
+signature scheme ($1 \le k \le 4$), attaching partial signatures of an un-rounded external outcome $a$ to non-nil
+precommits reaches a state where validator 0 is honest and has decided $w$, no validator ever decides $u \ne w$ in
+that state or any later reachable state, and the adversary holds valid partial signatures from all four seats and
+reconstructs a signature $\sigma(a_u)$ accepted by $\mathit{vk}$ (\isa{precommit\_signing\_forges\_undecided}).
+(ii)~For every $f \ge 1$ and $n = 3f + 1$ under strict guards, even when partial signatures bind $(r, v)$ at threshold
+$k = 2f + 1$, there is a reachable state in which $f$ validators are corrupt, zero validators have decided any block,
+and the adversary holds $2f + 1$ valid partial signatures for $(0, v)$ and reconstructs an externally valid signature
+(\isa{round\_bound\_precommit\_signs\_before\_decision}).
+\rpart{Assumes.} Tendermint's strict transition system (\isa{Tendermint\_Model}) and reconstruction completeness of the
+threshold signature scheme on any $k$ distinct valid shares.
+\rpart{Does not cover.} External verifiers that additionally require and verify a $(2f + 1)$-precommit consensus
+finality certificate for $(h, r, v)$ alongside $\sigma$.
+\end{res}
+
+\begin{res}[consensus-coupled multi-slot EUF-CMA]\label{res:eufcma}
+Let $n = 3f + 1$ validators run any BFT transition system satisfying agreement, decision stability, and the decision
+rule across $M$ distinct signing slots, with each slot's secret vector over a finite field $\mathbb{F}$ shared via
+degree-$d$ Shamir sharing ($f \le d < 3f + 1$). In every reachable state, any undecided outcome $(s, m^*)$ has zero
+honest shares published and at most $f$ exposed shares (\isa{decision\_rule\_undecided\_share\_bound}); and for every
+coupled adversary $\mathcal{A}$ there is an explicit single-key adversary $\mathcal{R}(\mathcal{A})$ with
+$\Adv^{\mathrm{coupled\text{-}euf}}(\mathcal{A}) = M \cdot \Adv^{\euf\text{-}\mathrm{cma}}(\mathcal{R}(\mathcal{A}))$
+(\isa{decision\_rule\_threshold\_euf\_cma}).
+\rpart{Assumes.} Ideal per-slot key and Shamir share generation over a finite field $\mathbb{F}$ with $3f + 1$ distinct
+nonzero evaluation points, lossless key generation, and an adversary-scheduled BFT execution with at most $f$ adaptive
+corruptions.
+\rpart{Does not cover.} Simulation of the interactive Module-LWE partial signatures $\mathbf{z}_i = \mathbf{p}_{\pi,i}
++ c\mathbf{s}_i$ inside the single-key reduction (proved on paper in Section~\ref{sec:security} via Hint-MLWE and
+Module-SIS) or concrete running-time overhead of $\mathcal{R}(\mathcal{A})$.
+\end{res}
+
+\begin{res}[durable pre-sign lock fork prevention]\label{res:lockfork}
+In any asynchronous forked-board execution over $n \ge 3f + 1$ seats with at most $f$ adaptive corruptions in which
+still-honest seats durably record at most one lock digest per pool $\pi$ and emit a partial signature on $(\pi, d)$
+only after $n - f$ seats have locked $(\pi, d)$, any two $(n - f)$ lock quorums on pool $\pi$ name the same digest
+(\isa{lock\_quorums\_unique\_digest}), and across all reachable earlier and later states at most one message digest
+ever obtains an honest partial signature on pool $\pi$ (\isa{lock\_prevents\_two\_challenge\_pool\_fork}).
+\rpart{Assumes.} Monotonicity of corruptions, emitted locks, and partial signatures; state-local single-lock
+persistence for uncorrupted seats; $3f + 1 \le n$ and $|C| \le f$. Corrupt seats may equivocate arbitrarily on locks.
+\rpart{Does not cover.} Liveness when a Byzantine board withholds lock messages from reaching an $(n - f)$ quorum.
+\end{res}
+
+\begin{res}[erasure-free lazy designation, Lemma~X]\label{res:lemmax}
+Let $m$ honestly dealt qualified dealers draw i.i.d.\ fresh secrets $\varphi \leftarrow \Phi^m$ over any abelian group
+(finite or countably infinite, including discrete Gaussians over $\mathbb{Z}^d$), with no erasure. For every $1 \le r
+\le m$ and every adaptive CryptHOL adversary $\mathcal{A}$ that receives the public aggregate $S = \sum_{j < m}
+\varphi_j$ and adaptively corrupts up to $m - r$ distinct dealers, $\mathcal{A}$'s output distribution is identical to
+that produced by a simulator holding $m - r$ independent samples $v \leftarrow \Phi^{m-r}$ and only the aggregate sum
+$U$ of $r$ uncorrupted draws, answering the $k$-th adaptive corruption with $v_k$ (\isa{lemma\_x\_signing\_sim}).
+\rpart{Assumes.} Only that $\Phi$ is a countable sub-probability distribution (\texttt{spmf}) over an abelian group and
+that public transcripts depend on the honest fresh parts solely through their sum $S$.
+\rpart{Does not cover.} Random-oracle programming collision terms ($n Q_H 2^{-256}$ per dealing) when opening salted
+dealing envelopes of adaptively corrupted dealers, bounded on paper in Section~\ref{sec:security}.
+\end{res}
+
+\begin{res}[cyclotomic trace spectral bound]\label{res:trace}
+For any list of nonnegative real root norms $x_0, \dots, x_{d-1} \ge 0$, positive exponent $k > 0$, and cap $B \ge 0$,
+$\sum_{j < d} x_j^k \le B^k$ implies $x_i \le B$ for every $i < d$ (\isa{trace\_pow\_bounds\_max\_sq}).
+\rpart{Assumes.} Real nonnegativity of $x_j = |c(\zeta_j)|^2$ at the $d$ roots of $X^d + 1 = 0$.
+\rpart{Does not cover.} The algebraic ring isomorphism identifying $d \cdot \|(c c^*)^4\|_2^2$ with $\sum_{j < d}
+|c(\zeta_j)|^{16}$, which is proved on paper in Section~\ref{sec:lattice}.
+\end{res}
+
+\begin{res}[durable-puncture accountability and closed epochs]\label{res:puncture}
+Under Rule~P, (i)~any seat producing two valid one-time signatures on distinct digests at the same epoch and slot is
+necessarily corrupt (\isa{durable\_puncture\_no\_double\_sign}), and (ii)~closing an epoch leaves zero signing leaves
+of that epoch held in the seat's state (\isa{closed\_epoch\_erases\_unused\_slots}).
+\rpart{Assumes.} The durable-puncture transition locale (\isa{durable\_puncture\_quorum}), instantiated on an
+executable state machine (\isa{durable\_puncture\_quorum\_instance}).
+\rpart{Does not cover.} Preimage and fixed-sum collision resistance of WOTS+C and GGM pseudorandomness of SHAKE256,
+which are computational assumptions on the hash primitive.
+\end{res}
+
+\begin{table}[t]
+\caption{Verification status of formal claims in this paper.}\label{tab:status}
+\centering\footnotesize\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Claim & Status & Where \\
+\midrule
+6-round forgery ($\forall k \le 4$) & Mechanized & Result~\ref{res:imposs}(i) \\
+Pre-decision $\sigma$ at $k = 2f+1$ & Mechanized & Result~\ref{res:imposs}(ii) \\
+Multi-slot BFT $\to$ EUF-CMA & Mechanized & Result~\ref{res:eufcma} \\
+$n-f$ \texttt{Lock} fork guard & Mechanized & Result~\ref{res:lockfork} \\
+Lemma~X dealer simulation & Mechanized & Result~\ref{res:lemmax} \\
+Trace power root bound & Mechanized & Result~\ref{res:trace} \\
+Rule~P blame \& closed epochs & Mechanized & Result~\ref{res:puncture} \\
+Locale instances (all 4) & Mechanized & \texttt{Threshold\_Signing} \\
+Hint-MLWE + MSIS + BDLOP & Paper proof & Section~\ref{sec:security} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Binding between models and code.} Four concrete bindings and gaps connect \isa{Threshold\_Signing.thy} to
+\texttt{crates/pqtr-sign}:
+\begin{itemize}
+\item \emph{Consensus coupling.} The Rust test suite replays \texttt{pqtr-bft}'s signed six-round Tendermint execution
+  at $n = 4$ under both \texttt{UnsafePrecommitSigningApp} (reproducing external signature forgery on undecided $u$)
+  and \texttt{DecisionSigningApp} (confirming zero shares on $u$ and one-message signing on decided $w$). No SML export
+  test directly links \texttt{pqtr-sign} to Isabelle.
+\item \emph{Durable persistence.} \texttt{SeatSigner} and \texttt{EpochSeatSigner} persist pool consumption and GGM
+  punctures through \texttt{pqtr\_core::durable::Durable} before returning signatures, tested across every crash write
+  point via \texttt{every\_crash\_point}. Physical storage erasure on copy-on-write file systems remains subject to the
+  underlying medium.
+\item \emph{Field and ring parameters.} The CryptHOL instance uses $\GF(3329)$ from the shared base heap, whereas
+  Regime~A runs over $\mathbb{Z}_{268369921}[X]/(X^{256}+1)$; \isa{shamir\_shares\_uniform} and
+  \isa{decision\_rule\_threshold\_euf\_cma} are polymorphic over every finite field $\mathbb{F}$.
+\end{itemize}
+
+\section{Evaluation and related work}\label{sec:eval}
+
+\para{Measured cost.} Table~\ref{tab:bench} reports single-core release-build measurements of \texttt{crates/pqtr-sign}
+(\texttt{examples/sign\_bench.rs}, saved in \texttt{crates/pqtr-sign/research/bench.out}) on an isolated AMD Zen~5
+core. In Regime~A, the verification key is $5{,}416$~bytes, a partial signature with its BDLOP share-attribution
+opening is $11{,}562$~bytes, and the combined threshold signature is $9{,}256$~bytes at every committee size. Single
+partial signing takes $89$--$143~\mu$s, combining $f + 1$ shares with BDLOP verification takes $0.255$~ms ($n = 4$) to
+$4.68$~ms ($n = 100$; pure $667$-share Lagrange interpolation at $n = 2{,}000$ takes $2.23$~ms), and standalone
+external verification takes $0.266$--$0.273$~ms independently of $n$. In Regime~B, each seat's epoch key is $56$~bytes;
+quorum signatures scale from $2{,}606$~bytes ($5.22$~ms verify at $w = 256$) or $4{,}334$~bytes ($0.64$~ms verify at
+$w = 16$) at $n = 4$ to $57.6$~kB ($118.3$~ms) at $n = 100$ and $1.15$~MB ($2.35$~s) at $n = 2{,}000$.
+
+\begin{table*}[t]
+\caption{Single-core measurements of \texttt{pqtr-sign} (\texttt{crates/pqtr-sign/research/bench.out}). Regime~A
+combines $k = f + 1$ shares ($|\mathit{vk}| = 5{,}416$~B, $|\sigma_i| = 11{,}562$~B); Regime~B aggregates $2f + 1$
+WOTS+C shares ($S = 16$ slots, $56$~B \texttt{EpochRoot} per seat). At $n = 2{,}000$, Regime~A ``Combine'' measures
+$667$-share Lagrange interpolation over $R_q^6$.}\label{tab:bench}
+\centering\small
+\begin{tabular}{@{}rrrrrrrrr@{}}
+\toprule
+$n$ & $f$ & \multicolumn{4}{c}{Regime A (Module-LWE 1-message pool)} & \multicolumn{3}{c}{Regime B (WOTS+C $w{=}256$ quorum)} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-9}
+ & & $|\sigma|$ (B) & Sign (1 seat) & Combine & Verify & $|\sigma|$ (B) & Roster $\mathit{vk}$ (B) & Verify \\
+\midrule
+4 & 1 & 9,256 & 0.143 ms & 0.255 ms & 0.268 ms & 2,606 & 224 & 5.216 ms \\
+16 & 5 & 9,256 & 0.096 ms & 0.875 ms & 0.273 ms & 9,478 & 896 & 19.421 ms \\
+100 & 33 & 9,256 & 0.089 ms & 4.677 ms & 0.266 ms & 57,582 & 5,600 & 118.267 ms \\
+2,000 & 666 & 9,256 & --- & 2.231 ms & 0.266 ms & 1,145,076 & 112,000 & 2,351.215 ms \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\para{Related work.}
+\emph{Lattice threshold signatures.} Ringtail~\cite{boschini2024ringtail} achieves two-round LWE threshold signatures
+via a multi-column nonce matrix and pairwise PRF masks for static corruptions where the first-round oracle knows the
+signing coalition; our Regime~A moves pool commitment ahead of consensus so post-decision signing takes one message
+without knowing the signing subset, enforces an exact integer spectral cap so Hint-MLWE hint counts scale with
+released pools rather than hash queries~\cite{hwang2026proving}, adds BDLOP share attribution, and proves erasure-free
+adaptive dealer security via Lemma~X (sharing the adaptive statistical spirit of trapdoor sharing~\cite{bendlin2013share}
+without shared NTRU/GPV trapdoors, unlike Flood and Submerse~\cite{espitau2024flood} or Threshold
+Raccoon~\cite{delpino2024threshold}). For NIST-standardized verification formats, Quorus~2.0~\cite{bienstock2026quorus}
+thresholdizes FIPS~204 ML-DSA without a dealer in $15$ online MPC rounds ($2.9$~MB/party at $n = 127$, static
+malicious, selective abort without blame), Triptych~\cite{li2026triptych} lowers online ML-DSA communication from
+pre-dealt bounded edaBits under dishonest majority, ML-DSaaS~\cite{rambaud2026mldsaas} reaches one online ML-DSA-44
+round in a star network only by assuming a designated client signature and central relayer salt commitment, and
+Peregrine~\cite{garg2026peregrine} replaces floating-point arithmetic in Falcon by fixed-point $13$-round MPC ($N = 4$).
+Regime~A trades stock FIPS~204 / Falcon verifier formats for one post-decision broadcast, attributable BDLOP blame, and
+adaptive dealer security without relayers or client signatures.
+
+\emph{Symmetric and stake-based post-quantum threshold signatures.} TSitH~\cite{feneuil2026tsith} compiles MPC-in-the-Head
+with Merkle threshold polynomial commitments from symmetric/MQ assumptions at $\sim 200$~bytes per signer ($O(n)$
+growth); Regime~B eliminates MPC altogether at $608$--$800$~bytes per active WOTS+C share with crash-safe local
+puncturing and closed-epoch forward security. Every Draw Counts~\cite{wuyunsiqin2026every} formally verifies adaptively
+secure stake-based threshold multisignatures in EasyCrypt (relevant to weighted BFT rosters such as
+Alpenglow~\cite{kniep2026alpenglow}), without modelling multi-round BFT consensus locking or timing attacks.
+
+\emph{Consensus timing.} Xiang et al.~\cite{xiang2024latency} and Boneh et al.~\cite{boneh2025context} couple share
+release to prefinalization/commit votes under per-block contexts, and Arlynx~\cite{arlynx2026when} mechanizes
+Tendermint's six-round decryption exposure; Lie and Marsh~\cite{lie2026finality} prove abstract finality-before-disclosure
+bounds in the QROM without a consensus state machine. Our Result~\ref{res:imposs} establishes why stateless external
+signature verifiers face a stricter cut than decryption contexts: even round-bound $(h, r, v)$ precommit signing at
+$k = 2f + 1$ yields a valid external signature before any validator decides.
+
+\para{Novelty.} Four contributions are new: the machine-checked timing theorems composing Tendermint with threshold
+signatures (both un-rounded forgery at every $k \le 3f + 1$ and pre-decision reconstruction under round-bound
+$k = 2f + 1$); the CryptHOL reduction from multi-slot consensus-coupled unforgeability under the decision rule to
+single-key EUF-CMA; the exact integer cyclotomic-trace spectral-norm cap together with BDLOP attribution for non-short
+Shamir shares; and the countable-\texttt{spmf} CryptHOL mechanization of Lemma~X erasure-free dealer exchangeability.
+Durable pre-sign lock quorums and Rule~P GGM/WOTS+C puncturing adapt techniques from companion encryption and voting
+work~\cite{arlynx2026ceremony,arlynx2026tibe} to external committee signing. Hint-MLWE Gaussian rerandomization is due
+to Hwang et al.~\cite{hwang2026proving}, BDLOP commitments to Baum et al.~\cite{baum2018more}, and WOTS+C to H{\"u}lsing
+et al.~\cite{hulsing2022sphincsc}.
+
+\section{Limitations}\label{sec:limits}
+
+\para{Non-standard lattice verification key.} Regime~A's $5{,}416$-byte verification key and $9{,}256$-byte signature
+verify a Module-LWE Schnorr relation rather than FIPS~204 ML-DSA~\cite{nist2024fips204}; chains whose runtime hardcodes
+only FIPS~204 precompiles require either contract verification ($0.266$~ms native CPU) or one of the multi-round MPC
+ML-DSA protocols~\cite{bienstock2026quorus,li2026triptych}.
+
+\para{Pre-dealt pool inventory and epoch capacity.} Regime~A consumes one pre-dealt pool per signed decision (and up to
+$2{,}796{,}202$ pools per epoch key before rotation), and Regime~B fixes the maximum slot count $S$ in each $56$-byte
+\texttt{EpochRoot} at epoch start. Exhausting pre-dealt pools stalls Regime~A signing until a new pool batch is
+certified.
+
+\para{Collusion and physical erasure.} At Shamir degree $f$, any $f + 1$ colluding validators can sign arbitrary
+messages off-chain without detection (matching BFT safety breakdown at $> f$ faults, or requiring degree-$2f$ sharing at
+threshold $2f + 1$). While Lemma~X removes randomness erasure from key and pool dealing, single-use pool consumption and
+Rule~P puncturing still require \texttt{Durable} storage writes not to retain old blocks on copy-on-write media.
+
+\para{Scope of mechanization.} Session \isa{Threshold\_Signing} mechanizes the consensus timing lower bounds, the
+multi-slot EUF-CMA reduction against an ideal Shamir key functionality, durable lock fork prevention, Lemma~X
+exchangeability, trace power bounds, and Rule~P accountability. The concrete Hint-MLWE, Module-SIS, BDLOP binding, and
+QROM reductions for Regime~A are paper proofs (Table~\ref{tab:status}).
+
+\para{Reproducibility and AI disclosure.} All Rust sources, tests, benchmarks (\texttt{crates/pqtr-sign}), and Isabelle
+theories (\texttt{isabelle/signing/Threshold\_Signing.thy}) are included in the companion archive and registered in
+\texttt{scripts/archive/papers.json}. In accordance with the IACR Policy on AI-Assisted Contributions, this paper, its
+Rust implementation, and its Isabelle2026/CryptHOL mechanization are disclosed as \emph{Predominantly AI-generated
+work}, directed, audited, and machine-checked under the author's specification and verification gates.
+
+\bibliographystyle{abbrvunsrt}
+\bibliography{refs}
+
+\clearpage
+\appendix
+\input{appendix}
+
+\end{document}

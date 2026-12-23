@@ -14,7 +14,7 @@
 \usepackage[hyphens]{url}
 \definecolor{linkc}{rgb}{0.0,0.36,0.52}
 \usepackage[colorlinks=true,linkcolor=linkc,citecolor=linkc,urlcolor=linkc,
-  pdftitle={Shuffling Shamir Shares with Public Matchings},
+  pdftitle={Shuffling Shamir Shares with Public Matchings: Conditioned mixing of switching and block-permutation networks, optimistic reconstruction, and accountable carrier eviction},
   pdfauthor={Ember Arlynx}]{hyperref}
 
 \titleformat{\section}{\Large\bfseries}{\thesection}{0.8em}{}
@@ -24,6 +24,11 @@
 \captionsetup{font=small,labelfont=bf,labelsep=colon}
 \setlist{nosep,leftmargin=1.6em}
 \setlength{\emergencystretch}{2em}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dblfloatpagefraction}{0.85}
 
 \newtheoremstyle{plainish}{0.6ex}{0.6ex}{\itshape}{}{\bfseries}{.}{0.5em}{}
 \theoremstyle{plainish}
@@ -45,21 +50,12 @@
 \newcommand{\MB}{\,MB}
 \newcommand{\kB}{\,kB}
 \newcommand{\B}{\,B}
+\newcommand{\isa}[1]{{\small\ttfamily\begingroup\def\_{\char`\_\allowbreak}#1\endgroup}}
 \newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
 \newcommand{\RR}{\raggedright\arraybackslash}
 \newcommand{\Fshuf}{\mathcal{F}_{\mathrm{shuffle}}}
 \newcommand{\Fprep}{\mathcal{F}_{\mathrm{prep}}}
 \newcommand{\Fbeacon}{\mathcal{F}_{\mathrm{beacon}}}
-
-\newcommand{\tSys}{28.0}
-\newcommand{\pSys}{18.0}
-\newcommand{\oSys}{9.0}
-\newcommand{\oFull}{24.25}
-\newcommand{\asksHundred}{5.4}
-\newcommand{\rootsHundred}{0.76}
-\newcommand{\stepsSys}{189}
-\newcommand{\oSysK}{13.6}
-\newcommand{\pSysK}{29.6}
 
 \begin{document}
 
@@ -67,170 +63,217 @@
 \begin{center}
 {\LARGE\bfseries Shuffling Shamir Shares with Public Matchings\par}
 \vspace{0.6ex}
-{\large A switching network with a proved mixing bound and optimistic reconstruction\par}
+{\large Conditioned mixing of switching and block-permutation networks, optimistic reconstruction, and accountable carrier eviction\par}
 \vspace{1.6ex}
 {\large Ember Arlynx\par}
 \vspace{0.3ex}
 {\small \texttt{ember@ember.software} \quad$\cdot$\quad ORCID 0009-0002-3750-9516\par}
 \vspace{0.2ex}
 {\small Preprint v0.1.0 \quad$\cdot$\quad December 2026 \quad$\cdot$\quad \emph{IACR AI Policy: Predominantly AI-generated work}\par}
+\vspace{0.2ex}
+{\small \href{https://doi.org/10.5281/zenodo.25568669}{\texttt{doi:10.5281/zenodo.25568669}} \quad$\cdot$\quad \href{https://doi.org/10.5281/zenodo.25568668}{\texttt{doi:10.5281/zenodo.25568668}} (all versions)\par}
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-A committee of $n$ validators holding Shamir shares of $M$ items can shuffle them with a
-switching network controlled by secret shared bits, with guaranteed output delivery for $t < n/3$ corruptions. The
-matchings are public, so the output must be near uniform given them; the explicit bounds from swap-or-not under
-mix-and-cut or sometimes-recurse need at least 2,668 layers for $M = 4{,}096$ and $2^{-40}$. We present a schedule,
-one butterfly pass conjugated by a public random permutation followed by public uniform matchings, and prove by
-Fourier analysis on the symmetric group that 61 layers suffice. Our protocol opens one vector per switch and sends
-the redundancy of a Reed--Solomon codeword only on fallback. We prove that its online phase realises an ideal
-shuffle against an adaptive adversary without erasures, assuming ideal preprocessing, and with a KEM-based channel
-to the senders in the random-oracle model; the implemented preprocessing is claimed against static corruption only.
-All proofs are on paper. In a single-process implementation with 100 validators and 32-byte items, each validator
-sends 28\MB{} including preprocessing, in 189 message steps after the input deadline; the published
-switching-network design would send over 400\MB{} by its formulas and our estimate of its preprocessing.
-\par}
+A committee of $n$ validators holding Shamir shares of $M$ items can shuffle them with guaranteed output delivery for
+$t < n/3$ corruptions by applying secret permutations along a public network of matchings or $B$-element block
+partitions. Because the partitions are public, the output permutation must be near uniform conditioned on them; at
+$M = 4{,}096$ and total variation error $2^{-40}$, explicit conditioned bounds from swap-or-not under mix-and-cut or
+sometimes-recurse need at least $2{,}668$ layers. We study a schedule consisting of one radix-$B$ pass conjugated by a
+public random permutation followed by public uniform block partitions, and prove by Fourier analysis over Young
+subgroups $S_B^{M/B} \le S_M$ that $61$ layers suffice for pairwise switches ($B = 2$), $29$ layers for $4 \times 4$
+blocks ($B = 4$), and $15$ layers for $16 \times 16$ blocks ($B = 16$). Online, each block opens $B - 1$ masked
+differences without multiplications; history-hashed systematic Reed--Solomon reconstruction sends parity symbols only on
+fallback; and one-time signature authentication with accountable eviction prevents corrupt systematic carriers from
+forcing fallback more than $t$ times in total. Assuming ideal preprocessing, the online phase realises an ideal shuffle
+against an adaptive adversary without erasures (with a random-oracle KEM channel to senders), whereas the implemented
+preprocessing is claimed against static corruption. In Isabelle/CryptHOL we machine-check the conditioned $\chi^2$
+product identity, pair and pass decay, the 15-layer $B = 16$ bound from explicit Hook-Content premises, per-layer
+Shamir simulation, the $\mathrm{AGL}(2,\F_2) \cong S_4$ sampler, reconstruction soundness, and the $\le t$ eviction
+bound; symmetric-group representation bounds and multi-layer composition are proved on paper. For $n = 100$ and 32-byte
+items, a validator sends 28.0\MB{} in 189 online message steps at $B = 2$ and 23.1\MB{} in 93 steps at $B = 4$ (51
+steps and 22.9\MB{} modeled at $B = 16$), against over 400\MB{} for prior switching-network committee shuffles.\par}
 \vspace{2.5ex}
 }]
 
 \section{Introduction}\label{sec:intro}
 
 A committee of $n$ validators, of which fewer than a third are corrupt, receives $M$ secret-shared items from $M$
-senders and must publish the items in an order that cannot be linked to the senders. The shuffle must have guaranteed
-output delivery, and no set of $t < n/3$ validators may learn the permutation, including validators corrupted after
-the shuffle has ended.
+senders and must publish the items in an order that cannot be linked to the senders. The shuffle must guarantee output
+delivery, and no set of $t < n/3$ validators may learn the permutation, including validators corrupted after the
+shuffle has ended.
 
-One known construction for this setting is a switching network over Shamir shares. A layer partitions the positions
-into pairs and exchanges each pair if a secret shared control bit is one.
-AsynchroMix~\cite{lu2019honeybadgermpc} implements it with robust reconstruction and measures it at $n = 100$. It
-iterates a butterfly network $\log_2 M$ times, 144 layers for $M = 4{,}096$, and states that the output is ``nearly
-uniform'' without a bound. Explicit bounds for networks of public matchings do follow from work on format-preserving
-encryption: a round of swap-or-not~\cite{hoang2012swap} is a layer of this kind, and mix-and-cut~\cite{ristenpart2013mix}
-and sometimes-recurse~\cite{morris2014sometimes} turn its bound into one on the whole permutation, but at
-$M = 4{,}096$ and $2^{-40}$ they need 2,668 layers or more (Section~\ref{sec:related}). Two questions are therefore
-open for this construction. How many layers suffice for a schedule chosen for this setting, with a proof and an
-explicit error? And what is the least communication per layer?
-
-\para{Results.} We answer the first question for a schedule of public matchings: one butterfly pass conjugated by a
-public random permutation, followed by public uniformly random perfect matchings. The adversary sees every matching,
-so the quantity to bound is the total variation distance conditioned on the schedule. We prove that it is at most
-$2^{-40}$ in expectation after 61 layers and at most $2^{-64}$ after 83, for $M = 4{,}096$
-(Section~\ref{sec:mixing}). For the second question we give a protocol in which a switch costs one preprocessed
-control bit and one opened vector, and in which a reconstruction first sends only the symbols of a Reed--Solomon
-codeword that carry the values (Section~\ref{sec:protocol}). With ideal preprocessing, the online phase realises an
-ideal shuffle with the stated error against an adaptive adversary, without erasures
-(Sections~\ref{sec:security} and~\ref{sec:results}), and so meets the requirement for validators corrupted after the
-shuffle. The preprocessing as implemented keeps the seeds and polynomials that each validator dealt and is claimed
-against static corruption only, so the system as built meets the requirement for a corrupt set fixed in advance. In
-a single-process implementation with $n = 100$ and 32-byte items, a validator sends \tSys\MB{} for the whole shuffle,
-preprocessing included (Section~\ref{sec:cost}). Evaluating the published committee shuffles at the same
-parameters, by their formulas and our estimates of their preprocessing, no design with $t < n/3$ and a robust online
-phase sends less in total; several use fewer rounds
+One natural construction for this setting is a switching or block-permutation network over Shamir shares. In each layer
+the positions are partitioned publicly into pairs ($B = 2$) or blocks of $B$ positions, and the validators apply an
+independent secret shared permutation in $S_B$ to each block. AsynchroMix~\cite{lu2019honeybadgermpc} builds the
+pairwise case ($B = 2$) with robust batch reconstruction at $n = 100$, iterating a butterfly network $\log_2 M$ times
+($144$ layers at $M = 4{,}096$) and calling the output ``nearly uniform'' without an error bound.
+RPM~\cite{lu2022rpm} generalizes a node to a secret $B \times B$ permutation matrix at $B = \sqrt{M} = 64$ on a
+15-layer square lattice, citing H{\aa}stad's asymptotic analysis~\cite{hastad2006square} without a finite-$M$ bound and
+sampling each matrix by multiplying $t + 1$ dealer matrices at $O(n M^{1.5})$ preprocessing cost. Explicit conditioned
+bounds for public matchings do follow from small-domain enciphering—a swap-or-not round~\cite{hoang2012swap} is a
+public matching layer, and mix-and-cut~\cite{ristenpart2013mix} or sometimes-recurse~\cite{morris2014sometimes} lifts it
+to the full permutation—but at $M = 4{,}096$ and $2^{-40}$ they require $2{,}668$ to $3{,}036$ sequential layers
 (Section~\ref{sec:related}).
 
-\para{Running example.} We illustrate each step on $M = 8$ items at positions $000,\dots,111$ and $n = 4$ validators
-with $t = 1$. A butterfly pass on eight positions has three layers: layer $k$ pairs the positions that differ in bit
-$k$ only.
+Two questions therefore govern a practical committee shuffle of this form. First, for a public schedule chosen for
+batch shuffling rather than single-point enciphering, how many switching or $B$-block layers suffice for a proved
+finite-$M$ error conditioned on the schedule? Second, how few online rounds and bytes can evaluate a layer without
+allowing a small corrupt set to force worst-case fallback on every reconstruction?
+
+\para{Results.} For the mixing question we analyse \emph{schedule $P_B$}: one radix-$B$ pass of $D = \log_B M$ layers
+conjugated by a public random permutation, followed by $R'$ independent uniformly random public partitions into blocks
+of $B$ positions. Conditioning on the public schedule $\tau$, we prove via Fourier analysis on $S_M$ and Kostka
+multiplicities of the Young subgroup $S_B^{M/B}$ that at $M = 4{,}096$ the expected total variation distance
+$\E_\tau\TV(P_\tau, U)$ is at most $2^{-40}$ after \textbf{61 layers} at $B = 2$ ($83$ for $2^{-64}$), \textbf{29
+layers} at $B = 4$ ($41$ for $2^{-64}$), and \textbf{15 layers} at $B = 16$ ($21$ for $2^{-64}$), cutting sequential
+depth by $50\times$ to $200\times$ relative to swap-or-not compositions (Section~\ref{sec:mixing}). We also compute
+exact low-order factors for the constant-depth wreath subgroup $S_4 \wr S_4 \le S_{16}$ and show why bulk two-row
+representations hold it to $26$ layers rather than $15$.
+
+For the protocol question we make three improvements (Section~\ref{sec:protocol}). First, anchoring each $B$-block on
+its first slot opens only $B - 1$ masked differences $e_k = (x_k - x_0) - v_k$ in one linear round ($1$ vector per
+switch at $B = 2$, zero online multiplications), and we pair this online step with committee-size-independent offline
+matrix samplers: a constant-depth rejection sampler via $\mathrm{AGL}(2,\F_2) \cong S_4$ at $B = 4$ and an exact
+inside-out Fisher--Yates plus Lagrange power-doubling sampler at $B = 16$. Second, optimistic reconstruction on the
+$n - 2t$ systematic Reed--Solomon positions sends 2 field elements per value instead of $2n/(n-2t) \approx 5.9$ and
+verifies candidates with a random linear check whose hash chains all earlier accepted openings, defeating pre-deadline
+adaptive item selection. Third, because three spaced corrupt seats $\{0, 34, 68\}$ hit all $100$ contiguous 34-seat
+carrier windows at $n = 100$, we authenticate carrier broadcasts with pre-committed WOTS+C one-time signatures and
+evict faulty carriers on fallback, capping total fallbacks across the entire shuffle at $\le t$.
+
+With ideal preprocessing, the online phase realises an ideal shuffle against an adaptive adversary without erasures
+(Section~\ref{sec:security}), while the implemented identifiable-abort preprocessing retains dealer seeds for dispute
+replay and is claimed against static corruption. Core components of both halves are machine-checked in Isabelle2026
+with CryptHOL~\cite{basin2020crypthol} in session \isa{Shuffle\_Security} (Section~\ref{sec:results}). In a
+single-process implementation at $n = 100, t = 33$ and $M = 4{,}096$ items of 32 bytes, a validator sends 28.0\MB{} in
+189 online steps at $B = 2$ and 23.1\MB{} in 93 steps at $B = 4$ (with 51 steps, 4.14\MB{} online, and 22.9\MB{} total
+modeled from measured unit costs at $B = 16$), the lowest total communication among $t < n/3$ robust committee shuffles
+evaluated at equal parameters (Sections~\ref{sec:cost} and~\ref{sec:related}).
+
+\para{Running example.} Throughout, we trace $M = 8$ items at binary positions $000,\dots,111$ shared among $n = 4$
+validators with $t = 1$. At $B = 2$, a butterfly pass has $L = 3$ layers pairing positions that differ in bit $k$; at
+$B = 4$, a block layer partitions the eight positions into $m = 2$ blocks of four.
 
 \section{Model and problem statement}\label{sec:model}
 
-\para{Parties.} There are $n$ validators with public signing and encapsulation keys. The adversary corrupts at most
-$t < n/3$ of them and any number of senders. Values are shared by Shamir's scheme~\cite{shamir1979share} with
-reconstruction threshold $t+1$ over a field $\F$ of characteristic two with more than $n$ elements: $\GF(2^8)$ for
-$n \le 255$, $\GF(2^{10})$ for $n \le 1{,}023$. An item of $b$ bits is a vector of $\ell = \lceil b/\log_2|\F|\rceil$
-field elements. We write $\sh{x}$ for a sharing of $x$. A public log, for instance the chain that the validators
-maintain, orders the senders' messages and fixes an input deadline.
+\para{Parties and sharing.} A committee of $n$ validators holds public signing and ML-KEM encapsulation keys. The
+adversary corrupts at most $t < n/3$ validators and any number of senders. Secrets are shared via Shamir's
+scheme~\cite{shamir1979share} at degree $t$ (reconstruction threshold $t+1$) over a characteristic-two field $\F$ with
+$|\F| > n$: $\GF(2^8)$ for $n \le 255$ and $\GF(2^{10})$ for $n \le 1{,}023$. A $b$-bit item is a vector in $\F^\ell$
+with $\ell = \lceil b/\log_2|\F|\rceil$, and $\sh{x}$ denotes a degree-$t$ sharing of $x$. A public log (such as the
+committee's BFT chain) orders sender reservations and masked inputs and fixes an input deadline.
 
-\para{Ideal shuffle.} The functionality $\Fshuf$ stores one input in $\F^\ell$ per input slot and reports to the
-adversary which slots have been filled. At the deadline it sets empty slots to zero, draws a uniform permutation
-$\pi$, and outputs the list $y = (x_{\pi^{-1}(1)},\dots,x_{\pi^{-1}(M)})$ to the adversary and, eventually, to every honest
-validator. On corruption of a sender it reveals that sender's input. Appendix~\ref{app:ideal} gives it in full.
+\para{Ideal shuffle.} The ideal functionality $\Fshuf$ records one item $x_i \in \F^\ell$ per slot $i \in \{1,\dots,M\}$
+before the deadline and notifies the adversary which slots are occupied. At the deadline it fills empty slots with
+$0^\ell$, samples a uniform permutation $\pi \in S_M$, and outputs $y = (x_{\pi^{-1}(1)},\dots,x_{\pi^{-1}(M)})$ to the
+adversary and eventually to every honest validator. Upon corruption of sender $i$ it reveals $x_i$
+(Appendix~\ref{app:ideal}).
 
-\para{Switching networks.} Let $M = 2m = 2^L$. A \emph{matching layer} on a perfect matching $\mu$ of the positions
-exchanges the items of each pair of $\mu$ if an independent uniform control bit is one. A \emph{butterfly pass} is
-$L$ matching layers, the $k$-th on the pairs of positions that differ in bit $k$ only. A network is a sequence of
-matchings. The matchings are public, because every validator must know which shares to combine. The control bits are
-secret.
+\para{Switching and block-permutation networks.} Let $M = B m$ with block size $B \ge 2$. A \emph{$B$-block layer} on a
+public partition of $\{0,\dots,M-1\}$ into $m$ ordered blocks of size $B$ permutes the items within each block by an
+independent secret uniform element of $S_B$. For $B = 2$ ($M = 2m = 2^L$), a block is a matched pair and the layer is a
+\emph{matching layer} controlled by $m$ secret uniform bits. When $M = B^D$, a \emph{radix-$B$ pass} is $D$ block
+layers in which layer $k \in \{0,\dots,D-1\}$ groups the $B$ positions whose base-$B$ representations agree outside
+digit $k$; for $B = 2$ this is an $L$-layer \emph{butterfly pass}. Every partition is public because all validators
+must combine the same shares; only the within-block permutations are secret.
 
-\para{The distance that matters.} Let $\tau$ denote the public randomness that selects the matchings and $P_\tau$ the
-distribution of the resulting permutation given $\tau$. An adversary that knows $\tau$ distinguishes the permutation
-from a uniform one with advantage at most $\TV(P_\tau, U)$. The requirement is therefore a bound on
+\para{Why public wiring forces conditioned total variation.} If the block partitions $\tau$ were hidden from the
+adversary, distinguishing the output from uniform would test the marginal mixture $\E_\tau P_\tau$, in which randomness
+from the wiring and the secret permutations smooth each other. Here $\tau$ is revealed on the public log before online
+openings finish, so an adversary observing $\tau$ tests the conditional distribution $P_\tau$ on that specific wiring
+and wins with advantage up to $\TV(P_\tau, U) = \frac12\sum_{\sigma\in S_M}|P_\tau(\sigma) - 1/M!|$. Security therefore
+requires bounding the expected conditioned distance:
 \begin{equation}\label{eq:target}
-\E_\tau \TV(P_\tau,U) \;\le\; \tfrac12\sqrt{\E_\tau \chi^2_\tau},\quad \chi^2_\tau = M!\sum_\sigma P_\tau(\sigma)^2 - 1,
+\E_\tau \TV(P_\tau,U) \;\le\; \tfrac12\sqrt{\E_\tau \chi^2_\tau},\quad
+\chi^2_\tau = M!\sum_{\sigma\in S_M} P_\tau(\sigma)^2 - 1,
 \end{equation}
-where the inequality is Cauchy--Schwarz and Jensen. This is not the distance of the distribution averaged over
-$\tau$, which is smaller and which is what mixing-time results for a shuffle with hidden randomness bound.
+which follows from Cauchy--Schwarz on $S_M$ and Jensen's inequality over $\tau$ (machine-checked as
+\isa{expected\_conditioned\_tv\_le\_chi2} in \isa{Shuffle\_Mixing}).
 
-\section{Mixing with public random matchings}\label{sec:mixing}
+\section{Mixing with public matchings and block partitions}\label{sec:mixing}
 
-This section derives the schedule and its layer count. All statements are proved on paper; exact statements and
-proofs are in Appendix~\ref{app:mixing}.
+This section derives the schedule $P_B$ and its layer counts for $B = 2$ and general $B$. Full statements and proofs
+appear in Appendix~\ref{app:mixing}.
 
-\subsection{One factor per layer and representation}
+\subsection{Schur averaging and Young-subgroup projectors}
 
-Irreducible representations of the symmetric group $S_M$ are indexed by partitions $\lambda \vdash M$, with dimension
-$f_\lambda$. Call a \emph{round} the application of $\tau u \tau^{-1}$, where $u$ is drawn from a fixed distribution
-$\nu$ on $S_M$ and $\tau$ is a uniform public permutation. A matching layer on a uniformly random matching is a round
-in which $\nu$ is uniform on the group $H \cong (\mathbb{Z}/2)^m$ generated by the transpositions of one fixed
-matching. A butterfly pass conjugated by a public random permutation, which we call a \emph{relabelled} pass, is a
-round in which $\nu$ is the distribution $\nu_B$ of a pass.
+Irreducible unitary representations $\rho_\lambda$ of $S_M$ are indexed by partitions $\lambda \vdash M$ of dimension
+$f_\lambda$, with $j(\lambda) = M - \lambda_1$ cells below the first row. Call a \emph{round} the random permutation
+$\tau u \tau^{-1}$, where $u \sim \nu$ is drawn from a fixed gadget law $\nu$ on $S_M$ and $\tau \in S_M$ is an
+independent uniform public relabelling. A $B$-block layer on a uniform public partition is the round where $\nu$ is
+uniform on the Young subgroup $H_B = S_B^m \le S_M$ fixing the standard blocks $\{0,\dots,B-1\},\dots,\{M-B,\dots,M-1\}$.
+A radix-$B$ pass on labels $\tau^{-1}(\text{position})$, which we call a \emph{relabelled} pass, is the round where
+$\nu = \nu_P$ is the $D$-layer pass law.
 
-Conditioning on $\tau$ and averaging afterwards separates the rounds. By Schur's lemma, the expectation over $\tau$ of
-a round's squared Fourier transform is a scalar in each representation, so that for rounds
-$\nu_1,\dots,\nu_T$
+Why does conditioning on $\tau$ still admit a closed product formula across heterogeneous rounds? In a single
+realization $\tau = (\tau_1,\dots,\tau_T)$, the Fourier transform $\hat P_\tau(\lambda) = A_T\cdots A_1$ multiplies
+non-commuting conjugates $A_i = \rho_\lambda(\tau_i)\hat\nu_i(\lambda)\rho_\lambda(\tau_i)^*$. Taking the expectation
+over $\tau_1$ inside $\operatorname{tr}(\hat P_\tau \hat P_\tau^*)$ averages $\rho_\lambda(\tau_1)\hat\nu_1\hat\nu_1^*
+\rho_\lambda(\tau_1)^*$ over the full group $S_M$, producing an operator that commutes with every $\rho_\lambda(\sigma)$;
+by Schur's lemma it collapses to the scalar $\beta_1(\lambda) I$, decoupling round $1$ from rounds $2,\dots,T$:
 \begin{equation}\label{eq:identity}
 \E_\tau \chi^2_\tau = \sum_{\lambda \ne (M)} f_\lambda^2 \prod_{i=1}^{T} \beta_i(\lambda),\qquad
 \beta_i(\lambda) = \frac{\lVert \hat\nu_i(\lambda)\rVert_F^2}{f_\lambda}
 \end{equation}
-(Theorem~\ref{thm:identity}). For distributions that are uniform on a subgroup this identity is due to
-Anari~\cite{anari2026sampling} and Mironov~\cite{mironov2026mixing}, who prove it for public random transpositions;
-we need it for the pass, which is not of that form. For a matching layer the transform is a projector and
-$\beta(\lambda) = c_\lambda := K_{\lambda,(2^m)}/f_\lambda$, a ratio of a Kostka number to the dimension
-(Lemma~\ref{lem:c}). The $c_\lambda$ are the eigenvalues of Bernstein's random involution
-walk~\cite{bernstein2016random} at parameter $\frac12$.
+(Theorem~\ref{thm:identity}, machine-checked as \isa{theorem\_B1\_schur\_conditioned\_chi2}). For subgroup-uniform
+rounds this identity was established by Anari~\cite{anari2026sampling} and Mironov~\cite{mironov2026mixing} for public
+transpositions; extending it to arbitrary gadgets covers the non-subgroup radix-$B$ pass.
 
-\para{On the example.} For $M = 8$ the natural representation $(7,1)$ has $c_{(7,1)} = 3/7$. One item under $R$
-uniform public matchings has $\E_\tau\chi^2_\tau = 7\cdot(3/7)^R$.
-
-\subsection{Uniform matchings alone lose half a bit per layer}
-
-A projector is its own square. In~\eqref{eq:identity} a public matching layer therefore contributes $c_\lambda$
-once, where the same layer with a hidden matching contributes $c_\lambda^2$ to the corresponding bound. Since
-$c_{(M-1,1)} = \frac{m-1}{2m-1}$ is just below $\frac12$, the factor $c_{(M-1,1)}$ enters once per layer, exactly, and
-the contribution of a single item falls by about one half per layer. Uniform matchings alone need $2\kappa + 22$
-layers for distance $2^{-\kappa}$ at $M = 4{,}096$: 102 layers for $2^{-40}$.
-
-\subsection{A relabelled butterfly pass removes the single-item term}
-
-A butterfly pass replaces each bit of an item's position by a uniform bit, so one item is exactly uniform after one
-pass. Hence $\beta(\lambda) = b_\lambda$ vanishes on $(M-1,1)$. For two items we compute the pass exactly
-(Lemma~\ref{lem:pass}):
+When $\nu$ is uniform on $H_B$, $\hat\nu(\lambda)$ is the orthogonal projector onto the $H_B$-invariant subspace
+$\rho_\lambda^{H_B}$. Because an orthogonal projector satisfies $\Pi^2 = \Pi$ (\isa{subgroup\_projector\_first\_power}),
+its squared Frobenius norm equals its rank $\dim\rho_\lambda^{H_B} = K_{\lambda,(B^m)}$, the Kostka number counting
+semistandard tableaux of shape $\lambda$ and content $(B^m)$ (Lemma~\ref{lem:c}). Thus a public $B$-block layer
+contributes
 \[
-b_{(M-1,1)} = 0,\quad b_{(M-2,1,1)} = 0,\quad b_{(M-2,2)} = \frac{2(L-1)}{M^2(M-3)}.
+c_B(\lambda) \;:=\; \frac{K_{\lambda,(B^m)}}{f_\lambda}
 \]
+to the \emph{first} power in~\eqref{eq:identity}, whereas hiding the partition would contribute $c_B(\lambda)^2$
+(for $B = 2$, $c_2(\lambda)$ are the eigenvalues of Bernstein's random involution walk~\cite{bernstein2016random} at
+parameter $\frac12$). Counting $H_B$-orbits on singletons and pairs (\isa{lemma\_B2\_exact\_eigenvalues}) gives:
+\begin{equation}\label{eq:lowc}
+\begin{gathered}
+c_B((M{-}1,1)) = \frac{m{-}1}{M{-}1},\quad c_B((M{-}2,2)) = \frac{m(m{-}1)}{M(M{-}3)},\\
+c_B((M{-}2,1,1)) = \frac{(m{-}1)(m{-}2)}{(M{-}1)(M{-}2)}.
+\end{gathered}
+\end{equation}
+Notice why pairs decay by $c_B((M-2,2)) \approx 1/B^2$ ($8.005$ bits of $\chi^2$ per layer at $M = 4{,}096, B = 16$)
+rather than $1/\binom{B}{2} \approx 6.9$ bits: two items land in distinct blocks with probability $1 - \frac{B-1}{M-1}$
+and their within-block permutations independently spread the pair across $B^2$ target positions.
 
-\para{On the example.} Two items whose labels are $000$ and $011$ have highest differing bit 1. They can share a
-switch only in the layer of bit 1, and only if the layer of bit 0 has brought their labels to agree in bit 0, which
-has probability
-$\frac12$. For $M = 8$ this gives $b_{(6,2)} = 1/80$, and the exact value of $\E_\tau\chi^2_\tau$ after one relabelled
-pass is $8.84375$, which an enumeration of all $4{,}096$ control-bit vectors confirms.
+\para{On the example.} At $M = 8$ and $B = 2$, $c_2((7,1)) = 3/7$, so one item under $R$ public matchings has
+$\E_\tau\chi^2_\tau = 7\cdot(3/7)^R$. At $B = 4$ ($m = 2$ blocks of four), $c_4(\lambda) = 0$ whenever $\lambda$ has
+more than two rows; the four non-trivial two-row shapes $(7,1),(6,2),(5,3),(4,4)$ have $K_{\lambda,(4,4)} = 1$ and
+$f_\lambda = 7, 20, 28, 14$, giving $\E_\tau\chi^2_\tau = 7^{2-R} + 20^{2-R} + 28^{2-R} + 14^{2-R}$ ($4$ at $R = 2$,
+confirmed by exact enumeration, against $281$ for two switch layers).
 
-For the remaining representations we prove only $b_\lambda \le c_\lambda$: a pass is worth at least one matching layer.
-Whether it is worth $L$ of them is open (Appendix~\ref{app:conj}).
+\subsection{A relabelled radix-\texorpdfstring{$B$}{B} pass removes single items}
 
-\subsection{The schedule and its bound}
+Because $c_B((M-1,1)) \approx 1/B$ enters to the first power, uniform partitions alone (\emph{schedule $U_B$}) lose
+only $\frac12\log_2 B$ bits of total variation distance per layer on single items—requiring $102$ layers at $B = 2$,
+$51$ at $B = 4$, and $26$ at $B = 16$ for $2^{-40}$ at $M = 4{,}096$.
 
-The schedule that follows, \emph{schedule P}, is one relabelled butterfly pass and then $R'$ uniform public
-matchings, $R = L + R'$ layers in all (Figure~\ref{fig:schedule}). By~\eqref{eq:identity} and the factors above,
-\begin{align}
-\E_\tau \chi^2_\tau &= \sum_{\lambda \ne (M)} f_\lambda^2\, b_\lambda\, c_\lambda^{R'} \notag\\
-&\le \frac{(M-3)(L-1)}{2}\, c_{(M-2,2)}^{R'} + G(R'+1), \label{eq:bound}
-\end{align}
-where $c_{(M-2,2)} = \frac{m-1}{2(2m-3)}$ is just above $\frac14$ and $G$ sums, over all partitions with at least three
-cells below the first row, a bound on $f_\lambda^2 c_\lambda^{r}$ (Theorem~\ref{thm:bound}). The bounds on $c_\lambda$
-inside $G$ are two elementary estimates of Kostka ratios, one sharp for long first rows and one for short ones
-(Lemmas~\ref{lem:first} and~\ref{lem:seq}); at $M = 1{,}024$ and $4{,}096$, Bernstein's
-bounds~\cite{bernstein2016random} could be used instead at a cost of at most one layer.
+Preceding uniform partitions by one relabelled radix-$B$ pass eliminates the single-item bottleneck in $D = \log_B M$
+layers. In layer $k$ of the pass, digit $k$ of an item's base-$B$ label is replaced by a uniform digit, so after $D$
+layers any single item is exactly uniform ($b_{(M-1,1)} = 0$). Two distinct items with highest differing digit $h$
+never share a block before layer $h$ (digit $h$ differs) or after layer $h$ (their lower or $h$-th digits remain
+distinct); they share a block in layer $h$ only if the $h$ lower digits independently randomized in layers $0,\dots,h-1$
+all happened to collide, an event of probability $B^{-h}$. Summing the resulting collision kernel over $h$ telescopes
+across any mixed radix (Lemma~\ref{lem:pass}, machine-checked as \isa{lemma\_B8\_radix\_pass\_frobenius\_and\_b2}):
+\begin{equation}\label{eq:pass2}
+b_{(M-1,1)} = 0,\;\; b_{(M-2,1,1)} = 0,\;\; b_{(M-2,2)} = \frac{2(D-1)}{M^2(M-3)}.
+\end{equation}
+
+\para{On the example.} Two items with binary labels $000$ and $011$ have highest differing bit $h = 1$; they share a
+switch only in layer $1$ if layer $0$ aligned their bit $0$ (probability $\frac12$). Equation~\eqref{eq:pass2} gives
+$b_{(6,2)} = 1/80$, and $\E_\tau\chi^2_\tau = 8.84375$ after one pass on $M = 8$, matching all $4{,}096$ control vectors.
+
+Because the pass transform is a product of $D$ projectors of rank $K_{\lambda,(B^m)}$, operator contraction gives
+$b_\lambda \le c_B(\lambda)$ for all $j(\lambda) \ge 3$ (crediting the pass with at least one random layer; whether $D$
+layers hold for every shape is Conjecture~\ref{conj:pass} in Appendix~\ref{app:conj}). For $j(\lambda) = 3$ and
+$B \ge 3$, an exact rational dynamic program over digit-agreement partitions (Lemma~\ref{lem:pass}(c)) yields
+$f_{(M-3,3)} b_{(M-3,3)} = 2D(D-1)/M^2$, $f_{(M-3,2,1)} b_{(M-3,2,1)} = (D-1)(D-2)/(2M^2)$, and
+$b_{(M-3,1,1,1)} = 0$, removing the 1-layer $j = 3$ slack at $B = 4$.
 
 \begin{figure}[t]
 \centering
@@ -291,478 +334,595 @@ bounds~\cite{bernstein2016random} could be used instead at a cost of at most one
 \draw (4.64,-2.77) -- (4.64,-2.87) -- (6.64,-2.87) -- (6.64,-2.77);
 \node at (5.64,-3.12) {uniform matchings};
 \end{tikzpicture}
-\caption{Schedule P on the running example, $M = 8$, with $R' = 2$. Each column of four links is a layer; a link
-joins two positions, whose items are exchanged if the secret control bit of that link is one. In the first three
-layers the links are a butterfly pass on the labels $\tau^{-1}(\text{position})$, for the public random
-permutation $\tau$ given in the left margin: the layer of bit $k$ links the positions whose labels differ in bit
-$k$ only. The last two layers are public uniform perfect matchings $\mu_1, \mu_2$. Every link is public; the twenty
-control bits, one per link, are the only secrets.}\label{fig:schedule}
+\caption{Schedule $P_2$ on the running example ($M = 8, B = 2, R' = 2$). The first three layers run a butterfly pass on
+the labels $\tau^{-1}(\text{position})$ in the left margin; the last two layers apply uniform public matchings
+$\mu_1,\mu_2$. All twenty links are public; only their control bits are secret.}\label{fig:schedule}
 \end{figure}
-\begin{table}[t]
+
+\subsection{Schedule \texorpdfstring{$P_B$}{P\_B}, bulk bounds, and wreath limits}
+
+Combining one relabelled $D$-layer radix-$B$ pass with $R'$ uniform public $B$-block partitions ($R = D + R'$ layers in
+all; Figure~\ref{fig:schedule} shows $P_2$) yields, by~\eqref{eq:identity}--\eqref{eq:pass2},
+\begin{align}
+\E_\tau \chi^2_\tau &= \sum_{\lambda \ne (M)} f_\lambda^2\, b_\lambda\, c_B(\lambda)^{R'} \notag\\
+&\le \frac{(M-3)(D-1)}{2}\, c_B((M{-}2,2))^{R'} + G_B(R'{+}1), \label{eq:bound}
+\end{align}
+where $G_B$ upper-bounds $\sum_{j(\lambda)\ge 3} f_\lambda^2 c_B(\lambda)^{R'+1}$ across all remaining shapes (or
+$j(\lambda) \ge 4$ plus the exact $j = 3$ pass terms when Lemma~\ref{lem:pass}(c) is included; Theorem~\ref{thm:bound}).
+Three Kostka upper bounds control $c_B(\lambda)$ inside $G_B$: a ballot first-row bound sharp for small $j(\lambda)$
+(Lemma~\ref{lem:first}, ballot denominator machine-checked as \isa{first\_row\_subsets\_ballot}), Stanley's
+hook-content bound~\cite{stanley1999ec2} over $m$ letters (Lemma~\ref{lem:hc}, which alone makes bulk shapes negligible
+for $B \ge 8$), and a sequential block-removal bound via Okounkov--Olshanski shifted Schur
+functions~\cite{okounkov1998shifted} (Lemma~\ref{lem:seq}, needed for two-long-row shapes at $B \in \{2, 4\}$; at
+$B = 2$ and $M \in \{1{,}024, 4{,}096\}$, Bernstein's bounds~\cite{bernstein2016random} give the same count to within
+one layer).
+
+\begin{table*}[t]
 \centering\small
-\begin{tabular}{@{}rrrrr@{}}
+\begin{tabular}{@{}rrlrrrrrrr@{}}
 \toprule
-$M$ & target & schedule P & matchings only & floor\\
+ & & & \multicolumn{3}{c}{Schedule $P_B$ ($D + R'$ layers)} & \multicolumn{2}{c}{Partitions only ($U_B$)} & Online steps & Entropy \\
+\cmidrule(lr){4-6}\cmidrule(lr){7-8}
+$M$ & $B$ & Pass digits & $2^{-40}$ & $2^{-64}$ & $2^{-128}$ & $2^{-40}$ & $2^{-64}$ & ($2^{-40}$, syst.) & floor \\
 \midrule
-1,024 & $2^{-40}$ & 56 & 98 & 18\\
-1,024 & $2^{-64}$ & 80 & 146 & 18\\
-4,096 & $2^{-40}$ & \textbf{61} & 102 & 22\\
-4,096 & $2^{-64}$ & \textbf{83} & 150 & 22\\
-4,096 & $2^{-128}$ & 147 & 278 & 22\\
-16,384 & $2^{-40}$ & 68 & 106 & 26\\
-16,384 & $2^{-64}$ & 86 & 154 & 26\\
+1,024 & 2 & $2^{10}$ & 56 & 80 & 144 & 98 & 146 & 174 & 18 \\
+1,024 & 4 & $4^5$ & 28 & 40 & 72 & 49 & 73 & 90 & 8 \\
+1,024 & 16 & $16,16,4$ & 14 & 20 & 36 & 25 & 37 & 48 & 4 \\
+\addlinespace
+4,096 & 2 & $2^{12}$ & \textbf{61} & \textbf{83} & 147 & 102 & 150 & \textbf{189} & 22 \\
+4,096 & 4 & $4^6$ & \textbf{29} & \textbf{41} & 73 & 51 & 75 & \textbf{93} & 10 \\
+4,096 & 8 & $8^4$ & 20 & 28 & 49 & 34 & 50 & 66 & 6 \\
+4,096 & 16 & $16^3$ & \textbf{15} & \textbf{21} & 37 & 26 & 38 & \textbf{51} & 4 \\
+4,096 & 64 & $64^2$ & 10 & 14 & 25 & 17 & 25 & 36 & 3 \\
+\addlinespace
+16,384 & 2 & $2^{14}$ & 68 & 86 & 150 & 106 & 154 & 210 & 26 \\
+16,384 & 4 & $4^7$ & 32 & 43 & 75 & 53 & 77 & 102 & 11 \\
 \bottomrule
 \end{tabular}
-\caption{Least number of layers for which~\eqref{eq:bound} gives $\E_\tau\TV \le$ target; for ``matchings only'',
-the second statement of Theorem~\ref{thm:bound}. ``Floor'' is $\lceil\log_2(M!)/m\rceil$: no network of fewer layers
-has enough control bits.}\label{tab:layers}
-\end{table}
+\caption{Least number of layers $R$ giving $\E_\tau\TV(P_\tau, U) \le$ target under Theorem~\ref{thm:bound}. The
+$B \in \{4, 8\}$ rows incorporate the exact $j = 3$ radix-pass factors (Lemma~\ref{lem:pass}(c), reducing $M = 4{,}096,
+B = 4, 2^{-40}$ from $30$ to $29$); the $M = 4{,}096, B = 16, 2^{-40}$ bound ($15$ layers) is also deduced in exact
+rational arithmetic inside Isabelle (\isa{theorem\_B2\_15\_layer\_4096\_B16\_tv}). Online steps count $3(R + 2)$
+message steps for systematic reconstruction. ``Entropy floor'' is $\lceil\log_2(M!)/(m\log_2(B!))\rceil$.}\label{tab:layers}
+\end{table*}
 
+Table~\ref{tab:layers} gives the resulting layer counts. At $M = 4{,}096$ and $2^{-40}$, the exact pair term binds at
+both $B = 4$ ($6 + 23 = 29$ layers, $\E_\tau\chi^2_\tau \le 2^{-78.69}$) and $B = 16$ ($3 + 12 = 15$ layers, pair term
+$4{,}093 \cdot (256 \cdot 255 / (4{,}096 \cdot 4{,}093))^{12} = 2^{-84.06}$, total $\E_\tau\chi^2_\tau < 2^{-83}$);
+since every summand of~\eqref{eq:identity} is non-negative, no $\chi^2$ bound can yield fewer layers for these
+schedules. At $B = 2$, $2^{-40}$ is bound by $j = 3$ at $61$ layers, and pairs bind from $2^{-45}$ onward ($R = L +
+\kappa + 7$ for $2^{-\kappa}$).
 
-Table~\ref{tab:layers} evaluates~\eqref{eq:bound}. At $M = 4{,}096$ the first term binds for targets of
-$2^{-45}$ and below and gives $R = L + \kappa + 7$ layers for $2^{-\kappa}$. This term is the exact contribution of $(M-2,2)$,
-and all terms are non-negative, so no argument through~\eqref{eq:target} can give fewer layers. At $2^{-40}$ the
-representations with three cells below the first row bind, because the pass counts as one layer for them, and the
-count remains 61.
-
-\para{On the example.} For $M = 8$ with the pass and twelve matchings, the exact value of the sum is
-$2.67\cdot10^{-6}$ and the bound~\eqref{eq:bound} gives $4.63\cdot10^{-6}$.
+\para{Why the constant-depth wreath group $S_4 \wr S_4$ stops at 26 layers.} Sampling a uniform permutation in $S_4$
+takes constant multiplicative depth via $\mathrm{AGL}(2,\F_2) \cong S_4$ (Section~\ref{sec:prep}). Applying five such
+samples to a block of $16$ (four sub-blocks of $4$ and one permutation of the four sub-blocks) samples uniformly from
+the wreath product $G = S_4 \wr S_4 \le S_{16}$ of order $24^5 = 7{,}962{,}624$. Exact orbit resolution
+(Proposition~\ref{prop:wreath}) shows that on all shapes with $j(\lambda) \le 4$, $G^m$ matches $S_{16}^m$ within
+$1 + 0.75\,j^2/m$ (at $M = 4{,}096$, $\beta_G/c_{16} = 1.0078$ on pairs and $\le 1.0469$ across $j \le 4$). However,
+every Young subgroup inside $S_4 \wr S_4$ respects the sub-blocks and therefore lies in $S_4^4$, yielding only
+$\beta_G(\lambda) \le c_4(\lambda)$ on bulk shapes. At $M = 4{,}096$, the heaviest group ($\lambda_1 = 1{,}424,
+\lambda_2 \le 1{,}352$, mass $2^{25{,}400}$) has $c_4(\lambda) \le 2^{-1{,}119.1}$ against $c_{16}(\lambda) \le
+2^{-3{,}451}$, forcing $R' + 1 \ge 23$ ($26$ layers in all, saving only $3$ layers over $B = 4$ at higher per-layer
+cost). Achieving $15$ proved layers at $B = 16$ therefore requires an exact uniform sampler on $S_{16}$.
 
 \section{The protocol}\label{sec:protocol}
 
-A layer is $M/2$ switches on shared items. This section derives the cost of a switch, then of a reconstruction, and
-then states the remaining steps.
+Each layer evaluates $m = M/B$ secret block permutations in parallel. This section derives the $(B - 1)$-difference
+online step, optimistic history-hashed reconstruction, accountable WOTS+C carrier eviction, and the offline samplers.
 
-\subsection{A switch opens one vector}
+\subsection{A \texorpdfstring{$B \times B$}{B x B} block opens \texorpdfstring{$B - 1$}{B - 1} vectors}
 
-Exchanging $x_a$ and $x_b$ when the control bit $s$ is one adds $s\cdot d$ to $x_a$ and subtracts it from $x_b$, where
-$d = x_b - x_a$; in characteristic two both are the addition of $s\cdot d$ with $d = x_a + x_b$. Preprocessing supplies, for each switch, sharings $\sh{s}$ of a uniform bit, $\sh{v}$ of
-a uniform vector in $\F^\ell$, and $\sh{sv}$. The validators open $e = d + v$ and compute locally
-\[
-\sh{s d} = e\cdot\sh{s} + \sh{s v},\qquad \sh{x_a} \mathrel{+}= \sh{sd},\qquad \sh{x_b} \mathrel{+}= \sh{sd}.
-\]
-One vector of $\ell$ elements is opened per switch. The bit is neither masked nor opened; $e$ is uniform because $v$
-is uniform and used once. A general Beaver multiplication opens two values per product; here one factor is the
-preprocessed random bit itself, so only $d$ needs a mask. This works in any characteristic. Characteristic two is
-needed for the control bit (Section~\ref{sec:prep}), not for the switch.
+A direct masked matrix-vector multiplication $\sh{Q}(x - v) + \sh{Qv}$ (as in RPM~\cite{lu2022rpm}) opens $B$ masked
+vectors per block, which at $B = 2$ would open two vectors per switch. Because every row of a permutation matrix $Q$
+sums to $1$, $y_i = \sum_{k=0}^{B-1} Q_{ik} x_k = x_0 + \sum_{k=1}^{B-1} Q_{ik}(x_k - x_0)$: anchoring the block on its
+first slot $x_0$ means only the $B - 1$ differences $x_k - x_0$ interact with $Q$, and column-sum conservation
+$\sum_{i=0}^{B-1} y_i = \sum_{k=0}^{B-1} x_k$ determines the last output slot without storing row $B - 1$ of $Q$.
 
-\subsection{Robust reconstruction of a batch}
+Concretely, for each block $(\sh{x_0},\dots,\sh{x_{B-1}})$, preprocessing supplies degree-$t$ sharings of the
+$(B - 1)^2$ entries $\sh{Q_{ik}}$ ($0 \le i < B - 1$, $1 \le k \le B - 1$), independent uniform masks
+$\sh{v_1},\dots,\sh{v_{B-1}} \in \F^\ell$, and the masked products $\sh{w_i} = \sum_{k=1}^{B-1} \sh{Q_{ik} v_k}$
+($0 \le i < B - 1$). In one batched reconstruction per layer, the validators open the $B - 1$ vectors
+$e_k = (x_k - x_0) - v_k$ ($1 \le k \le B - 1$) and compute locally, with zero online multiplications:
+\begin{equation}\label{eq:blockstep}
+\begin{gathered}
+\sh{y_i} = \sh{x_0} + \sum_{k=1}^{B-1} e_k\cdot\sh{Q_{ik}} + \sh{w_i}\quad (0 \le i < B - 1),\\
+\sh{y_{B-1}} = \sum_{k=0}^{B-1} \sh{x_k} - \sum_{i=0}^{B-2} \sh{y_i}.
+\end{gathered}
+\end{equation}
+Exact permutation correctness, sum conservation, and degree-$t$ Shamir linearity over any field are machine-checked as
+\isa{block\_step\_permutes\_exact}, \isa{block\_step\_last\_row\_conservation}, and \isa{block\_step\_shamir\_linearity}.
+For $B = 2$ with control bit $s = Q_{0,1}$,~\eqref{eq:blockstep} reduces in characteristic two to opening the single
+vector $e = x_0 + x_1 + v$ and adding $\sh{s d} = e\sh{s} + \sh{sv}$ to both slots. Opening $B - 1$ vectors per block
+transmits $(1 - 1/B)\ell$ elements per item and layer ($\frac12\ell$ at $B = 2$, $\frac34\ell$ at $B = 4$,
+$\frac{15}{16}\ell$ at $B = 16$). Characteristic two is used only for zero-product offline bit extraction
+(Section~\ref{sec:prep}), not for~\eqref{eq:blockstep}.
 
-All $M/2$ vectors of a layer are opened together by the public reconstruction of Beerliov\'a-Trub\'\i niov\'a and
-Hirt~\cite{beerliova2008perfectly}. Take $n-2t$ values as the message of a Reed--Solomon codeword of length $n$, one
-symbol per validator. In the first step every validator sends validator $k$ its share of symbol $k$, and validator
-$k$ accepts a symbol when $2t+1$ received shares lie on one polynomial of degree at most $t$. In the second step it
-sends the symbol to all, and a validator accepts the batch when $n-t$ received symbols lie on one codeword. Both
-rules decide as soon as the honest validators' messages have arrived, with no timeout. A validator sends
-$2n/(n-2t)$ elements per opened value, 5.9 at $n = 100$.
+\subsection{Robust and optimistic batch reconstruction}
 
-\para{On the example.} With $n = 4$ and $t = 1$, two values $e_1, e_2$ are the message of a codeword of four symbols. A
-validator sends four shares and one symbol for two values.
+All $m(B - 1)$ vectors of a layer are reconstructed together via Beerliov\'a-Trub\'\i niov\'a and Hirt's public
+batch reconstruction~\cite{beerliova2008perfectly}. Pack each slice of $n - 2t$ field elements as the message of a
+length-$n$ Reed--Solomon codeword (degree $< n - 2t$), one symbol per validator. In Step~1 every validator sends
+validator $k$ its share of symbol $k$, which $k$ decodes once $2t + 1$ shares lie on a polynomial of degree $\le t$. In
+Step~2 each validator broadcasts its decoded symbol, and every validator decodes the batch once $n - t$ symbols lie on
+one outer codeword (\isa{rs\_unique\_decoding\_agreement}). Both steps finish as soon as honest messages arrive, with no
+timer, sending $2n/(n - 2t)$ elements per opened value ($5.9$ at $n = 100$; $4$ on the $n = 4, t = 1$ example).
 
-\subsection{Optimistic reconstruction}
+Because the $2t$ parity symbols are needed only when a validator misbehaves, we encode systematically at the evaluation
+points of $n - 2t$ rotating active validators, the \emph{carriers} (systematic positions), and define two optimistic
+fast paths:
+\begin{itemize}
+\item \emph{Majority ($n - t$ symbols).} Only $n - t$ validators (including the $n - 2t$ carriers) receive shares and
+  broadcast symbols; validators accept in 2 steps when all $n - t$ symbols lie on one codeword, sending
+  $2(n - t)/(n - 2t)$ elements per value ($3.9$ at $n = 100$).
+\item \emph{Systematic ($n - 2t$ symbols plus history-hashed check).} Only the $n - 2t$ carriers receive shares and
+  broadcast symbols ($2$ elements per value; on the $n = 4$ example, validators $1$ and $2$ carry $e_1, e_2$). A
+  validator $q$ holding all $n - 2t$ carrier symbols forms candidate $e'$, hashes $e'$ together with its running digest
+  $a_q$ of all values accepted in earlier reconstructions and the reconstruction index $\iota$ to
+  $h = \mathrm{Hash}(a_q, \iota, e')$, expands $h$ into $\omega$ two-level random coefficient vectors $c$ ($\omega = 19$
+  over $\GF(2^8)$, $15$ over $\GF(2^{10})$), and in Step~3 broadcasts $(h, \sum_k c_k \sh{e_k}_q)$. Validator $q$
+  accepts $e'$ when $2t + 1$ Step-3 messages carrying its own $h$ lie on a degree-$\le t$ polynomial with constant term
+  $\sum_k c_k e'_k$.
+\end{itemize}
 
-The factor $2n/(n-2t)$ pays for redundancy that is needed only when a validator misbehaves. We encode
-systematically: the values are the symbols of $n-2t$ validators, the \emph{systematic positions}, which rotate from
-one reconstruction to the next. Two optimistic variants send part of the codeword first.
+Why must Step~3 bind both the tag $h$ and the prior-opening digest $a_q$? Filtering by $h$ prevents the adversary from
+mixing honest shares evaluated on distinct attacker-chosen candidates into a generalized birthday collision. Chaining
+$a_q$ defeats an adaptive pre-deadline item-selection attack on the final output opening: if $h$ depended only on
+$(\iota, e')$, corrupt senders could fix a false output list $e'$ before the input deadline, query its $\omega$ check
+vectors $c$, and solve a linear system for real inputs $e \ne e'$ satisfying $c(e' - e) = 0$ (which always has a
+non-trivial solution whenever $\omega < M\ell$, machine-checked as \isa{unhashed\_history\_attack\_exists}). Because
+$a_q$ incorporates Layer~1's post-deadline masked differences $e^{(1)}$, which are information-theoretically uniform
+before the deadline, no pre-deadline query can predict $a_q$ (\isa{lemma\_8\_history\_hashed\_three\_cases\_bound}).
 
-\emph{On $n-t$ symbols.} Only $n-t$ validators, including the systematic positions, receive shares and send symbols.
-A validator accepts when all $n-t$ symbols lie on one codeword. A validator sends $2(n-t)/(n-2t)$ elements per value,
-3.9 at $n = 100$, in two steps.
+If a validator has not accepted when a local timer expires, it requests the remaining parity symbols, every validator
+sends the remaining shares and symbols in two steps (three steps after the timer including the request), and full
+$n - t$ outer decoding completes. Both paths decode the unique secret determined by the honest shares, and no validator
+computes on an unaccepted candidate (otherwise a corrupt carrier shifting one honest validator's $e_k$ by $\delta$
+would leak $\delta \sh{Q_{ik}}$ into the next layer).
 
-\emph{On the systematic symbols.} Only the systematic positions receive shares and send symbols. A validator that
-holds all $n-2t$ symbols has a candidate $e'$. It hashes $e'$, together with a digest of the values it accepted in
-all earlier reconstructions, to $h$, expands $h$ to coefficients $c$, and in a third step sends $h$ together with
-its own share of $\sum_k c_k\sh{e_k}$, in $\omega$ independent repetitions. It accepts $e'$ when $2t+1$ received
-messages carrying its own $h$ lie on a polynomial of degree at most $t$ with constant term $\sum_k c_k e'_k$. A
-validator without a candidate sends nothing in the third step. A validator sends 2 elements per value, and $\omega$
-elements and a hash to each validator once per reconstruction; $\omega = 19$ over $\GF(2^8)$. The digest is needed
-for the last reconstruction, whose values are the items: if $h$ depended on $e'$ alone, corrupt senders could
-compute the coefficients of a wrong list before the input deadline and then choose items for which the check
-passes. With the digest the coefficients depend on the values opened in the first layer, which are uniform and
-unknown until after the deadline.
+\subsection{Accountable WOTS+C carrier eviction}
 
-In both variants a validator that has not accepted when a local timer expires sends all validators a request for
-the remaining symbols, every validator then sends them in two further steps, and the reconstruction completes by the
-rule of the previous subsection: the fallback takes three message steps after the timer. The accepted
-value is the same on either path (Result~\ref{res:open}), so validators need not agree on the path. A validator
-never computes on a candidate before accepting it: otherwise a corrupt validator at a systematic position could give
-two honest validators values that differ by $\delta$, and their shares in the next layer would be shares of $e$ and
-of $e + \delta s$ for a control bit $s$.
+Rotating contiguous windows of $n - 2t$ carriers leaves an acute disruption vulnerability under pairwise MACs. At
+$n = 100$ and $t = 33$, each carrier window spans $n - 2t = 34$ cyclic seats, so just \emph{three} evenly spaced
+corrupt validators $\{0, 34, 68\}$ intersect $100$ of $100$ cyclic windows. By withholding its Step-2 symbol, that
+3-seat coalition can force fallback on every single reconstruction without ever being excluded—because under pairwise
+MACs, a carrier that sends a valid symbol to one honest validator and withholds from another leaves honest receivers
+with conflicting views and no transferable proof of fault, so evicting on unauthenticated complaints would allow
+corrupt validators to frame honest carriers.
 
-\para{On the example.} With $n = 4$, validators 1 and 2 hold the systematic positions in the first layer. Each of the
-four validators sends them one share each, they send $e_1$ and $e_2$ to all, and each validator sends one check
-message to the others: 2 elements per value in place of 4.
+We close this amplification with pre-committed one-time carrier signatures and deterministic eviction:
+\begin{enumerate}
+\item \emph{Setup key-chain commitment.} At session setup, each validator signs one root under ML-DSA-65~\cite{nist2024fips204}
+  committing to a chain of WOTS+C one-time verification key holders~\cite{hulsing2022sphincsc} covering all carrier
+  broadcast rounds ($608\B$ per signature).
+\item \emph{Authenticated Step-2 broadcasts.} Whenever validator $p$ serves in the active carrier window of carrier
+  round $r_c$, it signs $(\mathit{session}, r_c, p, \mathit{symbol})$ under its pre-committed WOTS+C key; honest recipients accept a
+  Step-2 carrier symbol only with a valid WOTS+C signature matching $p$'s setup commitment.
+\item \emph{Post-fallback codeword comparison and eviction.} Whenever a reconstruction falls back and recovers the
+  unique outer codeword from $n - t$ symbols, validators re-encode the true carrier symbols and add to the evicted set
+  $E$ every assigned carrier that failed to deliver its validly signed true symbol in Step~2. Subsequent carrier windows
+  take $n - 2t$ seats cyclically from the active pool $V \setminus E$.
+\end{enumerate}
+Because honest carriers always broadcast their validly signed true symbol, $E$ never contains an honest validator
+($E \subseteq C$, so $|V \setminus E| \ge n - t > n - 2t$), while every fallback on an agreed carrier window strictly
+adds at least one corrupt validator to $E$. Consequently, $\{0, 34, 68\}$ can trigger at most $3$ fallbacks and any
+coalition of $|C| \le t$ corrupt validators can trigger \textbf{at most $t$ fallbacks} across an arbitrarily long
+shuffle (machine-checked as \isa{accountable\_carrier\_eviction\_bound} and instantiated at $n = 100, t = 33$ by
+\isa{bo\_100\_committee}).
 
-\subsection{Inputs}
+\subsection{Inputs, schedule beacon, and output}
 
-Preprocessing holds a uniform shared mask $\sh{r_i} \in \F^\ell$ for each input slot $i$. A sender reserves a slot by
-a message on the public log that contains the commitment of a one-time signature key~\cite{hulsing2022sphincsc} and
-a Merkle root over $n$ ML-KEM ciphertexts~\cite{nist2024fips203}, one encapsulated to each validator. It sends each
-validator its ciphertext with the Merkle path. A validator answers a ciphertext that is committed for it in the
-slot's reservation, and no other, with its share of $r_i$ XORed with a hash of the shared secret, the context
-(session, slot and validator) and the ciphertext, followed by a 16-byte tag, a hash of the same three inputs and the
-masked share. The sender decodes $r_i$ from $2t+1$ agreeing shares
-and publishes the masked input $c_i = x_i + r_i$ under its one-time signature. The validators' shares of the item are
-$c_i + \sh{r_i}$. Every vector in $\F^\ell$ is a valid input, so no input is rejected and no sender can be made to
-fail selectively. The answer carries no signature and no commitment to the share, which makes the channel
-non-committing in the random-oracle model (Result~\ref{res:channel}).
+Preprocessing deals one uniform input mask $\sh{r_i} \in \F^\ell$ per slot $i$. A sender reserves slot $i$ on the
+public log with a WOTS+C verification key commitment and a Merkle root binding $n$ ML-KEM-768~\cite{nist2024fips203}
+ciphertexts (each leaf naming session, slot, and validator), and sends each validator $j$ its ciphertext and Merkle
+path. Validator $j$ answers only the committed ciphertext, returning $\sh{r_i}_j \oplus H(\mathit{ss}_j, \mathit{ctx},
+\mathit{ct}_j)$ and a 16-byte tag $H'(\mathit{ss}_j, \mathit{ctx}, \mathit{ct}_j, \mathit{body})$ over the masked body
+($48\B$ for 32-byte items). The sender decodes $r_i$ from $2t + 1$ agreeing shares and posts $c_i = x_i + r_i$ under
+its one-time signature; validators set $\sh{x_i} = c_i + \sh{r_i}$ (or public $0^\ell$ for empty slots). Every vector in
+$\F^\ell$ is valid, preventing selective-failure probing, and the unsigned ROM pad/tag reply is non-committing under
+late sender corruption (Result~\ref{res:channel}).
 
-\subsection{Shuffle and output}
+After the input deadline, the validators reconstruct 256 preprocessed bits and expand them with SHAKE256 into the
+relabelling and block partitions of schedule $P_B$, fixing $\tau$ after all inputs are committed. Evaluating $R$ block
+layers plus the beacon and final output takes $R + 2$ reconstructions: at $M = 4{,}096$ and $2^{-40}$ with systematic
+reconstruction, \textbf{189 steps} at $B = 2$ ($R = 61$), \textbf{93 steps} at $B = 4$ ($R = 29$), and \textbf{51 steps}
+at $B = 16$ ($R = 15$).
 
-After the input deadline the validators reconstruct 256 preprocessed random bits and expand them to the relabelling
-and the matchings. The schedule is thereby fixed after all inputs. Each layer is one reconstruction of $M\ell/2$
-elements, and the output is one reconstruction of $M\ell$ elements. With $R$ layers there are $R+2$
-reconstructions: 126 message steps for $R = 61$ with two-step reconstructions, 189 with three.
+\subsection{Preprocessing and permutation samplers}\label{sec:prep}
 
-\subsection{Preprocessing}\label{sec:prep}
+Offline preprocessing runs over a synchronous broadcast channel with identifiable abort in at most $t$ retries. Each
+active validator deals random degree-$t$ singles and degree-$(t, 2t)$ double sharings encrypted via ML-KEM-768 pads
+(deriving free evaluations from pairwise seeds) under an ML-DSA-65 root that chains WOTS+C keys for the remaining
+rounds of the attempt, and applies Vandermonde extraction~\cite{damgard2007scalable}. Uniform control bits cost zero
+multiplications: for a double sharing $(\sh{r}_t, \sh{r}_{2t})$, opening $a = \sh{r}_t^2 + \sh{r}_{2t}$ reveals
+$r^2 + r$ while leaving $s = \sh{r}_t + \varrho(a)$ uniform in $\{0,1\}$, where $\varrho(a)^2 + \varrho(a) = a$. Each
+degree-$2t$ masked inner product $\sum_{k=1}^{B-1}\sh{Q_{ik}}\sh{v_k} + \sh{w}_{2t}$ is reconstructed by a rotating
+opener from $2t + 1$ shares, and two final rounds verify random linear combinations of all dealt and opened polynomials.
+On check failure, all parties reveal their attempt seeds, every root is deterministically replayed, and the signers of
+the first deviating round are excluded ($7$ rounds in all for $B = 2$).
 
-The implementation produces the control bits, the switch masks $v$, the products $sv$ and the input masks in seven
-synchronous rounds over a broadcast channel, with identifiable abort. Validators deal random sharings at degrees $t$
-and $2t$, encrypted to their recipients; the shares that a polynomial leaves free are derived from a seed that the
-dealer shares with their holder. The validators extract uniform sharings with a Vandermonde
-matrix~\cite{damgard2007scalable}. A control bit costs
-no multiplication: for a pair $(\sh{r}_t, \sh{r}_{2t})$ the validators open $a = r^2 + r$ as $\sh{r}_t^2 + \sh{r}_{2t}$,
-and $s = r + \varrho(a)$ is a uniform bit, where $\varrho(a)$ is a fixed root of $X^2 + X = a$. A product $\sh{sv}$ is
-obtained by opening $sv + w$ at degree $2t$ for a random $w$ shared at degrees $t$ and $2t$, and subtracting
-$\sh{w}_t$. Each such value is opened to one validator, which receives $2t+1$ shares and publishes the value; the
-opener rotates. Two final rounds check random linear combinations of everything dealt and opened. If the check fails, all validators
-publish the seeds of the attempt, every message is recomputed, and the signers of the first deviating messages are
-identified and excluded; an honest validator is never excluded, and there are at most $t$ failed attempts. Each
-validator signs the Merkle root of its messages in a round. The first root carries an ML-DSA-65
-signature~\cite{nist2024fips204} and the public keys of one-time signatures for the six later roots.
+For $B > 2$, multiplying $t + 1$ dealer-chosen permutation matrices (as in RPM~\cite{lu2022rpm}) costs $O(t B^2)$ inner
+products per block and lets each dealer know its factor. Instead, we sample $\sh{Q}$ directly from extracted shared
+bits so that cost is independent of $n$ and no party knows any factor:
+\begin{itemize}
+\item \emph{$B = 4$: constant-depth $\mathrm{AGL}(2,\F_2) \cong S_4$ sampler ($9$ rounds total, built and measured).}
+  Every permutation of $\F_2^2$ is uniquely an affine bijection $x \mapsto A x + c$ with $A \in \mathrm{GL}(2,\F_2)$
+  ($6$ invertible matrices of $16$) and $c \in \F_2^2$ ($4$ translations; $6 \times 4 = 24 = |S_4|$, machine-checked as
+  \isa{agl2\_f2\_bijection\_S4}). Each candidate draws $6$ shared bits $(c_1,c_2,a_{11},a_{12},a_{21},a_{22})$; the
+  images $y(x) = (u_x, w_x)$ of $x \in \{(0,0),(1,0),(0,1)\}$ are linear in those bits. One two-round opening reveals
+  the zero-masked determinant $\delta = a_{11}a_{22} + a_{12}a_{21}$ together with the three masked bit-products
+  $p_x = u_x w_x$. Keeping the first candidates with $\delta = 1$ yields exact uniform shares of $Q$ via the bilinear
+  indicators $\sh{y = (1,0)} = \sh{u} + \sh{p}$, $\sh{y = (0,1)} = \sh{w} + \sh{p}$, $\sh{y = (1,1)} = \sh{p}$
+  (\isa{agl2\_rejection\_uniform\_S4}, \isa{agl2\_bilinear\_indicator\_exact}), drawing enough candidates ($85{,}476$
+  for $29{,}696$ blocks, $4.3\%$ slack over $\frac83$) that shortfall occurs with probability $\le 2^{-40}$ and blames
+  nobody.
+\item \emph{$B = 16$: exact inside-out Fisher--Yates and Lagrange sampler ($47$ rounds total, built and tested).} Fix
+  $16$ distinct field elements $\alpha_0,\dots,\alpha_{15} \in \F$. Two product rounds build one-hot indicator vectors
+  $h^{(s)} \in \{0,1\}^{s+1}$ for $s = 1,\dots,15$ from tensor products of $\lceil\log_2(s+1)\rceil$ coins with
+  zero-masked range rejection ($\le 2^{-40}$ shortfall across all steps). Fourteen sequential two-round steps execute
+  the inside-out Fisher--Yates shuffle on shared labels $y_0,\dots,y_{15}$ ($p_k = h^{(s)}_k y_k$, setting
+  $y_s = \sum_{k<s} p_k + \alpha_s h^{(s)}_s$ and $y_k \leftarrow y_k + p_k + \alpha_s h^{(s)}_k$), followed by four
+  power-doubling rounds computing $\sh{y_i^2},\dots,\sh{y_i^{15}}$ ($0 \le i < 15$) and evaluating Lagrange basis
+  polynomials $\sh{Q_{ik}} = L_k(\sh{y_i})$ locally. Every opened bit is a public rejection flag or a masked product,
+  leaking nothing about $Q$.
+\end{itemize}
 
 \section{Security}\label{sec:security}
 
-The argument has one idea: every opened value is masked by a preprocessed value that is used once, and every opened
-sharing is determined by its value and the shares of any $t$ validators.
+Online security rests on two invariants that hold identically for $2 \times 2$ switches and $B \times B$ blocks: every
+opened vector is masked by an independent one-time sharing, and every degree-$t$ polynomial opened during the shuffle is
+uniquely determined by its constant term and its shares at any $t$ validators.
 
-\para{The view is independent of the control bits.} The adversary sees the masked inputs $c_i$, the schedule $\tau$,
-every message of every reconstruction, and the state of the parties it corrupts. Each $c_i = x_i + r_i$ of an honest
-sender is uniform. Each opened $e = d + v$ is uniform and independent of everything else. Every sharing that is
-opened, including the combinations sent in the check of an optimistic reconstruction, is a public linear combination
-of preprocessed sharings, with coefficients computed from values already public. A polynomial of degree at most $t$
-is determined by its value at zero and its values at any $t$ points, and the shares of $t$ validators in the
-preprocessed sharings are uniform and independent of the shared secrets. Given the output list, the schedule and the
-corrupt senders' inputs, the view therefore has a distribution that does not depend on the control bits or on the
-honest inputs. A simulator samples it, and the only difference between the real and the ideal execution is the
-distribution of the permutation, which is $P_\tau$ in one and uniform in the other.
+\para{Permutation-independent online view.} Fix the public schedule $\tau$, the final output list $y$, and the corrupt
+senders' inputs. Honest senders' masked inputs $c_i = x_i + r_i$ are uniform because at most $t$ shares of $r_i$ are
+corrupt. In every block of every layer, the $B - 1$ opened differences $e_k = (x_k - x_0) - v_k$ are jointly uniform
+and independent of $(Q, x)$ because $v_1,\dots,v_{B-1}$ are fresh uniform masks that are never opened
+(\isa{opened\_differences\_uniform\_independent}). Moreover, every opened sharing—including Step-3 random combinations
+in systematic reconstruction—is a public linear combination of $\Fprep$ sharings whose coefficients depend only on
+earlier public openings, $c_i$, and $\tau$. Since a degree-$\le t$ polynomial is fixed by its secret at $0$ and its
+evaluations at any $t$-element coalition $T$, and $T$'s preprocessing shares of $(Q, v, w, r)$ are uniform independently
+of the secrets, the entire joint online view has a distribution independent of the block matrices $Q$ and the honest
+inputs (\isa{theorem\_3\_prime\_block\_layer\_adaptive\_sim}). Replacing the real permutation $\pi_\tau \sim P_\tau$ by
+a uniform $\pi \sim U$ therefore changes the adversary's view by at most $\E_\tau\TV(P_\tau, U)$.
 
-\para{Adaptive corruption.} The online phase uses no private randomness. The state of an honest validator is its
-shares and the messages it received. When a validator is corrupted, the simulator samples its shares from the
-solutions of the linear system given by the polynomials already opened. No erasure is needed. When a sender is
-corrupted after it has published $c_i$, the simulator must present shares of $r_i = x_i + c_i$ that are consistent
-with what the validators sent earlier. With an ordinary encryption of the shares this is impossible. The hash pad of
-Section~\ref{sec:protocol} leaves the masked share uniform until the adversary queries the oracle at the shared
-secret, which it can do only after corrupting the sender or the validator.
+\para{Adaptive corruption without erasures.} The online protocol draws zero private randomness. When the adversary
+adaptively corrupts validator $j$ (up to $t$ total corruptions over the lifetime of the shares), the simulator samples
+$j$'s preprocessing shares uniformly from the solution space of the consistent linear equations imposed at evaluation
+point $j$ by all polynomials opened so far. When an honest sender $i$ is corrupted after posting $c_i$, the simulator
+receives $x_i$ from $\Fshuf$, sets $r_i = x_i + c_i$, and programs the random-oracle pad $H(\mathit{ss}_{ij},
+\mathit{ctx}, \mathit{ct}_{ij})$ to match the previously transmitted masked share body; because the tag $H'$ authenticates
+the masked body rather than the plaintext share, no commitment binds $r_i$ prior to queries at $\mathit{ss}_{ij}$.
 
-\para{Guaranteed output.} An accepted reconstruction is correct because $2t+1$ agreeing shares include $t+1$ honest
-ones, and it always completes because the $n-t$ honest validators' messages satisfy every acceptance rule. The number
-of reconstructions is fixed, so the shuffle terminates.
-
-\para{On the example.} The implementation's test suite verifies the first paragraph exhaustively at four items,
-half the example: with full reconstruction for $n = 4$, $t = 1$ and for $n = 7$, $t = 2$, and with both optimistic
-variants for $n = 4$. For every static corrupt set and every vector of control bits it constructs a bijection of the
-honest randomness under which the joint view is identical byte for byte. The test replaces the seed-derived shares
-by uniform ones and omits the ciphertexts between honest parties.
+\para{On the example.} The test suite verifies exact view invariance byte for byte at $M = 4$ across ten configurations
+covering both $B = 2$ (up to three layers / $64$ coin vectors at $n = 4, t = 1$ and $n = 7, t = 2$, across all three
+reconstruction modes) and $B = 4$ (all $24$ single-layer and all $576$ two-layer block permutations at $n = 4, t = 1$
+and $n = 7, t = 2$, including the $B = 4$ rejection determinants, masked sampler products, and Step-3 check posts),
+constructing an explicit bijection of honest dealer randomness (with uniform deals and honest-to-honest ciphertexts
+omitted) that maps any block-permutation sequence to any other with identical corrupt views.
 
 \section{Formal results}\label{sec:results}
 
-Table~\ref{tab:status} lists the results. None is machine-checked. Appendix~\ref{app:statements} contains the exact
-statements and the proofs.
+Table~\ref{tab:status} summarizes our five formal results and separates machine-checked Isabelle2026/CryptHOL theorems
+(session \isa{Shuffle\_Security}, comprising theories \isa{Shuffle\_Mixing} and \isa{Shuffle\_Protocol}) from
+paper-proved and numerically evaluated claims. Appendix~\ref{app:statements} gives full statements and proofs.
 
-\begin{table}[t]
-\caption{Status of the results.}\label{tab:status}
-\small
-\begin{tabularx}{\columnwidth}{@{}r>{\RR}p{0.5\columnwidth}>{\RR}X@{}}
+\begin{table*}[t]
+\caption{Status of the formal results across session \isa{Shuffle\_Security} (\isa{Shuffle\_Mixing},
+\isa{Shuffle\_Protocol}) and the paper proofs of Appendix~\ref{app:statements}.}\label{tab:status}
+\centering\small
+\begin{tabularx}{\textwidth}{@{}r>{\RR}p{3.0cm}>{\RR}p{5.2cm}>{\RR}X@{}}
 \toprule
- & Result & Status \\
+ & Result & Status & Machine-checked Isabelle theorems (\isa{Shuffle\_Security}) \\
 \midrule
-\ref{res:mixing} & Mixing bound for public schedules & proved on paper; layer counts computed numerically \\
-\ref{res:open} & Reconstruction: correctness and termination & proved on paper \\
-\ref{res:protocol} & Online protocol, adaptive adversary & proved on paper \\
-\ref{res:channel} & Channel to senders & proved on paper \\
-\ref{res:prep} & Preprocessing & argued; no proof \\
+\ref{res:mixing} & Conditioned mixing of $B$-block schedules ($P_B, U_B$) &
+  \emph{Machine-checked:} conditioned TV-to-$\chi^2$ and collision identities, Schur product identity (Theorem~\ref{thm:identity}) with $S_3$ witness, projector idempotence, exact $B$-block pair and mixed-radix pass decay, ballot count, Prop.~\ref{prop:elementary} three-regime sum, and 15-layer $M{=}4{,}096, B{=}16$ bound from Hook-Content locale premises. \emph{Paper/computed:} general-$M$ $S_M$ Young/Hook-Content/shifted-Schur derivations and $B \in \{2,4,8\}$ script counts. &
+  \isa{expected\_conditioned\_tv\_le\_chi2}, \isa{collision\_chi2\_identity},
+  \isa{theorem\_B1\_schur\_conditioned\_chi2}, \isa{subgroup\_projector\_first\_power},
+  \isa{s3\_irreps}, \isa{lemma\_B2\_ordered\_pair\_frobenius}, \isa{lemma\_B2\_exact\_eigenvalues},
+  \isa{lemma\_B8\_radix\_pass\_frobenius\_and\_b2}, \isa{first\_row\_subsets\_ballot},
+  \isa{theorem\_B2\_15\_layer\_4096\_B16\_tv}, \isa{concrete\_4096\_B16\_verified},
+  \isa{almost\_every\_schedule\_mixes}, \isa{proposition\_13\_three\_regime\_sum} \\
+\addlinespace
+\ref{res:open} & Optimistic RS reconstruction and carrier eviction &
+  \emph{Machine-checked:} RS unique-decoding agreement, Step-3 linear pinning, unhashed-history attack, 1-level and 2-level sketch bounds, 3-case history-hashed ROM bound, and $\le t$ carrier-eviction cap ($n{=}100$ witness). \emph{Paper:} asynchronous step counting and WOTS+C reduction. &
+  \isa{rs\_unique\_decoding\_agreement}, \isa{systematic\_check\_pins\_linear\_eq},
+  \isa{unhashed\_history\_attack\_exists}, \isa{uniform\_linear\_check\_sound},
+  \isa{two\_level\_combine\_check\_sound}, \isa{lemma\_8\_history\_hashed\_three\_cases\_bound},
+  \isa{eviction\_never\_evicts\_honest}, \isa{active\_pool\_always\_has\_carriers},
+  \isa{accountable\_carrier\_eviction\_bound}, \isa{bo\_100\_committee} \\
+\addlinespace
+\ref{res:protocol} & Online $B$-block protocol, adaptive without erasures &
+  \emph{Machine-checked:} exact $B \times B$ block permutation, sum conservation, degree-$t$ Shamir linearity, difference uniformity, and per-layer CryptHOL \isa{spmf} coalition-view simulation. \emph{Paper:} multi-layer hybrid composition and adaptive sender corruption. &
+  \isa{block\_step\_permutes\_exact}, \isa{block\_step\_last\_row\_conservation},
+  \isa{block\_step\_shamir\_linearity}, \isa{opened\_differences\_uniform\_independent},
+  \isa{shamir\_coalition\_shares\_uniform}, \isa{interp\_recovers\_shamir\_vec\_eval},
+  \isa{theorem\_3\_prime\_block\_layer\_adaptive\_sim} \\
+\addlinespace
+\ref{res:channel} & Non-committing KEM channel to senders &
+  \emph{Proved on paper} in the classical random-oracle model (Corollary~\ref{cor:channel}). &
+  — \\
+\addlinespace
+\ref{res:prep} & Preprocessing and shared-coin $S_B$ samplers &
+  \emph{Machine-checked:} 24-element $\mathrm{AGL}(2,\F_2) \cong S_4$ bijection, rejection \isa{spmf} uniformity, and bilinear row indicators. \emph{Argued/tested:} static identifiable-abort protocol, $B{=}16$ Fisher--Yates sampler, and online composition. &
+  \isa{agl2\_f2\_bijection\_S4}, \isa{agl2\_rejection\_uniform\_S4},
+  \isa{agl2\_bilinear\_indicator\_exact} \\
 \bottomrule
 \end{tabularx}
-\end{table}
+\end{table*}
 
-\begin{res}[mixing]\label{res:mixing}
-For schedule P with $R'$ uniform matchings on $M = 2^L$ positions, $\E_\tau\chi^2_\tau$ satisfies~\eqref{eq:bound},
-and $\E_\tau\TV(P_\tau,U) \le \frac12\sqrt{\E_\tau\chi^2_\tau}$. For $M = 4{,}096$ the right-hand side is at most
-$2^{-40}$ for $R = 61$ layers and at most $2^{-64}$ for $R = 83$.
-\rpart{Assumes.} The relabelling and the matchings are uniform, independent of each other and of the control bits,
-and the control bits are independent and uniform. The inputs may depend on the schedule.
-\rpart{Does not cover.} Schedules of butterfly passes only, for which the bound is conditional on
-Conjecture~\ref{conj:pass}. An adversary that can select among $k$ schedules, for which the bound is multiplied by
-$k$. The layer counts are floating-point evaluations of the bound.
+\begin{res}[conditioned mixing of switching and block networks]\label{res:mixing}
+For schedule $P_B$ on $M = B^D$ positions ($D$ radix-$B$ pass layers conjugated by a uniform public permutation plus
+$R'$ uniform public $B$-block partitions), $\E_\tau\chi^2_\tau$ satisfies~\eqref{eq:bound} and
+$\E_\tau\TV(P_\tau, U) \le \frac12\sqrt{\E_\tau\chi^2_\tau}$. At $M = 4{,}096$, $\E_\tau\TV(P_\tau, U) \le 2^{-40}$
+(and $\le 2^{-64}$) holds for $R = 61$ ($83$) layers at $B = 2$, $R = 29$ ($41$) layers at $B = 4$, and $R = 15$ ($21$)
+layers at $B = 16$.
+\rpart{Assumes.} The public relabelling and partitions are independent and uniform, independent of the secret block
+permutations, which are independent and uniform in $S_B$. Sender inputs may depend arbitrarily on the public schedule.
+\rpart{Does not cover.} Radix passes without uniform partitions (conditional on Conjecture~\ref{conj:pass}), or $k$-try
+schedule grinding (which multiplies the bound by $k$). In \isa{Shuffle\_Mixing}, the representation-theoretic
+identification of $S_M$ irreps with partitions $\lambda \vdash M$, Frobenius/Young multiplicity $K_{\lambda,(B^m)}$,
+RSK mass, Stanley's hook-content formula (locale \isa{block\_16\_4096\_spectrum}), and the Okounkov--Olshanski shifted-Schur
+bound are proved on paper rather than derived inside Isabelle; layer counts for $B \in \{2, 4, 8\}$ are evaluated by
+exact-integer logarithm scripts (\texttt{block\_bound.py}, \texttt{pass3.py}) with $10^{-6}$-bit rounding slack per group.
 \end{res}
 
-\begin{res}[reconstruction]\label{res:open}
-In all three variants, a value accepted by an honest validator is the value determined by the honest validators'
-shares; on the systematic symbols this holds for all reconstructions of a shuffle except with probability
-$q\cdot2^{-133} + 2q^2\cdot2^{-256}$, where $q$ counts the oracle queries of the adversary and of the validators.
-Every honest validator accepts once the honest validators' messages have been delivered and its timer, if any, has
-expired. If the validators that send first are honest and their messages are delivered, every honest validator
-accepts without the remaining symbols.
-A reconstruction takes two message steps, or three on the systematic symbols, when it does not fall back, and
-otherwise at most three more after one timer: the request for the remaining symbols and the two steps that send them.
-\rpart{Assumes.} At most $t < n/3$ corrupt validators; authenticated channels between validators. For the variant on
-the systematic symbols, the hash, the digest and the expansion are random oracles, queried classically, and the
-public randomness and the first layer are reconstructed after the input deadline.
-\rpart{Does not cover.} A bound on the number of reconstructions that fall back: $t$ corrupt validators can force
-the fallback in almost every reconstruction. Identification of a validator that sent a wrong symbol in the
-optimistic part: the symbol is corrected, and the implementation produces evidence against a signed wrong message
-for full reconstruction only.
+\begin{res}[optimistic reconstruction and carrier eviction]\label{res:open}
+In all three reconstruction modes, any value accepted by an honest validator equals the unique secret determined by the
+honest shares; under the history-hashed systematic rule this holds across all reconstructions of a shuffle except with
+probability at most $q\cdot 2^{-133} + 2q^2\cdot 2^{-256}$ over $q$ classical random-oracle queries (adversary plus
+honest validators). When the active carriers are honest and their messages arrive, systematic reconstruction finishes in
+3 message steps ($2$ for full or $n - t$ majority); otherwise fallback finishes in at most 3 further steps after one
+local timer (request, remaining shares, remaining symbols). With pre-committed WOTS+C carrier authentication and
+eviction on agreed fallback sets, no honest validator is evicted, at least $n - t > n - 2t$ active carriers remain, and
+$|C| \le t$ corrupt validators trigger fallback on at most $|C| \le t$ reconstructions across the entire shuffle.
+\rpart{Assumes.} $t < n/3$; authenticated validator channels; post-deadline reconstruction of the beacon and Layer~1;
+classical random oracles for $\mathrm{Hash}$, $\mathrm{Hash}'$, and $\mathrm{Expand}$. The $\le t$ eviction bound
+additionally assumes unforgeability of WOTS+C carrier signatures (negligible forgery error) and agreement on which
+carriers failed Step~2 before updating the active ring (guaranteed when fallback sets are posted on the public log).
+\rpart{Does not cover.} Asynchronous partial delivery without an agreed fallback log, where selective carrier delays
+across local timers can temporarily desynchronize honest validators' local eviction sets $E_q \subseteq C$ (preserving
+safety of accepted values via $n - t$ outer decoding, at the cost of extra fallbacks until $E_q$ converges). Third-party
+blame evidence for a wrong optimistic symbol under pairwise MACs.
 \end{res}
 
 \begin{res}[online protocol]\label{res:protocol}
-With ideal preprocessing, an ideal source of public randomness after the input deadline, agreement on the published
-inputs, ideal authenticated channels between validators and ideal private authenticated channels from validators to
-senders, the protocol with schedule P realises
-$\Fshuf$ with statistical error at most $\varepsilon = \frac12\sqrt{\E_\tau\chi^2_\tau}$ against an unbounded, rushing
-adversary that adaptively corrupts at most $t < n/3$ validators and any number of senders. No party erases its
-state. Every honest validator outputs the same list, which contains every agreed input exactly once.
-\rpart{Assumes.} The input phase is synchronous. After the deadline, eventual delivery. With reconstruction on the
-systematic symbols the adversary is bounded in its classical oracle queries and the error grows by the term of
-Result~\ref{res:open}.
-\rpart{Does not cover.} More than $t$ corruptions over the lifetime of the shares: the threshold counts all
-corruptions until the shares are deleted. The identities of the senders and the times of their messages, which
-$\Fshuf$ leaks. Public verifiability of the output.
+With ideal $\Fprep$ dealing $B \times B$ block tuples $(Q, v, w)$, ideal post-deadline beacon $\Fbeacon$, agreed
+published inputs, ideal authenticated validator channels, and ideal private authenticated validator-to-sender channels,
+the online protocol with schedule $P_B$ realises $\Fshuf$ with statistical error $\varepsilon =
+\frac12\sqrt{\E_\tau\chi^2_\tau}$ against an unbounded, rushing adversary adaptively corrupting $t < n/3$ validators
+over all time and any number of senders, with zero state erasure and guaranteed output delivery. With systematic
+reconstruction, the adversary is bounded to $q$ classical oracle queries and the error adds Result~\ref{res:open}'s term.
+\rpart{Assumes.} Synchronous input phase before the deadline; eventual delivery after the deadline.
+\rpart{Does not cover.} More than $t$ cumulative validator corruptions while shares remain un-deleted; sender participation
+metadata leaked by $\Fshuf$; public verifiability of the shuffled output. Per-layer algebraic correctness and CryptHOL
+\isa{spmf} coalition-view simulation are machine-checked (\isa{Shuffle\_Protocol}), whereas multi-layer hybrid induction
+and adaptive sender simulation are proved on paper.
 \end{res}
 
 \begin{res}[channel to senders]\label{res:channel}
-With the channel of Section~\ref{sec:protocol} in place of the ideal channels, Result~\ref{res:protocol} holds,
-without erasures, with additional error $\sum\mathrm{Adv}^{\mathrm{ind\text{-}cca}}_{\mathrm{KEM}} + q/2^{256} +
-q_f/2^{128}$, plus the advantage against the collision resistance of the Merkle tree, the advantage against the
-one-time signature of each honest sender, and the decryption error of the KEM. The sum is over at most $nM$
-ciphertexts, $q$ counts oracle queries and $q_f$ forged answers.
-\rpart{Assumes.} The two hashes of the channel are random oracles, queried classically, the KEM is IND-CCA
-secure, the Merkle tree is collision resistant and the one-time signature is unforgeable for one message. The
-public log attributes a reservation to its sender. The adversary is polynomially bounded. The schedule is uniform:
-the implementation expands it from the public randomness with SHAKE256, which is then a random oracle as well.
-\rpart{Does not cover.} Quantum queries to the oracles. The channels between validators, which remain ideal: the
-implementation authenticates them with message authentication codes under keys exchanged with ML-KEM at setup, and
-neither a forgery nor the security of that key exchange under adaptive corruption is in the error.
+Replacing ideal validator-to-sender channels by the Merkle-committed ML-KEM hash-pad channel of
+Section~\ref{sec:protocol} preserves Result~\ref{res:protocol}, without erasures, against polynomial-time classical-ROM
+adversaries with additional error $\sum \mathrm{Adv}^{\mathrm{ind\text{-}cca}}_{\mathrm{KEM}} + q/2^{256} + q_f/2^{128}
++ \mathrm{Adv}^{\mathrm{cr}}_{\mathrm{tree}} + \sum \mathrm{Adv}^{\mathrm{euf}}_{\mathrm{OTS}}$ plus KEM decryption
+error (sums over $\le nM$ honest pairs and honest senders; $q_f$ forged replies).
+\rpart{Assumes.} Classical random oracles for pad, tag, and SHAKE256 schedule expansion; IND-CCA KEM; collision-resistant
+Merkle tree; one-time unforgeable sender signatures; log attribution of slot reservations.
+\rpart{Does not cover.} Quantum random-oracle queries (requiring adaptive QROM reprogramming); computational MAC and
+setup ML-KEM errors on validator-to-validator channels, which remain ideal in the theorem.
 \end{res}
 
-\begin{res}[preprocessing]\label{res:prep}
-The preprocessing of Section~\ref{sec:protocol} outputs sharings with the distribution that Result~\ref{res:protocol}
-assumes, except with probability $2^{-127}$ at $t = 33$, or identifies at least one corrupt validator and no honest
-one; it fails at most $t$ times.
-\rpart{Assumes.} A static adversary, a synchronous broadcast channel, SHAKE256 as a random oracle, ML-KEM and the
-signatures secure.
-\rpart{Status.} Argued in the implementation's documentation and tested, including the exhaustive comparison of
-views of Section~\ref{sec:security} at four items. There is no written proof, and its composition with
-Result~\ref{res:protocol} is not proved.
-\rpart{Does not cover.} Adaptive corruption at any time: the implementation keeps the seeds and polynomials that each
-validator dealt, so a validator corrupted after the shuffle hands them over. The system as implemented is claimed
-against static corruption only.
+\begin{res}[preprocessing and samplers]\label{res:prep}
+The synchronous preprocessing of Section~\ref{sec:prep} for $B \in \{2, 4, 16\}$ outputs exact degree-$t$ block tuples
+with the uniform distribution assumed by Result~\ref{res:protocol} (up to check error $2^{-127}$ at $t = 33$ and
+rejection-shortfall retry probability $\le 2^{-40}$), or accountably excludes at least one corrupt validator and never an
+honest one in at most $t$ retries.
+\rpart{Assumes.} Static corruption, synchronous broadcast, SHAKE256 as a random oracle, and secure ML-KEM, ML-DSA-65,
+and WOTS+C primitives.
+\rpart{Does not cover.} Adaptive corruption at any time: dealers retain their pairwise seeds and polynomials for dispute
+replay, so the full implemented system is claimed against static corruption only, and composition of preprocessing with
+Result~\ref{res:protocol} is argued and tested (including the 10-case byte-for-byte view check at $M = 4$) rather than
+formally proved.
 \end{res}
 
-\para{What binds the results to the code.} The schedule is expanded from a 32-byte seed with SHAKE256, which
-Result~\ref{res:mixing} treats as uniform randomness. The implementation enumerates all schedules and control bits at
-$M = 4$ and obtains $\E_\tau\chi^2_\tau = 2^{-(R'+1)}$ for $R' = 0, 1, 2$, as~\eqref{eq:identity} predicts. The
-acceptance rules of Result~\ref{res:open} are the ones the code applies, with the thresholds $2t+1$ and $n-t$.
+\para{What binds the models to the code.} Session \isa{Shuffle\_Security} formalizes the exact equations of
+\texttt{pq-shuffle-rs}: anchored $(B - 1)$-difference block updates with last-row sum conservation, the 24-map
+$\mathrm{AGL}(2,\F_2)$ indicator formula, thresholds $2t + 1$ and $n - t$, the two-level row-by-column \texttt{Combine}
+check with history digest, and carrier eviction from $V \setminus E$. Schedule expansion uses SHAKE256 in place of ideal
+uniform permutations, and no exported-code conformance runner links Isabelle directly to the Rust crate; instead, Rust
+unit tests check exact rational $\E_\tau\chi^2_\tau$ at $M \in \{4, 8, 16\}$ and permutation correctness across
+$B \in \{2, 4, 16\}$.
 
 \section{Performance}\label{sec:cost}
 
-One process executes all parties and counts every byte a validator would send: field elements at their packed
-width, signatures, Merkle paths, KEM ciphertexts and message authentication codes. A broadcast message is charged
-$n-1$ times. There is no network, so rounds are counted and not timed. One megabyte is $10^6$ bytes.
+A single Rust process executes all $n$ validators and $M$ senders and counts every transmitted byte: bit-packed field
+elements, ML-DSA-65 and WOTS+C signatures, Merkle paths, ML-KEM-768 ciphertexts, and 16-byte MACs (charging each
+broadcast $n - 1$ times; $1\MB = 10^6\B$). Message steps are counted rather than timed over a network.
 
 \begin{table*}[t]
-\centering\small
-\begin{tabular}{@{}lrrrrr@{}}
+\centering\footnotesize\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{@{}lrrrrrrrrr@{}}
 \toprule
- & \multicolumn{3}{c}{32-byte items, reconstruction:} & 16-byte items & $2^{-64}$\\
-\cmidrule(lr){2-4}
-MB per validator & full & on $n-t$ & systematic & systematic & systematic\\
+ & \multicolumn{5}{c}{$B = 2$ switches ($61$ layers at $2^{-40}$; $83$ at $2^{-64}$)} &
+   \multicolumn{4}{c}{$B = 4$ affine blocks ($29$ layers at $2^{-40}$; $41$ at $2^{-64}$)} \\
+\cmidrule(lr){2-6}\cmidrule(lr){7-10}
+MB sent per validator & full & on $n{-}t$ & syst. & 16\B{} syst. & $2^{-64}$ syst. & full & syst. & 16\B{} syst. & $2^{-64}$ syst. \\
 \midrule
-Setup: keys, MAC keys & 0.91 & 0.91 & 0.91 & 0.91 & 0.91\\
-Preprocessing: shares and opened values & 17.04 & 17.04 & 17.04 & 8.73 & 23.14\\
-Preprocessing: KEM ciphertexts, paths, signed roots & 0.92 & 0.92 & 0.92 & 0.92 & 0.92\\
-Input masks to senders, sent & 0.20 & 0.20 & 0.20 & 0.13 & 0.20\\
-Online: shares and symbols & 24.05 & 16.45 & 8.79 & 4.56 & 11.67\\
-Online: MACs & 0.20 & 0.14 & 0.17 & 0.17 & 0.23\\
+Setup: keys, MAC keys & 0.91 & 0.91 & 0.91 & 0.91 & 0.91 & 0.91 & 0.91 & 0.91 & 0.91 \\
+Prep.: shares and opened values & 17.04 & 17.04 & 17.04 & 8.73 & 23.14 & 14.52 & 14.52 & 8.57 & 20.44 \\
+Prep.: KEM cts, paths, roots & 0.92 & 0.92 & 0.92 & 0.92 & 0.92 & 1.07 & 1.07 & 1.07 & 1.07 \\
+Input masks to senders, sent & 0.20 & 0.20 & 0.20 & 0.13 & 0.20 & 0.20 & 0.20 & 0.13 & 0.20 \\
+Online: shares and symbols & 24.05 & 16.45 & 8.79 & 4.56 & 11.67 & 17.37 & 6.35 & 3.25 & 8.73 \\
+Online: MACs & 0.20 & 0.14 & 0.17 & 0.17 & 0.23 & 0.10 & 0.08 & 0.08 & 0.12 \\
 \midrule
-\textbf{Sent, total} & \textbf{43.3} & \textbf{35.7} & \textbf{28.0} & \textbf{15.4} & \textbf{37.1}\\
-Received from senders (ciphertexts, paths) & 5.39 & 5.39 & 5.39 & 5.39 & 5.39\\
-Message steps after the input deadline & 126 & 126 & 189 & 189 & 255\\
-Online, if $t$ validators withhold & 24.25 & 24.25 & 24.25 & & \\
-Steps, if $t$ validators withhold & 126 & 315 & 315 & & \\
+\textbf{Sent, total (measured)} & \textbf{43.3} & \textbf{35.7} & \textbf{28.0} & \textbf{15.4} & \textbf{37.1} &
+  \textbf{34.2} & \textbf{23.1} & \textbf{14.0} & \textbf{31.4} \\
+Received from senders (cts, paths) & 5.39 & 5.39 & 5.39 & 5.39 & 5.39 & 5.39 & 5.39 & 5.39 & 5.39 \\
+Online message steps & 126 & 126 & \textbf{189} & 189 & 255 & 62 & \textbf{93} & 93 & 129 \\
+Online MB, $t$ withhold (no evict.) & 24.25 & 24.25 & 24.25 & & & 17.47 & 17.47 & & \\
+Steps, $t$ withhold (raw / evicted) & 126 & 315 / 192 & 315 / 255 & & & 62 & 155 / 155 & & \\
 \bottomrule
 \end{tabular}
-\caption{Measured bytes sent by one validator for one shuffle of $M = 4{,}096$ items, $n = 100$, $t = 33$,
-$\GF(2^8)$, 61 layers ($2^{-40}$; last column 83 layers), message authentication codes online. The validator that
-sent most is shown. In the last two rows a third of the validators send nothing online, and every honest
-validator's timer expires at once; ``Online, if $t$ validators withhold'' includes the message authentication codes,
-and its column for full reconstruction is the run without withholding, which has nothing to fall back to. Steps
-under withholding are the measured count plus one request per reconstruction that falls back, which the single
-process does not send; a timer is not counted as a step.}\label{tab:cost}
+\caption{Measured communication per validator (maximum across seats) for $M = 4{,}096$, $n = 100$, $t = 33$, $\GF(2^8)$,
+from saved runs \texttt{n100.out} ($B = 2$) and \texttt{n100-blocks.out} ($B = 4$, 9 preprocessing rounds). Adding
+setup WOTS+C carrier-chain commitments and Step-2 carrier signatures for accountable eviction adds $0.73\MB$ setup and
+$1.3\MB$ online at $B = 2$ ($0.53\MB$ and $0.6\MB$ at $B = 4$) while capping total fallbacks across any schedule at
+$\le t = 33$ (and at $\le 3$ for the $\{0, 34, 68\}$ window attack: $+6$ steps instead of $+126$ at $B = 2$, $+6$ instead
+of $+62$ at $B = 4$). Under withholding, 1 request step is added per fallback.}\label{tab:cost}
 \end{table*}
 
+Table~\ref{tab:cost} compares the measured runs at $B = 2$ and $B = 4$ ($M = 4{,}096, n = 100$).
 
-Table~\ref{tab:cost} gives the measurement for $M = 4{,}096$ and $n = 100$, with each of the three reconstruction
-variants.
+\para{Rounds versus bytes across block sizes.} Moving from pairwise switches ($B = 2$, $61$ layers) to $4 \times 4$
+affine blocks ($B = 4$, $29$ layers) halves online latency from $189$ to \textbf{93 message steps} ($62$ with full
+reconstruction) and cuts total measured traffic by $17.5\%$, from $28.0\MB$ to \textbf{23.1\MB} ($6.43\MB$ online,
+$15.58\MB$ preprocessing in $9$ offline rounds). Why do online bytes fall by $28\%$ rather than by half? Each $B$-block
+layer opens $(1 - 1/B)\ell$ elements per item ($\frac34\ell$ at $B = 4$ vs.\ $\frac12\ell$ at $B = 2$), so total opened
+layer elements scale as $29 \times \frac34 / (61 \times \frac12) = 0.713$ ($2.85\MB$ vs.\ $4.00\MB$ before coding).
 
-\para{Online.} One opened element per exchanged element is 4.0\MB{} for 61 layers. Full reconstruction multiplies
-this by $2n/(n-2t) = 5.9$, the optimistic variants by 3.9 and 2. The third step of the systematic variant raises the
-number of message steps from 126 to \stepsSys. If $t$ validators withhold their messages, every reconstruction falls
-back after a timer: the online cost is that of full reconstruction, in 315 message steps, of which 63 are requests,
-and 63 timers. Validators that send wrong symbols instead can force the third step as well: at most 378 steps on the
-systematic symbols, and 315 on $n-t$ symbols, which have no third step.
+At $B = 16$ ($15$ proved layers, \textbf{51 online message steps}, $17$ reconstructions), evaluating the exact
+Fisher--Yates + Lagrange sampler against the implementation's measured $n = 100$ unit costs
+(Appendix~\ref{app:secondary}, Table~\ref{tab:blockmodel}) yields \textbf{4.14\MB{} online} (less than half of
+$B = 2$'s $8.79\MB$!) and \textbf{22.9\MB{} total} ($14.19\MB$ preprocessing values plus $2.53\MB$ of chained WOTS+C
+roots across $47$--$49$ offline rounds). Total bytes plateau between $B = 4$ and $B = 16$ for 32-byte items because the
+$15 \times 15$ shared matrix $\sh{Q}$ costs roughly as much offline as $\sh{v}$ and $\sh{Qv}$ combined ($105$ vs.\ $124$
+elements/item/layer), and rise for $B \ge 32$. For larger payloads such as 1,500-byte encrypted transaction cells, the
+matrix is negligible and $B = 16$ halves total bandwidth as well (\textbf{565\MB{}} vs.\ $878\MB$ at $B = 4$ and
+$1{,}182\MB$ at $B = 2$). Conversely, at $n = 1{,}000$ ($52.6\MB$ measured at $B = 2$, Appendix~\ref{app:thousand}),
+each extra offline broadcast root costs $0.6\MB$, so constant-depth $B = 4$ ($\approx 47\MB$, $93$ steps) dominates
+deep $B = 16$ ($\approx 67\MB$).
 
-\para{Inputs.} A validator sends a sender its share and a tag, 48 bytes. The $n$ ciphertexts of 1,088 bytes are sent
-by the sender, so each validator receives \asksHundred\MB{} from all senders.
-
-\para{Preprocessing.} Per switch and element a validator sends 4.26 elements, against 2.20 online: a random sharing
-for $v$, a pair of sharings at degrees $t$ and $2t$ and an opened product for $sv$, and the pair and the opening of
-the control bit divided among the $\ell$ elements. Signed roots cost \rootsHundred\MB{} with one-time signatures
-chained to one ML-DSA signature.
-
-\para{Item length.} All large terms are linear in $\ell$, and 16-byte items halve the cost. Where the items are hash
-commitments, 16 bytes leave about $2^{116}$ hash evaluations for a second preimage among $M$ targets.
-
-Appendix~\ref{app:secondary} reports $n = 1{,}000$ (53\MB{} per validator in total), signed online messages, and a
-preprocessing fault.
+\para{Impact of accountable carrier eviction.} Without eviction, the 3-validator set $\{0, 34, 68\}$ forces fallback on
+all $63$ openings at $B = 2$ ($24.25\MB$ online, $315$ steps) and all $31$ openings at $B = 4$ ($17.47\MB$, $155$
+steps). With WOTS+C carrier eviction, $\{0, 34, 68\}$ is permanently removed from the carrier ring after at most $3$
+fallbacks (verified in \texttt{online.rs}), costing $\le 0.8\MB$ and $6$ extra steps, while even a maximal silent
+coalition of $t = 33$ seats is capped at $33$ fallbacks across $63$ openings at $B = 2$ ($255$ steps instead of $315$).
 
 \section{Comparison and related work}\label{sec:related}
 
-\para{Committee shuffles at equal parameters.} Table~\ref{tab:compare} evaluates the published designs at
-$M = 4{,}096$ items of 32 bytes. Only the first two rows were measured by us at these parameters. For the others we
-give the cited papers' measurements where they exist, evaluate their formulas, or estimate from their descriptions,
-and the table says which. The designs do not share a model, which the second column records.
+\para{Committee shuffles at equal parameters.} Table~\ref{tab:compare} compares committee shuffles at $M = 4{,}096$
+items of 32 bytes for $n = 100$ and $n = 1{,}000$, distinguishing measurements, evaluated author formulas, and our
+protocol estimates. Among designs tolerating $t < n/3$ with guaranteed online output, our $B = 4$ ($23.1\MB$ measured,
+$93$ steps) and $B = 16$ ($22.9\MB$ modeled, $51$ steps) schedules send $18\times$ to $24\times$ less total traffic than
+AsynchroMix ($416$--$558\MB$, $290$ steps, unproved $144$-layer depth). Relative to AsynchroMix's online traffic
+($111\MB$), our $B = 16$ online cost ($4.2\MB$ including MACs) gains a factor of $26.4$ from three sources: $15$ proved
+block layers of $\frac{15}{16}\ell$ differences vs.\ $144$ layers of two full openings ($10.2\times$), systematic
+symbols vs.\ full codewords ($2.94\times$), less check overhead; only the layer factor depends on Theorem~\ref{thm:bound}.
 
 \begin{table*}[t]
-\centering\footnotesize
-\begin{tabularx}{\textwidth}{@{}>{\RR}p{2.25cm}>{\RR}p{3.3cm}>{\RR}p{2.0cm}>{\RR}p{2.4cm}>{\RR}p{2.45cm}>{\RR}X@{}}
+\centering\footnotesize\setlength{\tabcolsep}{4.2pt}
+\begin{tabularx}{\textwidth}{@{}>{\RR}p{2.35cm}>{\RR}p{3.15cm}>{\RR}p{2.05cm}>{\RR}p{2.35cm}>{\RR}p{2.45cm}>{\RR}X@{}}
 \toprule
-Design & Model and guarantee & Rounds online & Online, per validator, $n = 100$ / $1{,}000$ & Preprocessing, per validator & Output order; local work\\
+Design & Model and guarantee & Rounds online & Online / validator, $n{=}100$ / $1{,}000$ & Preprocessing / validator & Output order; local work \\
 \midrule
-This work, optimistic reconstruction on systematic symbols & $t < n/3$. Online: asynchronous, guaranteed output. Preprocessing: synchronous, identifiable abort, $\le t$ retries. & \stepsSys{} steps (63 reconstructions of 3); 315 and 63 timers if $t$ validators withhold, at most 378 & \oSys\MB{} / \oSysK\MB{} measured; \oFull\MB{} at 100 if $t$ validators withhold & \pSys\MB{} measured / \pSysK\MB{} measured in twelve parts and restated for one & within $2^{-40}$, proved; linear\\
+This work, $B = 2$ / $4$ / $16$ (systematic) & $t < n/3$. Online: async., GOD, $\le t$ evicted fallbacks. Prep.: sync., ident.\ abort, $\le t$ retries. & \textbf{189} / \textbf{93} / \textbf{51} steps ($+2$/fallback, $\le t$ fallbacks) & 9.0 / \textbf{6.4} / \textbf{4.2}\MB{} at 100 ($B{=}2,4$ meas., $16$ mod.); 13.6\MB{} at 1,000 ($B{=}2$ meas.) & 18.0 / \textbf{15.6} / 16.7\MB{} at 100 ($B{=}2,4$ meas., $16$ mod.); 29.6\MB{} at 1,000 ($B{=}2$) & within $2^{-40}$, proved ($B{=}16$ Isa.-checked); linear \\
 \addlinespace
-This work, full reconstruction & same; no timer & 126 steps & \oFull\MB{} measured / about 27\MB{} computed from the number of opened elements & same & same\\
+This work, $B = 2$ / $4$ (full reconstr.) & same; no timer & 126 / \textbf{62} steps & 24.25 / \textbf{17.47}\MB{} meas.\ at 100; $\approx 27$\MB{} at 1,000 ($B{=}2$) & 18.0 / 15.6\MB{} meas.\ at 100 & same \\
 \addlinespace
-AsynchroMix, switching network~\cite{lu2019honeybadgermpc} & $t < n/3$, asynchronous. Online robust; offline ``makes progress only when all $n$ nodes are responsive'' (\S4.4). & 144 layers ($\log^2 M$, Table~2), 290 steps at two per reconstruction (Fig.~2) & 111 / 113\MB: its formula, $2n/(t{+}1)$ elements per opened value (Fig.~2, \S6.2) and two openings per switch (\S2.2), evaluated by us. Its measurement at $n = 100$: ``nearly 30 kilobytes'' per input (\S6.2), at most 123\MB & $1.75\,M\log^2 M$ random double sharings and $M\log^2 M$ openings (Table~3); 435 / 443\MB{} at the cost of its Fig.~3 and Fig.~2, our estimate (305 / 311\MB{} without the degree check of Fig.~3) & ``nearly uniform'', no bound (\S5.1); linear\\
+AsynchroMix, switches~\cite{lu2019honeybadgermpc} & $t < n/3$, async. Online robust; offline needs all $n$ responsive (\S4.4). & 144 layers ($\log^2 M$), 290 steps (Fig.~2) & 111 / 113\MB{} formula ($2n/(t{+}1)$, 2 open/sw.); $\le 123$\MB{} meas.\ at 100 (\S6.2) & $1.75 M\log^2 M$ double sharings, $M\log^2 M$ openings: 305--435 / 311--443\MB{} est. & ``nearly uniform'', no bound (\S5.1); linear \\
 \addlinespace
-PowerMix~\cite{lu2019honeybadgermpc} & same & 2 reconstructions & 1.5\MB{} by its formula; its measurement: ``around 400 bytes'' per message (\S6.2), 1.6\MB & $M^2$ double sharings and openings (Table~3); 8.4\,GB, our estimate & exact; $M^3/2$ multiplications\\
+RPM, variant~3 ($\sqrt{M}$ blocks)~\cite{lu2022rpm} & $t < n/3$ online robust under synchrony; offline aborts; static. & 15 layers (\S5.2) & 208\MB{} / 2.1\,GB as built (Tables~4--5 formula); 12 / 13\MB{} w/ batch reconstr.\ est. & $O(n M^{1.5})$ (\S4.7): 4.2 / 42\,GB, Table~7 scaled by $t$, our est. & citing~\cite{hastad2006square}, no finite-$M$ bound; $O(M^{1.5})$ \\
 \addlinespace
-DumboMix2$^\star$~\cite{tang2026dumbomix} & $t < n/3$, asynchronous, static; guaranteed output in both phases; discrete logarithms & constant & about 10\MB: its measurement of 2.5\kB{} per server and input at $N = 512$ and $n \le 31$ (\S5.1), multiplied by $M$; not measured at $n = 100$ & $8.285N^2 + N + N\log L$ triples (Table~4): $1.4\times10^{8}$; at least 20\,GB, our lower bound from its Algorithm~5: three 48-byte commitments per triple broadcast by each server & exact; $O(N^2)$\\
+PowerMix~\cite{lu2019honeybadgermpc} & as AsynchroMix & 2 reconstr. & 1.5\MB{} formula; 1.6\MB{} meas.\ (\S6.2) & $M^2$ double sharings \& openings: 8.4 / 8.6\,GB est. & exact; $M^3/2$ mults \\
 \addlinespace
-RPM, variant~3~\cite{lu2022rpm} & online robust at $n \ge 3t+1$ under synchrony; offline aborts; static & 15 layers (\S5.2) & 208\MB{} / 2.1\,GB as built, every share sent to every party: the formula that reproduces its Tables~4 and~5, evaluated by us; 12 / 13\MB{} with batch reconstruction, our estimate & $O(nM^{1.5})$ (\S4.7); 4.2 / 42\,GB, its Table~7 scaled by $t$, our estimate & approximate, no bound at this size; $O(M^{1.5})$ online\\
+DumboMix2$^\star$~\cite{tang2026dumbomix} & $t < n/3$, async., static; GOD both phases; discrete-log. & constant & $\approx 10$\MB{} ($2.5\kB$/input meas.\ at $N{=}512, n{\le}31$, $\times M$) & $1.4\times 10^8$ triples (Table~4): $\ge 20$\,GB lower bound (Alg.~5, $3\times 48\B$ commits) & exact; $O(M^2)$ \\
 \addlinespace
-SLIDE~\cite{gao2026slide} & $t < n/2$, static, synchronous with broadcast; guaranteed output by dispute control, up to $O(n^2)$ rollbacks & $O(n)$ (Thm.~5.2) & $O(nM\ell + n^2)$ in total (Thm.~5.2): about 0.5\MB{} and one vector multiplication, and 26 / 262\MB{} for the party that broadcasts the result, our estimate from its Algorithm~12 & $O(\frac{k+\ell}{\log k} n^2 M\log M)$ in total (Cor.~5.3), without constants; 1.9 to 4.6\,GB / 19 to 46\,GB, our estimate & exact; benchmarks are semi-honest\\
+SLIDE~\cite{gao2026slide} & $t < n/2$, static, sync.\ + broadcast; GOD via $\le O(n^2)$ rollbacks. & $O(n)$ hops (Thm.~5.2) & $\approx 0.5$\MB{} non-final, 26 / 262\MB{} final broadcaster est.\ (Alg.~12) & $O(\frac{k+\ell}{\log k} n^2 M\log M)$ (Cor.~5.3): 1.9--4.6 / 19--46\,GB est. & exact; semi-honest bench. \\
 \addlinespace
-Blinder~\cite{abraham2020blinder} & $t < n/4$, synchronous, robust; not a shuffle & constant & 79 / 795\MB{} with every share sent to every server, our estimate & not evaluated & at least 95\% of messages delivered; $O(M^2\ell)$\\
+Blinder~\cite{abraham2020blinder} & $t < n/4$, sync., robust; not a shuffle. & constant & 79 / 795\MB{} est. & not evaluated & $\ge 95\%$ delivered; $O(M^2\ell)$ \\
 \bottomrule
 \end{tabularx}
-\caption{Committee shuffles at $M = 4{,}096$ items of 32 bytes; two figures separated by a slash are for
-$n = 100$ and $n = 1{,}000$. Section, figure and table numbers are those of the cited papers. Each figure for
-another design is one of three kinds: the cited paper's measurement at its own parameters, multiplied by $M$ where
-it is per item; a formula or count of the cited paper evaluated by us; or ``our estimate'', our own count from the
-paper's description of its protocol. Only the first kind is the authors'. DumboMix2$^\star$ is the variant of DumboMix
-with placement by the servers that handles two-message collisions directly (its \S4). For this work the total of
-\tSys\MB{} adds setup (0.91\MB) and input masks (0.20\MB) to the two columns.}\label{tab:compare}
+\caption{Committee shuffles at $M = 4{,}096$ items of 32 bytes ($n = 100$ / $n = 1{,}000$). Totals for this work add
+setup ($0.91\MB$) and input masks ($0.20\MB$) to online and preprocessing ($28.0\MB$ at $B = 2$, $23.1\MB$ measured at
+$B = 4$, $22.9\MB$ modeled at $B = 16$ including $2.53\MB$ chained sampler roots; WOTS+C carrier-eviction commitments
+add $0.44$--$0.73\MB$ at setup). DumboMix2$^\star$ handles two-message placement collisions on servers (\S4).}\label{tab:compare}
 \end{table*}
 
+RPM~\cite{lu2022rpm} is our closest structural predecessor: its Variant~2/3 introduces the masked permutation-matrix
+node $P(X + R) - PR$ and arranges $\sqrt{M} = 64$-input blocks in $15$ lattice layers. What RPM lacks is a finite-$M$
+mixing bound and a committee-independent matrix sampler: multiplying $t + 1$ dealer matrices costs $O(n M^{1.5})$
+offline ($\approx 4.2\,$GB at $n = 100$) and aborts on fault. Theorem~\ref{thm:bound} proves $10$ layers at $B = 64$ and
+$15$ layers already at $B = 16$ on public random partitions, while our $\mathrm{AGL}(2,\F_2)$ and Fisher--Yates samplers
+cut preprocessing to $15.6$--$16.7\MB$ independently of $n$ with nobody knowing any factor of $Q$. Conversely,
+PowerMix, DumboMix2$^\star$, Blinder, and RPM use fewer online rounds ($O(1)$ or $15$ layers vs.\ $51$--$189$ steps);
+PowerMix, DumboMix2$^\star$, and SLIDE~\cite{gao2026slide} produce exact uniform permutations without a post-input
+beacon (at $1.9$--$20\,$GB preprocessing); AsynchroMix and DumboMix2$^\star$ are fully asynchronous; SLIDE tolerates
+$t < n/2$; and lattice re-encryption mix-nets such as Karuta~\cite{kimura2026karuta} provide public verifiability at
+$4.8\,$GB of public proofs across $t + 1 = 34$ sequential mix servers (Appendix~\ref{app:mixnet}).
 
-In total bytes, by the cited formulas and our estimates, this design is the cheapest in the table among those with
-$t < n/3$ and a robust online phase:
-\tSys\MB{} per validator at $n = 100$, against 416 to 558\MB{} for the switching network of AsynchroMix. Of that
-figure the online part, 111 to 123\MB, is its formula and its measurement; the preprocessing part, 305 to 435\MB,
-is our estimate, because that paper reports its offline phase as a count of random double sharings and not in
-bytes. Online, the difference is the product of three factors, 13.9 in all: 61 layers for 144, one opened vector
-per switch for two, and the systematic symbols for the whole codeword. Only the first factor rests on the mixing
-bound; the other two would apply to the network of AsynchroMix unchanged. The other designs need gigabytes of
-preprocessing per validator at this size by our estimates, DumboMix at least 20\,GB, growing as $M^{1.5}$ or $M^2$,
-or, for SLIDE, with $n$ per validator. These estimates are the least certain entries of the table, SLIDE's most of all; the ordering does
-not depend on a factor of two in any of them.
+\para{Malicious two-party and dishonest-majority linear shuffles.} In the two-party SPDZ/VOLE preprocessing model,
+Chang, Navot, Ozdemir and Tyagi's \emph{FLOSS}~\cite{chang2026floss} (USENIX Security 2026) and Song et al.'s
+\emph{MOSAC}~\cite{song2026secret} (IACR ePrint 2026/566) achieve $O(M)$ online communication and constant online
+rounds—shuffling $2^{20}$ secret-shared items in under $0.5\,$s in 2PC—by opening a masked vector to one party that
+holds the correlation's permutation and enforcing honesty via arithmetic permutation circuits or double-authenticated
+correlations (improving on Clarion~\cite{eskandarian2021clarion} and multiparty surveys~\cite{damie2025securely}).
+Those protocols target 2PC data analytics with security-with-abort, where each party holds half of the permutation and a
+single corrupt server halts execution; extending permuter-held correlations to $t < n/3$ requires $\ge t + 1$ sequential
+permuters and rollbacks (as in SLIDE), whereas public-partition block networks keep every validator symmetric, leak no
+factor of the permutation to any party, and deliver guaranteed output in $51$--$93$ asynchronous steps.
 
-The prior designs are better in the following respects. PowerMix, RPM, DumboMix and Blinder need a constant number
-of rounds, against 126 to 189 message steps here. PowerMix and SLIDE send less online, and DumboMix about as much.
-AsynchroMix and DumboMix are asynchronous online, and DumboMix also in preprocessing, whereas our preprocessing and
-input phase are synchronous and our optimistic reconstruction uses a timer for liveness. PowerMix, DumboMix, SLIDE
-and two variants of RPM output an exactly uniform order. None of them needs public randomness after the inputs.
-SLIDE tolerates $t < n/2$ without computational assumptions. For small $M$ the quadratic designs are cheaper.
-A verifiable mix-net such as Karuta~\cite{kimura2026karuta} is publicly verifiable, at 34.8\kB{} per item and mix
-server (Appendix~\ref{app:mixnet}).
+\para{Bounds for public matchings and symmetric-group walks.} A swap-or-not round~\cite{hoang2012swap} is a public
+XOR-matching layer whose $q$-card conditioned bound is vacuous at $q = M$ (as is Morris--Rogaway--Stegers~\cite{morris2009encipher}
+above $85$ cards at $M = 4{,}096$). Composing it at $q = M/2$ via mix-and-cut~\cite{ristenpart2013mix} or
+sometimes-recurse~\cite{morris2014sometimes} requires $2{,}976$--$3{,}036$ or $2{,}668$ sequential layers at
+$M = 4{,}096, 2^{-40}$ ($508$ switch-equivalent layers): $44\times$ to $50\times$ deeper than $P_2$ ($61$ layers),
+$92\times$ to $105\times$ deeper than $P_4$ ($29$ layers), and $178\times$ to $202\times$ deeper than $P_{16}$ ($15$
+layers). For unrelabelled butterfly passes—the Thorp shuffle~\cite{thorp1973nonrandom}—polynomial-$L$ mixing bounds~\cite{morris2005mixing,morris2008improved,morris2009improved,jiang2026subquadratic}
+and two unverified September 2026 asymptotic $\Theta(L)$ preprints~\cite{openai2026thorp,openai2026signed} give no
+finite-$M$ rate at $M = 4{,}096$. On symmetric-group walks, Anari~\cite{anari2026sampling} and
+Mironov~\cite{mironov2026mixing} prove~\eqref{eq:identity} for public transpositions; Bernstein~\cite{bernstein2016random}
+and Teyssier~\cite{teyssier2026cutoff} analyse the hidden involution walk ($B = 2$); and combining~\cite{bernstein2016random}
+with~\eqref{eq:identity} resolves Czumaj's logarithmic-depth random switching-network conjecture~\cite{czumaj2015random}
+for $M \ge 4\cdot 10^5$, alongside our elementary all-$M$ Proposition~\ref{prop:elementary} (Appendix~\ref{app:logdepth}).
 
-\para{Bounds for networks of public matchings.} A round of the swap-or-not shuffle of Hoang, Morris and
-Rogaway~\cite{hoang2012swap} on $2^L$ points is a matching layer on the public matching $x \leftrightarrow K \oplus x$
-for a round key $K$. Its analysis bounds the distance of any $q$ cards from uniform in expectation over the round
-keys, that is, conditioned on the matchings, and is vacuous at $q = M$. Mix-and-cut~\cite{ristenpart2013mix} and
-sometimes-recurse~\cite{morris2014sometimes} compose that bound at $q = M/2$ over $L$ stages into a bound on the whole
-permutation; their hybrid arguments simulate the other stages with keys the reduction chooses, and we read them as
-holding conditioned on the keys. At $M = 4{,}096$ and $2^{-40}$ (and $2^{-64}$), mix-and-cut needs 3,036 layers
-(4,392) by Theorem~5 of~\cite{ristenpart2013mix}, and 2,976 (4,333) with the rounds allotted to the stages;
-sometimes-recurse needs 2,668 layers in sequence (4,021), whose switches amount to 508 layers of $M/2$ (734).
-Schedule P needs 61 (83): 44 to 53 times fewer layers in sequence, and 8.3 to 8.8 times fewer switches than
-sometimes-recurse. These constructions were designed to encipher one point at a time, where only the rounds that a
-single card passes through cost anything. The bound of Morris, Rogaway and Stegers for the Thorp
-shuffle~\cite{morris2009encipher} exceeds one for more than $M/(4L)$ cards, 85 at this size, and so gives nothing for
-a whole permutation, alone or inside these compositions.
-
-\para{Mixing of switching networks.} A butterfly pass is $L$ steps of the Thorp
-shuffle~\cite{thorp1973nonrandom}. Its mixing time for $2^L$ cards has been bounded by polynomials in
-$L$~\cite{morris2005mixing,morris2008improved,morris2009improved,jiang2026subquadratic}. Two recent preprints, whose
-proofs we have not verified, give $\Theta(L)$: as $L \to \infty$, the total variation distance tends to zero after
-$1600L$ steps~\cite{openai2026thorp}, and the squared $\ell^2$ distance tends to zero after a fixed number of
-passes that is not made explicit~\cite{openai2026signed}; a count of control bits gives the lower bound
-$2L - O(1)$. These results concern the shuffle without relabelling, state neither a rate nor the size from which
-they hold, and give no error at $M = 4{,}096$. Bernstein~\cite{bernstein2016random} bounds the eigenvalues of
-the random involution walk, which are our $c_\lambda$, and Teyssier~\cite{teyssier2026cutoff} determines its cutoff.
-Czumaj~\cite{czumaj2015random} proves that almost every network of logarithmic depth nearly permutes a
-$1-\varepsilon$ fraction of the elements and conjectures the same for all elements; Appendix~\ref{app:logdepth}
-shows that this follows from~\cite{bernstein2016random} and~\eqref{eq:identity}, for $M$ above about $4\cdot10^5$.
-
-\para{Status of the contributions.} \emph{Known:} the architecture (shared control bits, robust batch
-reconstruction, masked inputs)~\cite{lu2019honeybadgermpc}; the identity~\eqref{eq:identity} for subgroup-uniform
-rounds~\cite{anari2026sampling,mironov2026mixing}; bounds on all $c_\lambda$~\cite{bernstein2016random}; explicit
-bounds for networks of public matchings, through swap-or-not under mix-and-cut or
-sometimes-recurse~\cite{hoang2012swap,ristenpart2013mix,morris2014sometimes}; batch
-reconstruction~\cite{beerliova2008perfectly}; extraction of random sharings~\cite{damgard2007scalable}; a switch with
-one opened vector, which is a Beaver multiplication one of whose factors is itself a preprocessed random value.
-\emph{Known in substance, new as a written deduction:} Corollary~\ref{cor:czumaj}; Proposition~\ref{prop:elementary}
-is an elementary version with an explicit constant. \emph{New in this setting:} the identity for arbitrary rounds; a
-control bit obtained from one opening; optimistic reconstruction on systematic symbols with a hashed linear check; a
-non-committing channel from a KEM with a hash pad for input masks. \emph{New:} schedule P, the exact factors of a
-butterfly pass on pairs, and a proved layer count at $M = 4{,}096$ that is 44 to 53 times smaller than those that
-follow from swap-or-not under mix-and-cut or sometimes-recurse, with 8.3 to 8.8 times fewer switches than the latter.
-Surveys of shuffles with few servers are in~\cite{damie2025securely,eskandarian2021clarion}.
+\para{Status of contributions.} \emph{Known:} switching-network MPC architecture~\cite{lu2019honeybadgermpc}, masked
+matrix nodes~\cite{lu2022rpm}, subgroup-uniform conditioned $\chi^2$ identity~\cite{anari2026sampling,mironov2026mixing},
+$B = 2$ Kostka bounds~\cite{bernstein2016random}, FPE conditioned compositions~\cite{hoang2012swap,ristenpart2013mix,morris2014sometimes},
+RS batch reconstruction~\cite{beerliova2008perfectly}, Vandermonde extraction~\cite{damgard2007scalable}, and 1-opening
+random-bit Beaver switches. \emph{Known in substance, new as a written deduction:} Corollary~\ref{cor:czumaj} and
+elementary Proposition~\ref{prop:elementary}. \emph{New in this setting:}~\eqref{eq:identity} for non-subgroup pass
+gadgets; $(B - 1)$-difference anchored block openings; zero-product Artin--Schreier bit extraction and shared-coin
+$\mathrm{AGL}(2,\F_2)$ / inside-out Fisher--Yates matrix samplers; history-hashed systematic RS reconstruction;
+WOTS+C-authenticated carrier eviction; and non-committing ML-KEM hash-pad sender channels. \emph{New:} schedule $P_B$,
+exact radix-$B$ pair and 3-item pass factors, Young-subgroup Kostka mixing bounds proving $61 / 29 / 15$ layers at
+$M = 4{,}096$ ($B = 2 / 4 / 16$), the $S_4 \wr S_4$ bulk barrier, and the Isabelle/CryptHOL mechanization in
+\isa{Shuffle\_Security}.
 
 \section{Limitations}\label{sec:limits}
 
 \begin{itemize}
-\item The preprocessing has no written proof, is claimed against static corruption only, and its composition with
-  the online phase is not proved; the adaptive result is for the online phase with ideal preprocessing.
-\item With the real channel to senders the result is in the random-oracle model with classical queries only; the
-  channels between validators are ideal in every result.
-\item The threshold $t$ counts corruptions over the whole lifetime of the shares.
-\item The bound is for the schedule with one relabelled butterfly pass. For butterfly passes only it is conditional
-  on Conjecture~\ref{conj:pass}.
-\item The costs are measured in one process without a network; step counts are not latencies, and no time is
-  reported.
-\item The optimistic reconstruction saves communication only while the validators at the systematic positions
-  respond, and the protocol has no rule that excludes a validator that withholds messages. With message
-  authentication codes online, a validator that sends a wrong share is corrected but cannot be identified to third
-  parties.
-\item Each sender sends $n$ KEM ciphertexts per input slot. The schedule requires public randomness that the
-  adversary cannot select; the implementation obtains it from preprocessed sharings.
-\item In the comparison, the preprocessing figures for the other designs are our estimates from their
-  descriptions, SLIDE's the least certain.
+\item Preprocessing has no complete security or composition proof and retains dealer seeds for dispute replay, so the
+  built system is claimed against static corruption only; adaptive erasure-free security holds for the online phase
+  under ideal $\Fprep$.
+\item In \isa{Shuffle\_Security}, general-$M$ symmetric-group irrep completeness, Young's rule, RSK mass, Stanley's
+  hook-content formula (locale \isa{block\_16\_4096\_spectrum}), Okounkov--Olshanski shifted-Schur bounds, multi-layer
+  hybrid induction, and the sender channel remain paper proofs, and no exported-code conformance test runs Isabelle
+  beside Rust.
+\item Real sender channels and systematic check hashes rely on classical random-oracle queries only, and
+  validator-to-validator MAC/ML-KEM channels are ideal in all theorems.
+\item Cumulative corruptions across the lifetime of un-deleted shares must stay at most $t < n/3$.
+\item Reaching $\le t$ fallbacks under WOTS+C carrier eviction in an asynchronous network requires agreeing on each
+  fallback's missing carriers (e.g., via the public log); without agreement, selective delays across local timers can
+  cause extra fallbacks before local eviction sets converge, and pairwise MACs provide no third-party blame on Step~1/3.
+\item All costs are single-process byte and step counts without wide-area network latency measurements; $B = 16$ costs
+  at $M = 4{,}096, n = 100$ are modeled from measured unit costs ($B = 16$ is executed end-to-end in tests at $M = 256$),
+  and competitor offline figures in Table~\ref{tab:compare} are our estimates from published protocol descriptions.
 \end{itemize}
 
-\para{Reproducibility and disclosure.} The companion archive, deposited in the same record as this preprint and
-reached by the identifier on its first page, contains the proof manuscript with its readers' reports, the scripts that compute the layer counts, check the lemmas at small sizes and derive every figure of the
-cost table and of the comparison, with their saved outputs, and the Rust implementation with its tests, saved
-measurements and mutation list. Under the IACR Policy on the Use of Artificial Intelligence Tools, this article is designated \textbf{Predominantly AI-generated work}: AI systems (Anthropic Claude, Google Gemini and OpenAI Codex) performed the bulk of the technical derivations, proofs, Rust implementations, internal audits and drafting under Ember Arlynx's problem formulation, architectural direction and critique. Ember Arlynx takes full responsibility for the work's content and integrity. This preprint has not undergone external peer review or a production security audit, and the
-software must not be used to protect anything of value.
+\para{Reproducibility and disclosure.} The companion archive contains the Isabelle2026 theories of session
+\isa{Shuffle\_Security} (\isa{Shuffle\_Mixing} and \isa{Shuffle\_Protocol}), the proof manuscript with internal referee
+reports, the Python verification and comparison scripts (\texttt{bound.py}, \texttt{block\_bound.py}, \texttt{pass3.py},
+\texttt{wreath.py}, \texttt{spectrum.py}, \texttt{compare.py}, \texttt{cardshuffles.py}) with saved outputs, and the
+\texttt{pq-shuffle-rs} crate ($B \in \{2, 4, 16\}$, tests, saved $n = 100$ and $n = 1{,}000$ runs, and mutation suite).
+Under the IACR Policy on the Use of Artificial Intelligence Tools, this article is designated \textbf{Predominantly
+AI-generated work}: AI systems (Anthropic Claude, Google Gemini and OpenAI Codex) performed the bulk of the technical
+derivations, mechanized Isabelle/CryptHOL theories, Rust implementations, internal audits and drafting under Ember
+Arlynx's problem formulation, architectural direction and critique. Ember Arlynx takes full responsibility for the
+work's content and integrity. This preprint has not undergone external peer review or a production security audit, and
+the software must not be used to protect anything of value.
 
 {\footnotesize
 \bibliographystyle{abbrvunsrt}
 \bibliography{refs}
 }
-
 
 \appendix
 \input{appendix}

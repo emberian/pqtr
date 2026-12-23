@@ -16,10 +16,10 @@ threshold encryption; silent setup; ML-KEM; share-and-encrypt; selective opening
 
 ## Companion papers cited
 
-- When May a Validator Release Its Share? (the release rule)
-- Stock ML-KEM Keys Without a Dealer (one shared ML-KEM key per event)
-- One Master Key for Every Future Block (a lattice threshold identity-based scheme; cited for its ciphertext size)
-- Shuffling Shamir Shares with Public Matchings (cited for a robust mint)
+- When May a Validator Release Its Share? (doi:10.5281/zenodo.25568603; the release rule)
+- Stock ML-KEM Keys Without a Dealer (doi:10.5281/zenodo.25568610; one shared ML-KEM key per event)
+- One Master Key for Every Future Block (doi:10.5281/zenodo.25568614; a lattice threshold identity-based scheme; cited for its ciphertext size)
+- Shuffling Shamir Shares with Public Matchings (doi:10.5281/zenodo.25568669; cited for a robust mint)
 
 ## Licence
 

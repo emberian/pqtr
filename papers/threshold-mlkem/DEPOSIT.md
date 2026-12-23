@@ -16,8 +16,8 @@ ML-KEM; FIPS 203; Module-LWE; Hint-MLWE; distributed key generation; threshold c
 
 ## Companion papers cited
 
-- When May a Validator Release Its Share? (when a validator may publish its share; the Tendermint release game)
-- Threshold Release Without a Ceremony (committed ML-KEM key schedules without joint key generation)
+- When May a Validator Release Its Share? (doi:10.5281/zenodo.25568603; when a validator may publish its share; the Tendermint release game)
+- Threshold Release Without a Ceremony (doi:10.5281/zenodo.25568605; committed ML-KEM key schedules without joint key generation)
 
 ## Licence
 

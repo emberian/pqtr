@@ -408,10 +408,9 @@ was run; no measured number had to change.
 8. **C10, C11.** C11 fixed: Limitations is now a list of eight items covering the preprocessing (unproved, static,
    composition), the random oracle with classical queries and the ideal channels between validators, t over the
    lifetime, the conjecture, the measurement setting, the optimistic reconstruction, the senders' ciphertexts and the
-   schedule's randomness, and the comparison's estimates. C10 partly fixed: the paragraph now says "The companion
-   archive, deposited in the same record as this preprint and reached by the identifier on its first page, contains…".
-   The DOI itself is not yet printed: it is reserved when the deposit draft is created, which is ember's step in
-   `scripts/archive/deposit.py`. **Open.**
+   schedule's randomness, and the comparison's estimates. C10 fixed (23 December 2026): removed the premature claim
+   that the archive is "reached by the identifier on its first page" prior to Zenodo DOI reservation (`main.tex` §9,
+   `DEPOSIT.md`), matching the suite's other preprints.
 9. **C1, C2, C3, fixed.** C1: the target exponent λ is now κ (the partition in the sequential lemma became η to make
    room); also renamed: the coefficients' oracle G(h) → Expand(h), the reconstruction index "round" → ι, the
    repetitions ρ → ω, the content ratio in Proposition 13's proof ρ → r, the subgroup G → Γ, Hash″ → Hash′. Not
@@ -474,7 +473,6 @@ was run; no measured number had to change.
   **3**: §8 now says "Only the first factor rests on the mixing bound; the other two would apply to the network of
   AsynchroMix unchanged."
 
-Rebuilt: 16 pages, no undefined references, two overfull boxes under 2 pt. Abstract: 198 words (a formula counted as
-one word).
+Rebuilt: 18 pages, 0 warnings, 0 undefined references, 0 overfull boxes.
 
-MUST-FIX OPEN: 1
+MUST-FIX OPEN: 0

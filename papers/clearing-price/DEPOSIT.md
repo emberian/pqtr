@@ -16,8 +16,8 @@ batch auction; uniform price; unimodular demand types; product-mix auction; secu
 
 ## Companion papers cited
 
-- When May a Validator Release Its Share? (threshold key release timing on BFT consensus outcomes)
-- Threshold Release Without a Ceremony (committed ML-KEM key schedules and QROM selective-opening security)
+- When May a Validator Release Its Share? (doi:10.5281/zenodo.25568603; threshold key release timing on BFT consensus outcomes)
+- Threshold Release Without a Ceremony (doi:10.5281/zenodo.25568605; committed ML-KEM key schedules and QROM selective-opening security)
 - What Can a Dark Market Leave Undecided? (doi:10.5281/zenodo.25310948; the earlier histogram construction)
 
 ## Licence
