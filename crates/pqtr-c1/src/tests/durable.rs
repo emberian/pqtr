@@ -970,3 +970,41 @@ fn c1v2_seat_secrets_are_the_trusted_setup() {
         assert_eq!(s.sig_sk.sign(b"t", &d), k.sig_sk.sign(b"t", &d));
     }
 }
+
+/// A process killed inside a `FileStore` write loses nothing: killed after the old record was
+/// linked to `.old` and before the rename, the record is the old one when the store opens again
+/// (the link is dropped without scrubbing what is still the record); killed after the rename
+/// and before the old one was scrubbed, the record is the new one and the old copy is scrubbed
+/// and removed. (An earlier version scrubbed the record in place before the rename, and the
+/// node's restart run lost a record that way.)
+#[test]
+fn c1v2_file_store_survives_a_crash_inside_a_write() {
+    let dir = std::env::temp_dir().join(format!("c1v2-file-store-crash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut s = FileStore::open(&dir).unwrap();
+    s.put(Key::Pool(1), b"old record").unwrap();
+    let path = dir.join(Key::Pool(1).name());
+    let old = dir.join(format!("{}.old", Key::Pool(1).name()));
+    let tmp = dir.join(format!("{}.tmp", Key::Pool(1).name()));
+    // (a) Killed after the link, before the rename: the new file is still the temporary one.
+    std::fs::hard_link(&path, &old).unwrap();
+    std::fs::write(&tmp, b"half written").unwrap();
+    let s = FileStore::open(&dir).unwrap();
+    assert_eq!(s.get(Key::Pool(1)).unwrap().unwrap(), b"old record");
+    assert!(!old.exists() && !tmp.exists());
+    // (b) Killed after the rename, before the old copy was scrubbed: the new record is in
+    // place and the old one is still under its second name.
+    let old_bytes = std::fs::read(&path).unwrap();
+    let mut s = s;
+    s.put(Key::Pool(1), b"new record").unwrap();
+    std::fs::write(&old, &old_bytes).unwrap();
+    let s = FileStore::open(&dir).unwrap();
+    assert_eq!(s.get(Key::Pool(1)).unwrap().unwrap(), b"new record");
+    assert!(!old.exists());
+    // A write leaves no second name behind.
+    let mut s = s;
+    s.put(Key::Pool(1), b"newer").unwrap();
+    s.delete(Key::Pool(1)).unwrap();
+    assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -3,7 +3,8 @@
 //! A deployment implements [`Store`]. Two implementations are here: [`MemStore`], kept in memory
 //! (the simulator, and tests that kill a validator and build it again from the same records),
 //! and [`FileStore`], one file per record in a directory, each written to a temporary file,
-//! synced, renamed over the old one, and the directory synced.
+//! synced, renamed over the old one (kept under a second name until then), and the directory
+//! synced; the old one is scrubbed only after the rename.
 //!
 //! The validator writes every record synchronously, inside the call that makes the message the
 //! record protects, and returns the message only after `put` has returned. So when a driver
@@ -29,7 +30,9 @@
 //! file system may keep the old blocks: [`FileStore`] overwrites a record's file with zeros and
 //! syncs it before it is replaced or deleted, which reaches the medium on a file system that
 //! writes in place; on a copy-on-write file system (APFS, ZFS, btrfs) or behind a flash
-//! translation layer the old blocks stay until they are reused. A deployment that needs the
+//! translation layer the old blocks stay until they are reused. The scrub comes after the new
+//! record has replaced the old one (an earlier version scrubbed first, and a process killed
+//! between the two steps lost the record: found by the node's restart run). A deployment that needs the
 //! share gone from the medium (adaptive security) keeps these records on storage that erases,
 //! or encrypts them under a key it destroys.
 
@@ -278,21 +281,32 @@ pub struct FileStore {
 }
 
 impl FileStore {
-    /// Open (and create) the directory. Temporary files that a crash left behind are removed:
-    /// a record is the renamed file or nothing.
+    /// Open (and create) the directory. What a crash left behind is cleared: a temporary file
+    /// is removed (a record is the renamed file or nothing), and an `.old` link to a replaced
+    /// record is scrubbed and removed, unless it is still the record itself (a crash between
+    /// the link and the rename), in which case only the link goes.
     pub fn open(dir: &Path) -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
         fs::create_dir_all(dir)?;
+        let store = Self {
+            dir: dir.to_path_buf(),
+        };
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
-            let name = entry.file_name();
-            if name.to_string_lossy().ends_with(".tmp") {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".tmp") {
+                fs::remove_file(entry.path())?;
+            } else if let Some(live) = name.strip_suffix(".old") {
+                let old = fs::metadata(entry.path())?;
+                let same = fs::metadata(dir.join(live)).is_ok_and(|m| m.ino() == old.ino());
+                if !same {
+                    store.scrub(&entry.path())?;
+                }
                 fs::remove_file(entry.path())?;
             }
         }
         sync_dir(dir)?;
-        Ok(Self {
-            dir: dir.to_path_buf(),
-        })
+        Ok(store)
     }
 
     fn path(&self, key: Key) -> PathBuf {
@@ -336,19 +350,36 @@ impl Store for FileStore {
             f.write_all(&frame(key, value))?;
             f.sync_all()?;
         }
-        self.scrub(&path)?;
+        // The old record stays whole until the new one has replaced it: it is kept under a
+        // second name, the new file is renamed over the record, and only then is the old one
+        // scrubbed and removed. A crash at any point leaves the old record or the new one.
+        let old = self.dir.join(format!("{}.old", key.name()));
+        let had_old = match fs::hard_link(&path, &old) {
+            Ok(()) => true,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+        };
         fs::rename(&tmp, &path)?;
-        sync_dir(&self.dir)
+        sync_dir(&self.dir)?;
+        if had_old {
+            self.scrub(&old)?;
+            fs::remove_file(&old)?;
+            sync_dir(&self.dir)?;
+        }
+        Ok(())
     }
 
     fn delete(&mut self, key: Key) -> io::Result<()> {
         let path = self.path(key);
-        self.scrub(&path)?;
-        match fs::remove_file(&path) {
+        let old = self.dir.join(format!("{}.old", key.name()));
+        match fs::rename(&path, &old) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         }
+        sync_dir(&self.dir)?;
+        self.scrub(&old)?;
+        fs::remove_file(&old)?;
         sync_dir(&self.dir)
     }
 

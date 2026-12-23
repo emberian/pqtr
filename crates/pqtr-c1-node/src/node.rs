@@ -801,6 +801,15 @@ pub fn check(dir: &Path) -> io::Result<String> {
     for r in &reports {
         last.insert(r.seat, r);
     }
+    // Every seat of the committee that is not silent has a report: a seat whose last process
+    // ended without one (it could not start again, or was killed) fails the run.
+    if let Ok(c) = read_committee(&dir.join("committee.json")) {
+        for seat in 0..c.n() {
+            if !c.silent.contains(&(seat as u32)) && !last.contains_key(&seat) {
+                return fail(format!("seat {seat} wrote no report"));
+            }
+        }
+    }
     let speaking: Vec<&Report> = last.values().filter(|r| !r.silent).copied().collect();
     let mpks: Vec<&String> = speaking
         .iter()

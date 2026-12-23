@@ -54,10 +54,21 @@ Then one seat per process over `pqtr-net`'s links on one host (loopback), each s
 
 ### 14.4 Not done
 
-- Item 4 (`docs/c1/v2/usable.md`): see §14.5 for what was implemented of its list.
+- Items 4 to 12 of `usable.md` §4 (§14.5).
 - Pruning: a seat keeps every decided block; its store grows by 13 to 150 kB per height.
 - The Prep sessions a restarted seat was in: its received shares are lost and come back through Rule 7 (late envelopes); its complaints of round 2 are not made again. `redo_open_sessions` (header again in round 1, answers again in round 3) has no test that fails without it, and no mutation entry.
 - Timings on isolated cores, and a run with more heights than the 8 measured.
+
+### 14.5 `usable.md` §4, the implementer's list: items 1 to 3 [commits `119e23a`, `c0c0afa`, `b76ae82`]
+
+The design lane's list appeared while items 1 to 3 of this lane were in progress; it was taken in its order. Details with tests and mutations: `IMPLEMENTATION_NOTES.md` §11.
+
+1. **Hash-based DEM** (`src/dem.rs`), with vectors computed by Python's SHAKE256 from the description (`scripts/dem_vectors.py`). 3 tests, 1 mutation.
+2. **E1**: dealings draw fresh randomness (seeded only in the crate's own tests); a dealer keeps its header and committed envelopes (a durable record for Prep) and nothing from which the dealing follows; round 3 answers and Rule 7 resends come from that copy byte for byte, and a restarted dealer resends its header from it instead of dealing a second one. `Validator::corruption_view()` (test-only). 2 tests, 1 new and 1 re-pointed mutation.
+3. **E2 to E5**: envelope keys from a ratchet per ordered pair, erased by the dealer when a session's answer round is over; κ for every receiver in the signed header; envelopes sealed with the DEM; `KeyMismatch` answered by publishing one key; `Open` judged against κ; the setup signature over pairwise keys is gone. 6 tests, 4 new mutations, 1 removed, 2 re-pointed. The 12 `dealing/` digests of `pqtr-bench`'s equivalence test were recorded again in the same commit (13 passed; the `challenge/` and `v3s/` digests and the table of verdicts did not move). Headers grew by 32·n bytes and envelopes by 16. A consequence: a dealer deals sessions in increasing order, which the chain's numbering gives; one test that ran pre-chain sessions out of order now runs them in order.
+   - Found while testing: closing a window first advanced the ratchet to the lowest open window even when that was above the closed session, erasing keys of sessions not yet dealt. Fixed (never past the next session) before the commit, with `c1a_closing_a_window_keeps_the_later_sessions_keys` and mutation `window-skips-undealt-sessions`.
+
+Not done, in the list's order: 4 (G3, echo digest with the assignment number u, echo record by pool and by u), 5 (G4, `RecordEcho` before vk), 6 (G1, G2, G5: the guards durable and a contradicting view stopping the seat), 7 (seat ML-KEM keys), 8 (requests, attempts, incarnations and approval in the chain state), 9 (pads, modes P and D), 10 (padded release), 11 (the recipient library), 12 (the Solana board crate). Items 4 and 5 need views that contradict each other, which this crate's own consensus never produces: their tests (`c1b_*`) need either a board adapter (item 12) or a test harness that gives seats different genesis or assignments, not built.
 
 ## 0. The question
 
