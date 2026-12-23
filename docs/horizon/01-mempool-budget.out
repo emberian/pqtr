@@ -1,76 +1,87 @@
-PART 1. Agreement between two block hashes of one slot, among honest members
-  h = N - f honest members; under independent hashing each agrees with probability 1/L.
-  The twin opens when the agreement among honest members reaches a* = t - f (the f corrupt members
-  hold all their leaves).  Liveness with o honest members offline needs t <= N - f - o, so a* = N - 2f - o.
-  p = Pr[Bin(h, 1/L) >= a*] is the chance for ONE pair of block hashes.  An adversary that prepares Q
+PART 1. Agreement between two block hashes of one slot (Lemma 2 of the note)
+  Under independent hashing each member agrees with probability 1/L.  The adversary corrupts f members
+  AFTER it has seen the index vectors, so it spends no corruption on a member that agrees: the twin opens
+  when the agreement over all N members reaches a* = t - f.  (With the corrupt set fixed first, the count
+  is over the N - f others; the adaptive count is the one a theorem has to use.)
+  Liveness with o honest members offline needs t <= N - f - o, so a* = N - 2f - o.
+  p = Pr[Bin(N, 1/L) >= a*] is the chance for ONE pair of block hashes.  An adversary that prepares Q
   candidate blocks has Q^2/2 pairs, so the generic work to find an opening pair is about p^(-1/2):
   'bits' below is -log2(p)/2.  (Finding the pair among Q candidates is a near-neighbour search and costs
-  more than Q; the figure is therefore a lower bound on the attack's work, in hash evaluations.)
+  more than Q; the figure is a lower bound on the attack's work, in hash evaluations.)
 
-  N = 31, f = 10, t = 21 (0 honest members may be offline), a* = 11 of h = 21
+  N = 31, f = 10, t = 21 (0 honest members may be offline), a* = 11
     L          :       8      16      32      64     128     256     512    1024    4096
-    bits       :       8      13      18      24      29      35      40      46      57
+    bits       :       5      10      15      20      25      31      36      42      53
     smallest L for 128 bits: none in range;  for 80 bits: none in range
-  N = 31, f = 10, t = 18 (3 honest members may be offline), a* = 8 of h = 21
+  N = 31, f = 10, t = 18 (3 honest members may be offline), a* = 8
     L          :       8      16      32      64     128     256     512    1024    4096
-    bits       :       4       8      11      15      19      23      27      31      39
+    bits       :       2       5       9      13      17      21      25      29      37
     smallest L for 128 bits: none in range;  for 80 bits: none in range
     Reed-Solomon over GF(32) would need k = 52 >= h = 21: no cap below the honest count
     Reed-Solomon over GF(64) would need k = 43 >= h = 21: no cap below the honest count
     Reed-Solomon over GF(128) would need k = 37 >= h = 21: no cap below the honest count
 
-  N = 128, f = 42, t = 86 (0 honest members may be offline), a* = 44 of h = 86
+  N = 128, f = 42, t = 86 (0 honest members may be offline), a* = 44
     L          :       8      16      32      64     128     256     512    1024    4096
-    bits       :      29      49      70      91     113     135     157     179     223
-    smallest L for 128 bits: L = 256 (303 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 64 (76 kB of ML-KEM-768 keys per member per slot)
-  N = 128, f = 42, t = 74 (12 honest members may be offline), a* = 32 of h = 86
+    bits       :      16      34      54      75      97     119     141     163     206
+    smallest L for 128 bits: L = 512 (606 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 128 (152 kB of ML-KEM-768 keys per member per slot)
+  N = 128, f = 42, t = 74 (12 honest members may be offline), a* = 32
     L          :       8      16      32      64     128     256     512    1024    4096
-    bits       :      14      27      42      57      73      89     105     121     153
-    smallest L for 128 bits: L = 4096 (4850 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 256 (303 kB of ML-KEM-768 keys per member per slot)
+    bits       :       7      18      32      47      62      78      94     110     142
+    smallest L for 128 bits: L = 4096 (4850 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 512 (606 kB of ML-KEM-768 keys per member per slot)
     Reed-Solomon over GF(128), k = 37: any two distinct codewords agree in <= 36 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 79 (offline tolerance up to 7); table 152 kB per member per slot
     Reed-Solomon over GF(256), k = 32: any two distinct codewords agree in <= 31 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 74 (offline tolerance up to 12); table 303 kB per member per slot
     Reed-Solomon over GF(512), k = 29: any two distinct codewords agree in <= 28 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 71 (offline tolerance up to 15); table 606 kB per member per slot
 
-  N = 256, f = 85, t = 171 (0 honest members may be offline), a* = 86 of h = 171
+  N = 256, f = 85, t = 171 (0 honest members may be offline), a* = 86
     L          :       8      16      32      64     128     256     512    1024    4096
-    bits       :      54      92     133     175     218     261     304     347     433
-    smallest L for 128 bits: L = 32 (38 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 16 (19 kB of ML-KEM-768 keys per member per slot)
-  N = 256, f = 85, t = 146 (25 honest members may be offline), a* = 61 of h = 171
+    bits       :      29      64     103     144     186     229     271     314     400
+    smallest L for 128 bits: L = 64 (76 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 32 (38 kB of ML-KEM-768 keys per member per slot)
+  N = 256, f = 85, t = 146 (25 honest members may be offline), a* = 61
     L          :       8      16      32      64     128     256     512    1024    4096
-    bits       :      24      49      77     106     136     166     196     227     288
-    smallest L for 128 bits: L = 128 (152 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 64 (76 kB of ML-KEM-768 keys per member per slot)
+    bits       :      11      32      58      86     115     145     175     206     267
+    smallest L for 128 bits: L = 256 (303 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 64 (76 kB of ML-KEM-768 keys per member per slot)
     Reed-Solomon over GF(256), k = 32: any two distinct codewords agree in <= 31 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 117 (offline tolerance up to 54); table 303 kB per member per slot
     Reed-Solomon over GF(512), k = 29: any two distinct codewords agree in <= 28 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 114 (offline tolerance up to 57); table 606 kB per member per slot
     Reed-Solomon over GF(1024), k = 26: any two distinct codewords agree in <= 25 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 111 (offline tolerance up to 60); table 1212 kB per member per slot
 
-  N = 512, f = 170, t = 342 (0 honest members may be offline), a* = 172 of h = 342
+  N = 512, f = 170, t = 342 (0 honest members may be offline), a* = 172
     L          :       8      16      32      64     128     256     512    1024    4096
-    bits       :     106     183     265     349     434     520     606     691     863
-    smallest L for 128 bits: L = 16 (19 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 8 (9 kB of ML-KEM-768 keys per member per slot)
-  N = 512, f = 170, t = 291 (51 honest members may be offline), a* = 121 of h = 342
-    L          :       8      16      32      64     128     256     512    1024    4096
-    bits       :      45      94     149     207     267     327     387     447     568
+    bits       :      57     126     204     286     371     456     541     627     799
     smallest L for 128 bits: L = 32 (38 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 16 (19 kB of ML-KEM-768 keys per member per slot)
+  N = 512, f = 170, t = 291 (51 honest members may be offline), a* = 121
+    L          :       8      16      32      64     128     256     512    1024    4096
+    bits       :      19      60     112     168     226     285     345     406     526
+    smallest L for 128 bits: L = 64 (76 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 32 (38 kB of ML-KEM-768 keys per member per slot)
     Reed-Solomon over GF(512), k = 29: any two distinct codewords agree in <= 28 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 199 (offline tolerance up to 143); table 606 kB per member per slot
     Reed-Solomon over GF(1024), k = 26: any two distinct codewords agree in <= 25 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 196 (offline tolerance up to 146); table 1212 kB per member per slot
     Reed-Solomon over GF(2048), k = 24: any two distinct codewords agree in <= 23 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 194 (offline tolerance up to 148); table 2425 kB per member per slot
 
-  N = 2000, f = 666, t = 1334 (0 honest members may be offline), a* = 668 of h = 1334
+  N = 2000, f = 666, t = 1334 (0 honest members may be offline), a* = 668
     L          :       8      16      32      64     128     256     512    1024    4096
-    bits       :     402     703    1021    1347    1678    2010    2343    2676    3344
+    bits       :     214     482     784    1103    1429    1760    2092    2425    3092
     smallest L for 128 bits: L = 8 (9 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 8 (9 kB of ML-KEM-768 keys per member per slot)
-  N = 2000, f = 666, t = 1134 (200 honest members may be offline), a* = 468 of h = 1334
+  N = 2000, f = 666, t = 1134 (200 honest members may be offline), a* = 468
     L          :       8      16      32      64     128     256     512    1024    4096
-    bits       :     164     355     569     793    1022    1254    1486    1720    2187
-    smallest L for 128 bits: L = 8 (9 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 8 (9 kB of ML-KEM-768 keys per member per slot)
+    bits       :      67     225     423     639     865    1094    1326    1559    2026
+    smallest L for 128 bits: L = 16 (19 kB of ML-KEM-768 keys per member per slot);  for 80 bits: L = 16 (19 kB of ML-KEM-768 keys per member per slot)
     Reed-Solomon over GF(2048), k = 24: any two distinct codewords agree in <= 23 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 690 (offline tolerance up to 644); table 2425 kB per member per slot
     Reed-Solomon over GF(4096), k = 22: any two distinct codewords agree in <= 21 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 688 (offline tolerance up to 646); table 4850 kB per member per slot
     Reed-Solomon over GF(8192), k = 20: any two distinct codewords agree in <= 19 places, so under collision resistance of a 256-bit H the twin is closed for every t >= 686 (offline tolerance up to 648); table 9699 kB per member per slot
 
-  Check against the two figures of the lane audit (N=128: 44 of 86 at L=32; N=512: 172 of 342 at L=8):
+  The two figures of the lane audit (static count; N=128: 44 of 86 at L=32; N=512: 172 of 342 at L=8):
     log2 Pr[Bin(86,1/32) >= 44]  = -139.5   (audit: -139.5)
     log2 Pr[Bin(342,1/8) >= 172] = -211.1   (audit: -211.1)
-  Both agree.  Read as work, they are 2^70 and 2^106: per-pair probability is not the security level.
+  Both reproduce.  As work they are 2^70 and 2^106 (pairs, not candidates); with adaptive corruption:
+    log2 Pr[Bin(128,1/32) >= 44] = -108.7,  log2 Pr[Bin(512,1/8) >= 172] = -114.3
+
+  Construction S: the challenge c of member i is one of 512 monomials (9 bits), or a product of two (17 bits).
+  With ramp wraps any t - 16 shares reveal nothing, so the twin is safe while f + agreement <= t - 16;
+  it starts to leak at agreement a* = t - 15 - f.
+    N = 128, t = 86: a* = 29; bits with 9-bit challenges 83, with 17-bit challenges 199; Reed-Solomon over GF(512), k = 29: agreement <= 28, allowed 28: closed for certain
+    N = 256, t = 171: a* = 71; bits with 9-bit challenges 213, with 17-bit challenges 497; Reed-Solomon over GF(512), k = 29: agreement <= 28, allowed 70: closed for certain
+    N = 512, t = 342: a* = 157; bits with 9-bit challenges 482, with 17-bit challenges 1109; Reed-Solomon over GF(512), k = 29: agreement <= 28, allowed 156: closed for certain
+    N = 2048, t = 1366: a* = 669; bits with 9-bit challenges 2082, with 17-bit challenges 4756; Reed-Solomon needs a challenge set of at least N values
 
 PART 2. Bytes per slot, k = 64 encrypted transactions, every validator's view
   A(b): public ML-KEM-768 wraps, 173 + 1120 N per transaction (measured, mempool lane report sec. 3.2).
@@ -92,3 +103,54 @@ PART 3. A forced void
     N = 512: evidence 164 kB once per slot = 6.57 M gas (10.9% of a 60 M block) however many tickets are malformed; per-ticket evidence under private delivery: 89 kB each, 5.69 MB for 64
     N = 2048: evidence 656 kB once per slot = 26.23 M gas (43.7% of a 60 M block) however many tickets are malformed; per-ticket evidence under private delivery: 355 kB each, 22.73 MB for 64
   A proof of the SNARK size class would be 4.54 M gas (7.6%) at every N.
+
+PART 4. End to end, against 1,120 bytes per member
+  What every validator receives per slot, divided by (members x encrypted transactions): the all-in
+  bytes per member per transaction.  Inputs (measured unless marked):
+   A  : 173 + 1120 N per transaction; one seed release with paths per member per slot, 704 B (lane figure);
+        keys of the N - t silent members, 1184 B each, once per slot under slot-level keys.
+   PD : private delivery: 161 + 32 N public per transaction; per member per slot a signed holding
+        (3345 + k/8 B) and a signed response (3357 + 32 k B) [fitted to the measured 3353 and 5405 at k = 64];
+        the N point-to-point deliveries of 2105 to 2233 B per transaction are NOT gossip and are listed apart.
+   S  : rank 5, ramp wraps: fixed part of the ciphertext + 4 B per member; pair per member per slot;
+        key proof per member, amortised over the 256 slots it covers; 480 B release per member per slot.
+        N    k |        A  PD gossip   PD p2p        S | per slot, MB:        A      PD       S
+      128    1 |     2214       6768     2105    10787 |                   0.28    0.87    1.38
+      128    4 |     1395       1741     2105     2711 |                   0.71    0.89    1.39
+      128   10 |     1231        736     2105     1096 |                   1.58    0.94    1.40
+      128   16 |     1190        485     2105      692 |                   2.44    0.99    1.42
+      128   64 |     1139        170     2105      188 |                   9.33    1.40    1.54
+      128  256 |     1126         92     2105       61 |                  36.89    3.01    2.01
+      break-even of S against A at N = 128: k = 8.8 encrypted transactions per slot
+      512    1 |     2218       6767     2169    11177 |                   1.14    3.46    5.72
+      512    4 |     1395       1740     2169     2800 |                   2.86    3.56    5.73
+      512   10 |     1230        735     2169     1125 |                   6.30    3.76    5.76
+      512   16 |     1189        483     2169      706 |                   9.74    3.96    5.78
+      512   64 |     1138        169     2169      182 |                  37.28    5.55    5.98
+      512  256 |     1125         91     2169       51 |                 147.41   11.89    6.75
+      break-even of S against A at N = 512: k = 9.1 encrypted transactions per slot
+     2048    1 |     2218       6766     2233    11628 |                   4.54   13.86   23.81
+     2048    4 |     1395       1740     2233     2911 |                  11.43   14.25   23.85
+     2048   10 |     1230        734     2233     1167 |                  25.19   15.04   23.91
+     2048   16 |     1189        483     2233      731 |                  38.95   15.83   23.97
+     2048   64 |     1137        169     2233      187 |                 149.06   22.14   24.45
+     2048  256 |     1124         90     2233       50 |                 589.50   47.40   26.41
+      break-even of S against A at N = 2048: k = 9.4 encrypted transactions per slot
+  In the block of slot n+2 (bytes), N = 128 / 512 / 2048:
+    A: t seed releases with paths                                    60,544  240,768   961,664
+    PD: one 32 B key per seen ticket, k = 64                          2,048    2,048     2,048
+    S, good case: the tape of 2t B per transaction, k = 64           11,008   43,776   174,848
+    S, any ticket spoiled: the t released keys, once, and the tapes   52,288  207,936   830,528
+    the post's design with S as its scheme: the t keys, always       41,280  164,160   655,680
+
+PART 5. The registration proof, from the measured sizes (rank 5)
+  Built: one proof per member per 256 slots; 145 opened columns, each one registered column with salt and path;
+  the combination w and the quotient g (11.8 kB and 30.3 kB at rank 4, N = 128, per the lane report).
+    N = 128: proof 667,652 B = 2,608 B per slot = 34% of the pair stream; columns about 619,440 B, w and g about 48,212 B; per slot for the committee: 334 kB
+    N = 512: proof 688,371 B = 2,689 B per slot = 34% of the pair stream; columns about 642,640 B, w and g about 45,731 B; per slot for the committee: 1,377 kB
+    N = 2048: proof 722,774 B = 2,823 B per slot = 34% of the pair stream; columns about 665,840 B, w and g about 56,934 B; per slot for the committee: 5,782 kB
+  Extrapolated, NOT built: an epoch of 8,192 slots in one proof.  The opened columns do not grow (their paths
+  gain 5 hashes); w and g are polynomials over the slots and grow with them, here taken as 32 times.
+    N = 128: about 2.19 MB per member per 8,192 slots = 267 B per slot = 3.5% of the pair stream  (the lane that proposed this registration wrote 111 kB)
+    N = 512: about 2.13 MB per member per 8,192 slots = 260 B per slot = 3.2% of the pair stream  (the lane that proposed this registration wrote 111 kB)
+    N = 2048: about 2.51 MB per member per 8,192 slots = 307 B per slot = 3.7% of the pair stream  (the lane that proposed this registration wrote 111 kB)

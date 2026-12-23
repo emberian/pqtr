@@ -59,7 +59,7 @@ of the right degree. Then [INFERRED]:
   128, code length 3,328, about 37 queries at this rate: 6 kB of combined row, 5 kB of columns, 10 to 14 kB of
   paths, so of the order of 25 kB per validator per attempt, 50 MB on chain at n = 2000. One proof can cover
   every session that shares a coin. `research/srpw` has a working prover of this family (its key proof) with a
-  soundness note; its masking of the quadratic test is the part nobody else has read.
+  soundness note and a referee's report that recomputed its bounds (`SOUNDNESS.md`, `REFEREE.md`).
 
 **Route B: no check above degree f.** The packed protocol already replaces the degree-2f square check by a
 compressed inner-product check after Goyal and Song that "opens three polynomials of degree D" (paper, line

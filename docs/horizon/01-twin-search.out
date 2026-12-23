@@ -1,0 +1,25 @@
+1. Reed-Solomon over GF(16), all 16 points as members
+   k = 2: 256 codewords, 32640 pairs, largest agreement 1 (bound k - 1 = 1); pairs by agreement: {0: 1920, 1: 30720}
+   k = 3: 4096 codewords, 8386560 pairs, largest agreement 2 (bound k - 1 = 2); pairs by agreement: {0: 3717120, 1: 983040, 2: 3686400}
+
+2. Independent hashing: best agreement among Q candidates (N = 24 members, L = 4)
+        Q      pairs best found  predicted by pairs  predicted by Q
+       64       2016         14                  14              11
+      256      32640         15                  15              12
+     1024     523776         17                  17              13
+     4096    8386560         18                  18              14
+3. The attack as share counting, with the best pair of the last row (L = 4)
+   N = 24, f = 7, t = 17; agreement of the pair over all members: 18
+   exposed shares of the victim's ciphertext: adaptive corruption 24, static corruption of members 0..6: 20; opens iff >= t = 17
+   adaptive: OPENS;  static: OPENS
+   bound on the chance that some pair opens: Q^2/2 * Pr[Bin(N, 1/L) >= t - f = 10] = 2^18.8 (adaptive); with Bin(N - f, 1/L): 2^14.7 (static)
+
+2. Independent hashing: best agreement among Q candidates (N = 24 members, L = 64)
+        Q      pairs best found  predicted by pairs  predicted by Q
+     1024     523776          5                   5               3
+     4096    8386560          7                   6               4
+3. The attack as share counting, with the best pair of the last row (L = 64)
+   N = 24, f = 7, t = 17; agreement of the pair over all members: 7
+   exposed shares of the victim's ciphertext: adaptive corruption 14, static corruption of members 0..6: 12; opens iff >= t = 17
+   adaptive: stays closed;  static: stays closed
+   bound on the chance that some pair opens: Q^2/2 * Pr[Bin(N, 1/L) >= t - f = 10] = 2^-16.4 (adaptive); with Bin(N - f, 1/L): 2^-22.9 (static)
