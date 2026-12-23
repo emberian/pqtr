@@ -974,6 +974,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqtr-sparse"
+version = "0.0.0"
+dependencies = [
+ "pqtr-arith",
+ "pqtr-core",
+ "pqtr-mpc",
+ "pqtr-sched",
+ "pqtr-sign",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "pqtr-tske"
 version = "0.0.0"
 dependencies = [

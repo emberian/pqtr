@@ -1,0 +1,18 @@
+[package]
+name = "pqtr-sparse"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+description = "Sub-quadratic sparse self-selected one-shot dealing, anonymous zero-erasure sortition under Lemma X, and 2^15/2^16-point NTT Shamir evaluation."
+
+[dependencies]
+pqtr-arith = { path = "../pqtr-arith" }
+pqtr-core = { path = "../pqtr-core" }
+pqtr-mpc = { path = "../pqtr-mpc" }
+pqtr-sched = { path = "../pqtr-sched" }
+pqtr-sign = { path = "../pqtr-sign" }
+subtle = "2.6"
+zeroize = "1.9"
+
+[lints]
+workspace = true
