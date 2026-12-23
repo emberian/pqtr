@@ -1,0 +1,35 @@
+Least layers with E TV <= 2^-lambda for block layers of size B (05-block-shuffle.md, Theorem B2).
+chi2 = E_tau M! ||P_tau - U||^2; TV <= sqrt(chi2)/2. Float log2 arithmetic.
+
+M = 4096: log2 M! = 43250
+  B = 2 with the manuscript's bounds only (regression): lambda=40: P 12+49=61, U 102; lambda=64: P 12+71=83, U 150; lambda=128: P 12+135=147, U 278
+  B = 2: m = 2048 blocks; exact factors c1 = 2^-1.000, c2 = 2^-2.000, c11 = 2^-2.001; entropy floor 21.12 layers; pass digits [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+    j >= 3 group with the largest mass/bits: lam_1 = 1510 (S, lam_2<=1018), mass 2^27828, c <= 2^-568, ratio 49.01
+    lambda = 40: P_B = 12 + 49 = 61 layers [binding: j>=3 (lam_1=4093, lam_2 in [2,2], F); j=2: -83.5; j>=3: -79.5]   U_B = 102 layers [binding: j=1]
+    lambda = 64: P_B = 12 + 71 = 83 layers [binding: j=2; j=2: -127.5; j>=3: -145.5]   U_B = 150 layers [binding: j=1]
+    lambda = 128: P_B = 12 + 135 = 147 layers [binding: j=2; j=2: -255.5; j>=3: -337.6]   U_B = 278 layers [binding: j=1]
+  B = 4: m = 1024 blocks; exact factors c1 = 2^-2.001, c2 = 2^-4.000, c11 = 2^-4.003; entropy floor 9.21 layers; pass digits [4, 4, 4, 4, 4, 4]
+    j >= 3 group with the largest mass/bits: lam_1 = 1440 (Q, lam_2<=1386), mass 2^25273, c <= 2^-1100, ratio 22.98
+    lambda = 40: P_B = 6 + 24 = 30 layers [binding: j>=3 (lam_1=4093, lam_2 in [2,2], F); j=2: -82.7; j>=3: -79.6]   U_B = 51 layers [binding: j=1]
+    lambda = 64: P_B = 6 + 35 = 41 layers [binding: j=2; j=2: -126.7; j>=3: -145.6]   U_B = 75 layers [binding: j=1]
+    lambda = 128: P_B = 6 + 67 = 73 layers [binding: j=2; j=2: -254.7; j>=3: -337.7]   U_B = 139 layers [binding: j=1]
+  B = 8: m = 512 blocks; exact factors c1 = 2^-3.002, c2 = 2^-6.002, c11 = 2^-6.007; entropy floor 5.52 layers; pass digits [8, 8, 8, 8]
+    j >= 3 group with the largest mass/bits: lam_1 = 1018 (F, lam_2<=1018), mass 2^32606, c <= 2^-2720, ratio 11.99
+    lambda = 40: P_B = 4 + 16 = 20 layers [binding: j>=3 (lam_1=4093, lam_2 in [2,2], F); j=2: -83.4; j>=3: -82.6]   U_B = 34 layers [binding: j=1]
+    lambda = 64: P_B = 4 + 24 = 28 layers [binding: j=2; j=2: -131.5; j>=3: -154.7]   U_B = 50 layers [binding: j=1]
+    lambda = 128: P_B = 4 + 45 = 49 layers [binding: j=2; j=2: -257.5; j>=3: -343.9]   U_B = 93 layers [binding: j=1]
+  B = 16: m = 256 blocks; exact factors c1 = 2^-4.005, c2 = 2^-8.005, c11 = 2^-8.016; entropy floor 3.82 layers; pass digits [16, 16, 16]
+    j >= 3 group with the largest mass/bits: lam_1 = 1366 (C, lam_2<=1366), mass 2^26046, c <= 2^-3451, ratio 7.55
+    lambda = 40: P_B = 3 + 12 = 15 layers [binding: j=2; j=2: -84.1; j>=3: -85.7]   U_B = 26 layers [binding: j=1]
+    lambda = 64: P_B = 3 + 18 = 21 layers [binding: j=2; j=2: -132.1; j>=3: -157.9]   U_B = 38 layers [binding: j=1]
+    lambda = 128: P_B = 3 + 34 = 37 layers [binding: j=2; j=2: -260.2; j>=3: -350.2]   U_B = 70 layers [binding: j=1]
+  B = 32: m = 128 blocks; exact factors c1 = 2^-5.011, c2 = 2^-10.010, c11 = 2^-10.033; entropy floor 2.87 layers; pass digits [32, 32, 4]
+    j >= 3 group with the largest mass/bits: lam_1 = 1366 (C, lam_2<=1366), mass 2^26046, c <= 2^-4625, ratio 5.63
+    lambda = 40: P_B = 3 + 10 = 13 layers [binding: j=2; j=2: -88.1; j>=3: -94.9]   U_B = 21 layers [binding: j=1]
+    lambda = 64: P_B = 3 + 14 = 17 layers [binding: j=2; j=2: -128.1; j>=3: -155.1]   U_B = 30 layers [binding: j=1]
+    lambda = 128: P_B = 3 + 27 = 30 layers [binding: j=2; j=2: -258.3; j>=3: -350.6]   U_B = 56 layers [binding: j=1]
+  B = 64: m = 64 blocks; exact factors c1 = 2^-6.022, c2 = 2^-12.022, c11 = 2^-12.067; entropy floor 2.28 layers; pass digits [64, 64]
+    j >= 3 group with the largest mass/bits: lam_1 = 1366 (C, lam_2<=1366), mass 2^26046, c <= 2^-5389, ratio 4.83
+    lambda = 40: P_B = 2 + 8 = 10 layers [binding: j=2; j=2: -85.2; j>=3: -92.3]   U_B = 17 layers [binding: j=1]
+    lambda = 64: P_B = 2 + 12 = 14 layers [binding: j=2; j=2: -133.3; j>=3: -164.6]   U_B = 25 layers [binding: j=1]
+    lambda = 128: P_B = 2 + 23 = 25 layers [binding: j=2; j=2: -265.5; j>=3: -363.3]   U_B = 47 layers [binding: j=1]

@@ -35,7 +35,8 @@ All arithmetic is float log2 through lgamma, as in the manuscript's bound.py.
 With B = 2 and paper=True the script uses the manuscript's bounds only and
 reproduces its counts (61, 83, 147 at M = 4096).
 
-Run: python3 -I 05-block-shuffle-bound.py > 05-block-shuffle-bound.out
+Run: python3 -I 05-block-shuffle-bound.py > 05-block-shuffle-bound.out            (M = 4096)
+     python3 -I 05-block-shuffle-bound.py more > 05-block-shuffle-bound-more.out  (which bounds matter; other M)
 """
 
 import math
@@ -346,8 +347,7 @@ def ablation(M, B, lam):
     print(f"Which bounds matter, M = {M}, B = {B}, lambda = {lam} (schedule P_B, layers after the pass; "
           "the pair term alone needs " + str(pair_floor(M, B, lam)) + "):")
     D = len(radix_pass(M, B))
-    for use in (("F",), ("C",), ("F", "C"), ("F", "C", "S"), ("F", "C", "Q"), ("F", "C", "A"),
-                ("F", "C", "S", "Q", "A")):
+    for use in (("F", "C"), ("F", "C", "S"), ("F", "C", "S", "A"), ("F", "C", "S", "Q")):
         inst = Instance(M, B, use=use)
         Rp, parts = least(lambda r: inst.chi2_P(r, D), lam)
         print(f"  {'+'.join(use):<8} R' = {Rp}; binding {max(parts, key=parts.get) if parts else '-'}")
@@ -355,14 +355,18 @@ def ablation(M, B, lam):
 
 
 def main():
-    print("Least layers with E TV <= 2^-lambda for block layers of size B (05-block-shuffle.md, Theorem B).")
+    part = sys.argv[1] if len(sys.argv) > 1 else "main"
+    print("Least layers with E TV <= 2^-lambda for block layers of size B (05-block-shuffle.md, Theorem B2).")
     print("chi2 = E_tau M! ||P_tau - U||^2; TV <= sqrt(chi2)/2. Float log2 arithmetic.")
     print()
-    report(4096, (2, 4, 8, 16, 32, 64), (40, 64, 128))
-    ablation(4096, 4, 40)
-    ablation(4096, 16, 40)
-    report(1024, (2, 4, 8, 16, 32), (40, 64, 128))
-    report(16384, (4, 16, 128), (40, 64), paper_check=False)
+    if part == "main":
+        report(4096, (2, 4, 8, 16, 32, 64), (40, 64, 128))
+    elif part == "more":
+        ablation(4096, 4, 40)
+        report(1024, (2, 4, 8, 16, 32), (40, 64, 128))
+        report(16384, (16,), (40, 64), paper_check=False)
+    else:
+        raise SystemExit("usage: 05-block-shuffle-bound.py [main|more]")
 
 
 if __name__ == "__main__":

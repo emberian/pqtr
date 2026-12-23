@@ -115,10 +115,9 @@ vector, so their factors are 1/f_λ:
 | factor per layer | 1 | 1/7 | 1/20 | 1/28 | 1/14 |
 
 and Theorem B1 below gives E χ² = 7^{2−R} + 20^{2−R} + 28^{2−R} + 14^{2−R} after R layers on uniform public
-partitions: 69, 4, 0.264, … . Enumerating all 35 partitions and all 576² pairs of block permutations gives 69 and
-4 [RAN `05-block-shuffle-exact.out`, part 2]. Two layers of switches on the same eight positions give 281. The
-block layer is not sixteen times better because it uses more coins; it is better because the group it averages
-over is transitive on a larger set.
+partitions: 69, 4, 0.3, … . Enumerating every sequence of partitions and every choice of block permutations
+gives 69 and 4 [RAN `05-block-shuffle-exact.out`, part 2]. Two layers of switches on the same eight positions
+give 281.
 
 ### 2.2 Setting and the identity
 
@@ -327,7 +326,8 @@ In both cases E_τ TV_τ ≤ ½·√(E_τ χ²_τ), for inputs chosen as any fun
 *Proof.* Theorem B1 with Lemma B1; Lemmas B2 and B8 for j ≤ 2; Lemma B9 for the pass on j ≥ 3, which gives
 b_λ ≤ c_B(λ) because one of its layers has blocks of B; Lemmas B3 to B7 group by group. ∎
 
-**Corollary (computed).** [RAN `05-block-shuffle-bound.out`] Least number of layers for which Theorem B2 gives
+**Corollary (computed).** [RAN `05-block-shuffle-bound.out` for M = 4,096; `05-block-shuffle-bound-more.out`
+for M = 1,024 and for the count without each bound] Least number of layers for which Theorem B2 gives
 E_τ TV_τ ≤ 2^−κ.
 
 | M | B | pass digits | P_B at κ = 40 / 64 / 128 | binds at κ = 40 | U_B at 40 / 64 / 128 | entropy floor |
@@ -587,11 +587,13 @@ and seals and signed roots in preprocessing, as in the paper's table.
 
 In order, cheapest decisive step first.
 
-1. **Build the block step at B = 4 in the build and measure.** `schedule.rs`: a radix pass and uniform
-   partitions into blocks from the same seed expansion. `prep.rs`: the affine sampler and inner-product
-   products (the product routine takes a sum of local products in place of one). `online.rs`: a layer opens
-   three vectors per block and combines with a 4 × 4 shared matrix. Expected from the model: 96 steps, about
-   22 MB. This decides the cost claims, exercises every new piece except a deep sampler, and is days of work.
+1. **Build the block step at B = 4 in the build and measure.** `schedule.rs`: beside `Schedule::proved` and
+   `matchings`, a schedule of partitions into blocks from the same seed expansion, with the layer of digit k
+   where `butterfly` gives the layer of bit k. `prep.rs`: the affine sampler, matrix shares in the stock, and
+   inner-product products (a product becomes a sum of local products before the one opening). `online.rs`: a
+   layer opens three vectors per block and combines them with a 4 × 4 shared matrix. I read these files'
+   outlines only. Expected from the model: 96 steps, about 22 MB. This decides the cost claims, exercises
+   every new piece except a deep sampler, and is days of work.
 2. **Extend the exact-view test** of the build (a bijection of the honest randomness under which the joint view
    is identical for every vector of control bits, at four items) to one block of four with all 24 permutations.
    It is the same test on the same number of items.
