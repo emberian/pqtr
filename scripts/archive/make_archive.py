@@ -273,6 +273,19 @@ class Archive:
             else:
                 self.find("Evidence that cannot be found", f"{path} (listed in papers.json)")
 
+    def lean(self):
+        """The Lean files papers.json lists for the paper. They are named one by one because they may lie
+        outside the part of their repository that is otherwise read."""
+        for spec, why in self.p.get("lean", {}).items():
+            key, _, f = spec.partition(":")
+            r = self.trees[key]
+            if spec in self.ev["lean_missing"]:
+                self.find("Evidence that cannot be found", f"{f} (listed under lean in papers.json)")
+                continue
+            if r.worktree and r.git("status", "--porcelain", "--", f).strip():
+                self.find("Files not committed as archived", f"{key}: {f}")
+            self.add(key, f, why, named=True)
+
     def theory_path(self, key, f):
         return f.removeprefix(WORKSHOP + "isabelle/") if key == "workshop" else f.removeprefix("proofs/atomic-commit/")
 
@@ -357,7 +370,7 @@ class Archive:
                 self.theorems.append((t, here[0], self.theories[here[0]]))
             elif v["facts"]:
                 self.find("Theorems the paper names that are in no archived session", f"{t} ({v['file']} l. {v['line']}): only in {v['facts'][0][1]}")
-            elif not v["code"]:
+            elif not v["code"] and not v["lean"]:
                 self.find("Theorems the paper names that do not exist", f"{t} ({v['file']} l. {v['line']})")
 
     # ---- reproduction
@@ -464,7 +477,7 @@ class Archive:
             return "nowhere"
         self.numtable = []
         for name, tex in self.tex:
-            body = re.sub(r"\\(?:label|ref|eqref|cite\w*|input|isa|texttt)\{[^}]*\}|p\{[^}]*\}", " ", uncommented(tex))
+            body = re.sub(r"\\(?:label|ref|eqref|cite\w*|input|isa|lean|texttt)\{[^}]*\}|p\{[^}]*\}", " ", uncommented(tex))
             body = body.replace("{,}", ",").replace("\\kB", " kB").replace("\\MB", " MB").replace("\\GB", " GB").replace("\\B", " B")
             body = re.sub(r"\\[,;!]|~|\{\}", " ", body)
             for n, line in enumerate(body.splitlines(), 1):
@@ -613,6 +626,7 @@ class Archive:
         self.isabelle()
         self.code()
         self.evidence()
+        self.lean()
         self.names()
         self.reproduce(go)
         self.numbers()

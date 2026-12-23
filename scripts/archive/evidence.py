@@ -7,9 +7,10 @@ The notes are NOTES.md and OUTLINE-NOTES.md: of each, the file nearest to the pa
 which is the one papers.json names unless --source gives another (a rewrite beside the old text). Every
 path, file name, report name, commit, theorem and test named in them is looked up in the repositories
 (at the pinned commits, or in the working trees). A table row of the notes is a claim and its evidence.
-The paper's own source is checked too: each theorem name set in typewriter must be a fact of the theories.
+The paper's own source is checked too: each theorem name set in typewriter must be a fact of the theories,
+an identifier of the code, or a declaration of one of the Lean files papers.json lists for the paper under "lean".
 """
-import argparse, fnmatch, json, os, re
+import argparse, fnmatch, json, os, re, subprocess
 from collections import defaultdict
 from common import config, notes_of, papers, repos, source_of, tex_sources, uncommented
 
@@ -22,8 +23,11 @@ FACT = re.compile(r"^\s*(?:lemma|theorem|corollary|proposition|definition|abbrev
                   r"record|datatype|inductive|inductive_set|type_synonym|interpretation|global_interpretation|sublocale|"
                   r"partial_function)\b(?:\s*\([^)]*\))?\s+([A-Za-z][\w']*)", re.M)
 NAMED = re.compile(r"(?:\band|\bshows|\bassumes|\bnotes|\bfixes|\blemma|\bobtains|^)\s+([A-Za-z][\w']*)\s*(?:\[[^\]]*\])?\s*:", re.M)
-RUST = re.compile(r"\b(?:fn|struct|enum|trait|const|static|type|mod)\s+([A-Za-z_]\w*)")
+RUST = re.compile(r"\b(?:fn|struct|enum|trait|const(?!\s+fn\b)|static(?:\s+mut)?|type|mod)\s+([A-Za-z_]\w*)")
 PYDEF = re.compile(r"^\s*(?:def|class)\s+(\w+)|^([A-Z_][A-Z0-9_]+)\s*=", re.M)
+DATATYPE = re.compile(r"^\s*datatype\b.*?(?=\n\s*\n|\n[a-z]|\Z)", re.M | re.S)
+LEAN = re.compile(r"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|unsafe|partial)\s+)*"
+                  r"(?:theorem|lemma|def|abbrev|structure|inductive|class|opaque)\s+([A-Za-z_][\w'.]*)", re.M)
 
 
 class Evidence:
@@ -44,6 +48,9 @@ class Evidence:
                     t = r.text(f)
                     for m in list(FACT.finditer(t)) + list(NAMED.finditer(t)):
                         self.facts[m.group(1)].add((r.key, f))
+                    for d in DATATYPE.finditer(t):        # the constructors of a datatype are names of the theory too
+                        for c in re.findall(r"[=|]\s*([A-Z][\w']*)", re.sub(r'"[^"]*"', " ", d.group(0))):
+                            self.facts[c].add((r.key, f))
                     self.facts[f.rsplit("/", 1)[1][:-4]].add((r.key, f))
                 elif f.endswith("ROOT"):
                     for m in re.finditer(r"^session\s+(\w+)", r.text(f), re.M):
@@ -54,6 +61,19 @@ class Evidence:
                 elif f.endswith(".py"):
                     for m in PYDEF.finditer(r.text(f)):
                         self.idents[m.group(1) or m.group(2)].add((r.key, f))
+        # Lean files are named one by one in papers.json, as "repository:path" from the repository's top
+        # (they may lie outside the part of a repository that is otherwise read).
+        self.lean, self.lean_missing = defaultdict(set), []
+        for spec in self.p.get("lean", {}):
+            key, _, f = spec.partition(":")
+            try:
+                t = trees[key].text(f)
+            except (OSError, subprocess.CalledProcessError):
+                self.lean_missing.append(spec)
+                continue
+            for m in LEAN.finditer(t):
+                for name in {m.group(1), m.group(1).rsplit(".", 1)[-1]}:
+                    self.lean[name].add((key, f))
 
     def path(self, tok):
         """-> ('ok', [(repo, file)]) | ('dir', ...) | ('ambiguous', ...) | ('missing', [])"""
@@ -129,6 +149,8 @@ class Evidence:
                 return {"ref": tok, "kind": "theory", "state": "ok", "at": [list(x) for x in sorted(self.facts[ident])]}
             if ident in self.idents:
                 return {"ref": tok, "kind": "code", "state": "ok", "at": [list(x) for x in sorted(self.idents[ident])][:4]}
+            if ident in self.lean:
+                return {"ref": tok, "kind": "lean", "state": "ok", "at": [list(x) for x in sorted(self.lean[ident])]}
             if ident.count("_") >= 2:
                 return {"ref": tok, "kind": "name", "state": "missing", "at": []}
         return None
@@ -194,20 +216,21 @@ class Evidence:
             if not f.endswith(".tex"):
                 continue
             tex = uncommented(r.text(f)).replace("\\allowbreak{}", "").replace("\\allowbreak", "")
-            for m in re.finditer(r"\\(?:isa|texttt|code|thmname)\{((?:[^{}]|\\_)+)\}", tex):
+            for m in re.finditer(r"\\(?:isa|lean|texttt|code|thmname)\{((?:[^{}]|\\_)+)\}", tex):
                 t = m.group(1).replace("\\_", "_").replace("{}", "").replace("\\-", "").strip()
                 if re.match(r"^[A-Za-z][\w']*_[\w']*$", t):
                     found.setdefault(t, (os.path.relpath(f, self.src), tex[:m.start()].count("\n") + 1))
         # a name that ends in an underscore stands for the facts that begin with it
         facts = lambda t: self.facts.get(t, []) if not t.endswith("_") else {x for k, v in self.facts.items() if k.startswith(t) for x in v}
-        return {t: {"file": f, "line": l, "facts": sorted(map(list, facts(t))), "code": sorted(map(list, self.idents.get(t, [])))[:3]}
+        return {t: {"file": f, "line": l, "facts": sorted(map(list, facts(t))), "code": sorted(map(list, self.idents.get(t, [])))[:3],
+                    "lean": sorted(map(list, self.lean.get(t, [])))}
                 for t, (f, l) in found.items()}
 
     def run(self):
         files, refs, claims = self.notes()
         return {"paper": self.name, "source": [self.key, self.src], "notes": files, "commits": {k: r.commit for k, r in self.trees.items()},
                 "from_working_tree": [k for k, r in self.trees.items() if r.worktree],
-                "refs": refs, "claims": claims, "paper_names": self.paper_names()}
+                "refs": refs, "claims": claims, "paper_names": self.paper_names(), "lean_missing": self.lean_missing}
 
 
 def pins(items):
@@ -234,8 +257,11 @@ def main():
         print(f"\n{state} ({len(rows)}; * = in a superseded section)")
         for (kind, ref), lines in rows.items():
             print(f"  {kind:7} {ref}  {', '.join(lines)}")
+    if r["lean_missing"]:
+        print("\nLean files listed in papers.json that cannot be read:", ", ".join(r["lean_missing"]))
     print("\nnames in the paper that are neither a fact nor code:",
-          ", ".join(f"{t} ({v['file']} l. {v['line']})" for t, v in r["paper_names"].items() if not v["facts"] and not v["code"]) or "none")
+          ", ".join(f"{t} ({v['file']} l. {v['line']})" for t, v in r["paper_names"].items()
+                    if not v["facts"] and not v["code"] and not v["lean"]) or "none")
 
 
 if __name__ == "__main__":
