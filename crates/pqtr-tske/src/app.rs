@@ -152,29 +152,42 @@ pub fn open_cert(
         let Ok(opened) = keys.open(bind, layer, &seeds, &mut cache) else {
             continue;
         };
-        let mut wrong = false;
-        for mut s in decode_vote_shares(&opened.payload).unwrap_or_default() {
+        let (mut wrong, mut bad) = (false, None);
+        let carried = decode_vote_shares(&opened.payload).unwrap_or_default();
+        for (i, mut s) in carried.into_iter().enumerate() {
             let Some(p) = pools.iter().position(|p| p.setup.id == s.pool) else {
                 continue;
             };
             let slot = s.slot as usize;
             match pools[p].setup.slots.get(slot) {
                 Some(named) if !realises(block, named) => wrong = true,
-                Some(_)
-                    if verify_share(&pools[p], slot, seat, &s.share, &s.salt, &s.path).is_ok() =>
-                {
-                    let share = std::mem::take(&mut s.share);
-                    shares.entry((p, slot)).or_default().insert(seat, share);
-                }
-                _ => {}
+                Some(_) => match verify_share(&pools[p], slot, seat, &s.share, &s.salt, &s.path) {
+                    Ok(()) => {
+                        let share = std::mem::take(&mut s.share);
+                        shares.entry((p, slot)).or_default().insert(seat, share);
+                    }
+                    Err(ReleaseError::Share) => {
+                        bad.get_or_insert(i);
+                    }
+                    Err(_) => {}
+                },
+                None => {}
             }
         }
-        // One piece of evidence per vote, however many foreign shares.
+        // One piece of evidence per vote and kind, however many shares.
         if wrong {
             out.evidence.push(Evidence::WrongLayer {
                 vote: (*vote).clone(),
                 block: block.clone(),
                 key: opened.key,
+            });
+        }
+        if let Some(share) = bad {
+            out.evidence.push(Evidence::BadLayer {
+                vote: (*vote).clone(),
+                block: block.clone(),
+                key: opened.key,
+                share,
             });
         }
     }
@@ -212,8 +225,18 @@ pub struct Releaser {
     /// Slots of decided heights that their block realises, by pool and
     /// slot index, oldest first: released in the next RATIFYs.
     due: Vec<(Hash, usize)>,
-    /// Valid shares read off the record for slots not open yet.
+    /// Valid shares read off the record for slots not open yet. They stay
+    /// until the slot opens: a validator that receives a pool late releases
+    /// its share in its next RATIFY, whatever the height, so the shares of
+    /// one slot can go on record any distance apart. At most one share per
+    /// seat and slot of the pools held.
     read: BTreeMap<(Hash, usize), BTreeMap<Seat, Vec<u32>>>,
+    /// Recorded RATIFYs that carry a share and state another digest than this
+    /// node's chain at their height, by height and seat, while the record of
+    /// that height's certificate may still grow: `OtherChain` needs the
+    /// certificate, and the RATIFYs that make it can go on record after this
+    /// one.
+    other_chain: BTreeMap<(u64, u32), Ratify>,
     /// The validator also takes part in sessions whose messages its RATIFYs
     /// authenticate (`pqtr_core::auth`, as generation does: `sim::OnChain`).
     /// Then [App::ratify] holds the RATIFY back, and whoever closes the
@@ -236,6 +259,7 @@ impl Releaser {
             accused: BTreeSet::new(),
             due: vec![],
             read: BTreeMap::new(),
+            other_chain: BTreeMap::new(),
             sessions: false,
         }
     }
@@ -374,16 +398,9 @@ impl Releaser {
                 Err(_) => continue,
             }
             if chain.digest(r.height) != Some(r.digest) {
-                let roster = chain.config().roster(r.height);
-                let cert = chain.certificate(r.height).filter(|c| {
-                    roster.is_some_and(|ro| c.power(ro.powers()) >= ro.powers().quorum())
-                });
-                if let Some(cert) = cert {
-                    self.accuse(Evidence::OtherChain {
-                        ratify: r.clone(),
-                        cert,
-                    });
-                }
+                // Judged in `settle_other_chains`, now or when the height's
+                // certificate is on record.
+                self.other_chain.insert((r.height, r.seat), r.clone());
                 return;
             }
             let Some(d) = chain.at(slot.round) else {
@@ -417,6 +434,28 @@ impl Releaser {
 }
 
 impl Releaser {
+    /// `OtherChain` for every held RATIFY whose height's certificate is on
+    /// record at quorum. A RATIFY of height h goes on record in blocks h + 1
+    /// to h + `late` and no later, so a RATIFY still without a certificate
+    /// once block h + `late` is decided will never have one, and is dropped.
+    fn settle_other_chains(&mut self, chain: &Chain) {
+        let (height, late) = (chain.height(), chain.config().late);
+        let held = std::mem::take(&mut self.other_chain);
+        for ((h, seat), ratify) in held {
+            let roster = chain.config().roster(h);
+            let cert = chain
+                .certificate(h)
+                .filter(|c| roster.is_some_and(|ro| c.power(ro.powers()) >= ro.powers().quorum()));
+            match cert {
+                Some(cert) => self.accuse(Evidence::OtherChain { ratify, cert }),
+                None if h + late > height => {
+                    self.other_chain.insert((h, seat), ratify);
+                }
+                None => {}
+            }
+        }
+    }
+
     /// Slots of the heights still in the record's window that their block
     /// realises and that are not open: the precommits that decided each go
     /// on record as well, and may carry the layers this validator's own
@@ -574,17 +613,7 @@ impl App for Releaser {
             self.read_ratify(chain, r);
         }
         self.open_recorded(chain);
-        // Shares of slots whose RATIFYs can no longer go on record.
-        let late = cfg.late;
-        let pools = &self.pools;
-        self.read.retain(|(pool, i), _| {
-            let round = pools
-                .iter()
-                .find(|p| p.setup.id == *pool)
-                .and_then(|p| p.setup.slots.get(*i))
-                .map(|s| s.round);
-            round.is_some_and(|r| r + late >= height)
-        });
+        self.settle_other_chains(chain);
     }
 
     /// The due shares ([Releaser::extension]), or nothing yet while the

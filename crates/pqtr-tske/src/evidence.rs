@@ -35,6 +35,15 @@ pub enum Evidence {
         block: Arc<Block>,
         key: [u8; 32],
     },
+    /// A precommit whose layer holds, as its share `share`, a share that is
+    /// not the one its seat committed at generation. The sealing key opens
+    /// the layer for anyone.
+    BadLayer {
+        vote: Vote,
+        block: Arc<Block>,
+        key: [u8; 32],
+        share: usize,
+    },
     /// A RATIFY that carries a share and states another chain than a quorum
     /// certificate of its height: whatever block it names, it was not
     /// decided.
@@ -70,6 +79,34 @@ pub(crate) fn share_of<'a>(
     Some((s, pool, index, slot))
 }
 
+/// Share `share` of the layer of a precommit of chain `chain_id` for
+/// `block`, opened with `key`, with its pool and the index and identity of
+/// its slot.
+fn layer_share<'a>(
+    pools: &'a [Arc<PoolPublic>],
+    (chain_id, n): (u64, usize),
+    vote: &Vote,
+    block: &Block,
+    key: &[u8; 32],
+    share: usize,
+) -> Option<(VoteShare, &'a Arc<PoolPublic>, usize, Slot)> {
+    let layer = Layer::decode(&vote.ext.data, n)?;
+    let bind = Binding {
+        chain_id,
+        height: vote.height,
+        round: vote.round,
+        seat: Seat::try_from(vote.seat).ok()?,
+        block: block.id(),
+    };
+    let s = decode_vote_shares(&open_inner(&bind, &layer, key).ok()?)?
+        .into_iter()
+        .nth(share)?;
+    let pool = pools.iter().find(|p| p.setup.id == s.pool)?;
+    let index = s.slot as usize;
+    let slot = *pool.setup.slots.get(index)?;
+    Some((s, pool, index, slot))
+}
+
 /// The RATIFY is its seat's, of this instance and of the epoch of its height.
 fn sound(cfg: &Config, r: &Ratify) -> bool {
     cfg.epoch(r.height).is_some_and(|(epoch, _, roster)| {
@@ -92,6 +129,8 @@ impl Evidence {
             Self::NotRealised { ratify, share, .. } => of(2, ratify, *share),
             Self::EarlyRelease { ratify, share } => of(3, ratify, *share),
             Self::BadRelease { ratify, share } => of(4, ratify, *share),
+            // One piece per seat, block and round, however many bad shares.
+            Self::BadLayer { vote, block, .. } => (vote.seat, 5, block.id(), vote.round),
         }
     }
 
@@ -137,6 +176,29 @@ impl Evidence {
                     .filter_map(slots)
                     .any(|slot| !realises(block, &slot));
                 (foreign && vote.verify(roster)).then_some(vote.seat)
+            }
+            Self::BadLayer {
+                vote,
+                block,
+                key,
+                share,
+            } => {
+                let h = block.header();
+                let (_, _, roster) = cfg.epoch(vote.height)?;
+                let fits = vote.kind == Kind::Precommit
+                    && vote.instance == cfg.instance
+                    && h.instance == cfg.instance
+                    && vote.value == Some(block.id())
+                    && h.height == vote.height;
+                if !fits {
+                    return None;
+                }
+                let n = roster.powers().n();
+                let (s, pool, index, _) =
+                    layer_share(pools, (chain_id, n), vote, block, key, *share)?;
+                let seat = Seat::try_from(vote.seat).ok()?;
+                let committed = verify_share(pool, index, seat, &s.share, &s.salt, &s.path);
+                (committed == Err(ReleaseError::Share) && vote.verify(roster)).then_some(vote.seat)
             }
             Self::OtherChain { ratify, cert } => {
                 let carries = decode_vote_shares(&ratify.ext.data).is_some_and(|shares| {

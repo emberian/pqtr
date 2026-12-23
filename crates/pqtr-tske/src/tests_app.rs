@@ -1236,6 +1236,107 @@ fn a_validator_takes_only_its_chains_pools_and_settles_late_ones() {
     }
 }
 
+/// Shares of one slot can go on record far apart in height: a validator that
+/// receives a pool after the slot's height was decided releases its share in
+/// its next RATIFY, whenever that is. Seats 0, 1, 5 and 6 take the late pool
+/// once height 1 is decided and release at once; seats 2, 3 and 4 take it
+/// after height 8, more than `late` heights later. The first four keep the
+/// four early shares (one short of 2f + 1) until the late ones arrive, and
+/// open the slot.
+#[test]
+fn shares_recorded_far_apart_in_height_still_open_the_slot() {
+    let mut st = stage_with("far-apart", &[], None, |_| 5);
+    let late = pool_for(&st.world, "far-apart-pool", (CHAIN, 1, 1), 1..2, &[5]);
+    let slot = late.pool.setup.slots[0];
+    let mut books: BTreeMap<Seat, ShareBook> =
+        late.books.into_iter().map(|b| (b.seat, b)).collect();
+    let give = |st: &mut Stage, books: &mut BTreeMap<Seat, ShareBook>, seats: &[Seat]| {
+        for &s in seats {
+            let node = st.sim_mut().nodes[s as usize].as_mut().unwrap();
+            let chain = node.chain().clone();
+            let book = books.remove(&s).unwrap();
+            node.app.add_pool(&chain, late.pool.clone(), book).unwrap();
+        }
+    };
+    st.play("start");
+    st.settle(1, 11);
+    give(&mut st, &mut books, &[0, 1, 5, 6]);
+    st.settle(8, 12);
+    let late_cfg = st.sim().cfg.late;
+    assert!(st.node(0).chain().height() > 1 + late_cfg);
+    for s in [0, 1, 5, 6] {
+        assert!(
+            st.node(s).app.key(&slot).is_none(),
+            "four shares do not open"
+        );
+    }
+    let first = st.node(0).chain().height();
+    give(&mut st, &mut books, &[2, 3, 4]);
+    st.settle(first + 3, 13);
+    let keys: Vec<PolyVec> = [0, 1, 5, 6]
+        .iter()
+        .map(|&s| *st.node(s).app.key(&slot).expect("the slot opens"))
+        .collect();
+    assert!(keys.windows(2).all(|w| w[0] == w[1]));
+    let pk = late.pool.public_key(0);
+    let ct = encrypt_with(&pk, b"late", b"", &[2; 32]);
+    assert_eq!(decrypt(&pk, &keys[0], &ct, b"").unwrap(), b"late");
+}
+
+/// A RATIFY that states another chain can go on record before the
+/// certificate of its height does. Corrupt seat 3 signs a RATIFY of height 1
+/// with another digest and its share of slot (1, any); block 2 records it
+/// with fewer than 2f + 1 honest RATIFYs of height 1, which block 3 records.
+/// Every honest node then holds `OtherChain` against seat 3.
+#[test]
+fn a_ratify_of_another_chain_recorded_before_the_certificate_is_evidence() {
+    let mut st = stage("other-chain-early", &[3]);
+    let honest: Vec<usize> = vec![0, 1, 2, 4, 5, 6];
+    st.play("start");
+    let not_ratify = |_: usize, m: &Msg| !matches!(m, Msg::Ratify(_));
+    st.sim_mut().deliver_where(&honest, not_ratify);
+    assert!(st.honest().all(|n| n.chain().height() == 1));
+    let any = st.slot(1, ANY);
+    let share = st.loot[&3].vote_share(any).unwrap();
+    st.ratify(3, 1, [0xee; 32], encode_vote_shares(&[share]).unwrap());
+    let from3 = |from: usize, m: &Msg| from == 3 && matches!(m, Msg::Ratify(_));
+    st.sim_mut().deliver_where(&honest, from3);
+    st.play("height 2\ntimeout commit 0 1 2 4 5 6");
+    st.sim_mut().deliver_where(&honest, not_ratify);
+    assert!(st.honest().all(|n| n.chain().height() == 2));
+    let record = st.node(0).chain().at(2).unwrap().block.record().clone();
+    assert!(
+        record
+            .ratifies
+            .iter()
+            .any(|r| r.seat == 3 && r.digest == [0xee; 32])
+    );
+    assert!(record.ratifies.iter().filter(|r| r.height == 1).count() < 5);
+    let cfg = st.sim().cfg.clone();
+    let powers = cfg.roster(1).unwrap().powers().clone();
+    let quorum = |n: &Node<Releaser>| {
+        n.chain()
+            .certificate(1)
+            .is_some_and(|c| c.power(&powers) >= powers.quorum())
+    };
+    assert!(st.honest().all(|n| !quorum(n)));
+    st.flood();
+    st.settle(3, 21);
+    let pools = [st.pool.clone()];
+    for node in st.honest() {
+        assert!(quorum(node));
+        let named: Vec<Seat> = node
+            .app
+            .evidence
+            .iter()
+            .filter(|e| matches!(e, Evidence::OtherChain { .. }))
+            .filter_map(|e| e.verify(CHAIN, &cfg, &pools))
+            .collect();
+        assert_eq!(named, vec![3]);
+    }
+    st.assert_evidence_names_only(&[3]);
+}
+
 /// Random schedules: the driver delivers, delays and fires timers at random
 /// while two corrupt seats propose, vote for anything and equivocate. Then
 /// the network becomes synchronous. In every run the honest nodes agree,
@@ -1744,6 +1845,62 @@ timeout prevote 6",
     for node in st.honest() {
         assert!(node.app.fast_keys.keys().all(|s| s.round != 1));
     }
+    // The bad share is evidence against seat 4: its own key opens its layer.
+    let cfg = st.sim().cfg.clone();
+    let pools = [st.pool.clone()];
+    for node in st.honest() {
+        let named: Vec<Seat> = node
+            .app
+            .evidence
+            .iter()
+            .filter(|e| matches!(e, Evidence::BadLayer { .. }))
+            .filter_map(|e| e.verify(CHAIN, &cfg, &pools))
+            .collect();
+        assert_eq!(named, vec![4]);
+    }
+    // Not against an honest seat: seat 0's layer opened with its own key, and
+    // seat 4's evidence with its vote's signature broken, convict nobody.
+    let piece = st.node(0).app.evidence.iter().find_map(|e| match e {
+        Evidence::BadLayer {
+            vote,
+            block,
+            key,
+            share,
+        } => Some((vote.clone(), block.clone(), *key, *share)),
+        _ => None,
+    });
+    let (vote4, block, _, share) = piece.unwrap();
+    let seeds = st.keys().seeds(1, 0, layers.iter().map(|(s, l)| (*s, l)));
+    let vote0 = d.commit.votes.iter().find(|v| v.seat == 0).unwrap().clone();
+    let layer0 = Layer::decode(&vote0.ext.data, 7).unwrap();
+    let bind0 = Stage::binding(&vote0).unwrap();
+    let key0 = st
+        .keys()
+        .open(&bind0, &layer0, &seeds, &mut LagrangeCache::new())
+        .unwrap()
+        .key;
+    let honest = Evidence::BadLayer {
+        vote: vote0,
+        block: block.clone(),
+        key: key0,
+        share: 0,
+    };
+    assert_eq!(honest.verify(CHAIN, &cfg, &pools), None);
+    let mut forged = vote4.clone();
+    let mut sig = forged.sig.to_vec();
+    sig[0] ^= 1;
+    forged.sig = sig.into();
+    let key4 = st.node(0).app.evidence.iter().find_map(|e| match e {
+        Evidence::BadLayer { key, .. } => Some(*key),
+        _ => None,
+    });
+    let broken = Evidence::BadLayer {
+        vote: forged,
+        block,
+        key: key4.unwrap(),
+        share,
+    };
+    assert_eq!(broken.verify(CHAIN, &cfg, &pools), None);
     let released = st.released(won);
     assert_eq!(released.len(), 5);
     let key = combine(&st.pool, won, &released).unwrap();

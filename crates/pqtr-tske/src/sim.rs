@@ -293,8 +293,10 @@ pub fn run_dkg_on(
                 if roots.get(&p.from) != Some(&None) {
                     continue;
                 }
+                // The transcript's seed salts nothing for broadcasts (`dkg::seal`); its tag is
+                // its own, apart from the round keys' seed commitments (`roundkey`).
                 let seed = keccak(&[
-                    b"pqtr/tske/v1/round-seed",
+                    b"pqtr/tske/v1/board-transcript-seed",
                     &setup.id,
                     &p.from.to_le_bytes(),
                     &round.to_le_bytes(),
