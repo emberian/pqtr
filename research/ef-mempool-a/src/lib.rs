@@ -4,7 +4,7 @@
 //! timeliness committee, the `etx_seen` bitfield, a release committee and
 //! a circuit breaker. See REPORT.md beside this crate.
 //!
-//! Five ways to bind a ciphertext to a fork are built:
+//! Six ways to bind a ciphertext to a fork are built:
 //! * [slot]: keys per (slot of the ticket block, ticket index), committed
 //!   ahead; a member releases the cover of the seen tickets.
 //! * [ticketbound]: keys per ticket, fetched from each member when the
@@ -18,9 +18,15 @@
 //!   member's key for a block is the symbol of a Reed–Solomon codeword of
 //!   the block hash at its position; two blocks of one slot share at most
 //!   k − 1 members' keys, so the twin stays closed without a rule.
+//! * [srpw_mempool]: Construction S lattice TIBE with sum-of-3-ternaries mask,
+//!   Reed–Solomon challenge code, Row (ii) directory-free validator
+//!   verification (32-byte per-validator epoch roots, 0 bytes and 0 consumed
+//!   pairs on empty slots, Merkle column openings only for silent members),
+//!   and prepaid-gas 1-keyset-per-slot `Void` dispute settlement.
 #![forbid(unsafe_code)]
 pub mod chain;
 pub mod private;
 pub mod shares;
 pub mod slot;
+pub mod srpw_mempool;
 pub mod ticketbound;

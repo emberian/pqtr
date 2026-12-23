@@ -16,6 +16,7 @@ impl Ring {
             24 => (16_760_833, 3_091_885),
             25 => (33_550_337, 8_433_925),
             26 => (67_104_769, 16_408_154),
+            27 => (134_176_769, 131_177_228),
             _ => unreachable!(),
         };
         let mut roots = [1; 2 * D];
@@ -122,7 +123,7 @@ mod tests {
     use super::*;
     #[test]
     fn negacyclic_products() {
-        for bits in 24..=26 {
+        for bits in 24..=27 {
             let ring = Ring::new(bits);
             let p = std::array::from_fn(|i| ring.q - 13 * i as i32 - 1);
             let r = std::array::from_fn(|i| i as i32 % 5 - 2);

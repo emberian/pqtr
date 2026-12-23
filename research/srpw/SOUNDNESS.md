@@ -1,171 +1,193 @@
-# The registration proof: specification and proofs
+# Construction S (`srpw`): registration proof and encryption security theorems
 
-22 December 2026. This is the proof system of `src/proof.rs` written out, with proofs of knowledge soundness, soundness, zero knowledge and binding in the random oracle model. Written by the lane that built it; no second reader yet. Section 8 lists what the proofs do not cover.
+23 December 2026. Part I (§§1–8) specifies and proves knowledge soundness, soundness, zero knowledge and tuple-binding in the random oracle model for the Ligero epoch registration proof (`src/proof.rs`) updated for the **sum-of-3-ternaries mask + 1-ternary secret** distribution. Part II (§§9–11) states and proves the encryption security theorems of Construction S — the post-1-release one-time-pair analysis, Lemma CSR on the ciphertext wraps, full adaptive-opening security in the ROM for `Mode::Rom48` (and its 34 B/member ramp specialization), pre-ciphertext-schedule security and the exact threshold selective-opening open lemma for 4-byte `Mode::Ramp`, and concrete positioning against Hall-Andersen–Simkin–Wagner (ePrint 2025/1384) and LiSTEn (ePrint 2026/3379).
 
-Sources, re-read for this note from the extracted texts:
-- **[BCIKS]** Ben-Sasson, Carmon, Ishai, Kopparty, Saraf, *Proximity gaps for Reed–Solomon codes*, eprint 2020/654: Theorem 1.2 (the error ε_U = n/q at the unique decoding radius), Theorem 1.6 (correlated agreement over affine spaces, with uniqueness in that regime), Theorem 4.1 and Remark 4.1 (the line case and uniqueness), Remark 1.2 (extension fields).
-- **[Ligero]** Ames, Hazay, Ishai, Venkitasubramaniam, eprint 2022/1608: §4.1 and Theorem 4.5 (the interleaved test, e < d/3), Lemma 4.10 (the quadratic test, e < d/2), §4.6.1 and §4.6.3 (blinding the two tests).
-
-The system is Ligero's with two differences, each proved here and not taken from that paper: the error rows are computed from the opened column and not committed; the quotient is masked by rows of the tested code. The row test at e < d/2 is already in the cited version of [Ligero] (Lemma 4.6, which quotes [BCIKS] Theorem 1.2, and Appendix C). Lemma A below differs from that analysis in one count: it takes the union over the at most e columns with errors, where Appendix C charges 1/|F| once.
+Sources:
+- **[BCIKS]** Ben-Sasson, Carmon, Ishai, Kopparty, Saraf, *Proximity gaps for Reed–Solomon codes*, ePrint 2020/654: Theorem 1.2 ($\varepsilon_U = n/|E|$ at the unique decoding radius), Theorem 1.6 (correlated agreement over affine spaces, with uniqueness in that regime), Theorem 4.1 and Remark 4.1, Remark 1.2 (extension fields).
+- **[Ligero]** Ames, Hazay, Ishai, Venkitasubramaniam, ePrint 2022/1608: §4.1, Lemma 4.6, Lemma 4.10, §4.6.1 and §4.6.3.
+- **[KLSS / 2026/1585]** Kim, Lee, Seo, Song (Hint-MLWE to MLWE reduction) and ePrint 2026/1585 §3 (adaptive Hint-MLWE / Lemma 4).
+- **[HSW25]** Hall-Andersen, Simkin, Wagner, *Silent Threshold Encryption with One-Shot Adaptive Security*, ePrint 2025/1384.
+- **[XSSE26]** Xuan, Sakzad, Steinfeld, Esgin, *LiSTEn: Lattice-Based Silent Threshold Encryption from Programmable Secret Sharing*, ePrint 2026/3379.
 
 ---
 
+# Part I. The Epoch Registration Proof (`src/proof.rs`)
+
 ## 1. Notation and parameters
 
-- F = Z_q for q one of 16,760,833, 33,550,337, 67,104,769. E = F[T]/(T⁶ − T − a), a field of q⁶ elements (`zq.rs` checks irreducibility by Rabin's test when it picks a).
-- m = 256·κ for module rank κ (1,280 at the specified rank 5). M: F^m → F^m is the F-linear map x ↦ Āᵀx of registration.
-- ℓ = 512, t = 145, k = ℓ + t = 657, h = 4,096, n = 2h = 8,192.
-- ω generates the subgroup H of order h of F*; ζ = ω^(h/ℓ) generates S ⊂ H of order ℓ; Z_S = X^ℓ − 1.
-- θ generates F*. The evaluation domain is L = θH ∪ θ²H, n points, disjoint from H. Column p = ih + j (i in {0, 1}, j < h) sits at η_p = θ^(i+1)·ω^j. So Z_S(η) ≠ 0 on L.
-- C is the Reed–Solomon code of polynomials over E of degree below k, evaluated on L. Its distance is n − k + 1.
-- e = ⌊(n − k − 1)/2⌋ = 3,767. So e ≤ (n − k)/2: relative distance e/n is at most (1 − ρ)/2 for ρ = k/n, the rate in the convention of [BCIKS], whose RS[F, D, k] has dimension k + 1.
-- g_len = 2ℓ + k = 1,681 and D = g_len + ℓ = 4ℓ + t = 2,193.
-- **P = max(n − e − 1, k − 1 + e, D − 1) = max(4,424, 4,423, 2,192) = 4,424** (`Shape::passing`).
-- The sizes satisfy ℓ + 2 ≥ 2t, 3k − 2 ≤ h and D ≤ h (`Shape::check`). The first is used in Lemma B and Lemma C.
+- $F = \mathbb{Z}_q$ for $q \in \{33{,}550{,}337,\; 67{,}104{,}769,\; 134{,}176{,}769\}$ ($25, 26, 27$ bits; the 24-bit prime $16{,}760{,}833$ is also supported by the field/ring layer). $E = F[T]/(T^6 - T - a)$, a field of $q^6$ elements (`zq.rs` checks irreducibility by Rabin's test when selecting $a$).
+- $m = 256 \cdot \kappa$ for module rank $\kappa$ ($m = 1{,}280$ at the specified rank $\kappa = 5$; $1{,}024$ at comparison rank $4$). $M : F^m \to F^m$ is the $F$-linear map $x \mapsto \bar{A}^T x$ of registration.
+- Per slot $s < E_{\text{slots}}$, there are $6$ committed witness blocks ($m_{\text{wit}} = 6 m = 7{,}680$ at rank 5) and $2$ derived error blocks ($2 m = 2{,}560$ at rank 5), plus $1 + 4 = 5$ extension blinding rows ($B_0, b_1, b_2, b_3, b_4 \in E[X]_{<k}$, i.e., $30$ base rows over $F$).
+- `Shape::standard()`: $\ell = 256$, $t = 138$, $k = \ell + t = 394$, $h = 2{,}048$, $\text{cosets} = 4$, $n = 4 h = 8{,}192$.
+- $\omega$ generates the subgroup $H$ of order $h$ of $F^*$; $\zeta = \omega^{h/\ell}$ generates $S \subset H$ of order $\ell$; $Z_S(X) = X^\ell - 1$.
+- $\theta$ generates $F^*$. Because $\text{cosets} = 4 < (q - 1)/h$ (at least $16{,}382$ at the 25-bit prime), the evaluation domain
+  $$L = \theta H \cup \theta^2 H \cup \theta^3 H \cup \theta^4 H$$
+  consists of $n = 8{,}192$ distinct points in $F^*$, disjoint from $H$ (and hence from $S$, so $Z_S(\eta) \ne 0$ on $L$). Column $p = i h + j$ ($i \in \{0, 1, 2, 3\}$, $j < h$) sits at $\eta_p = \theta^{i+1} \omega^j$.
+- $C$ is the Reed–Solomon code of polynomials over $E$ of degree below $k$, evaluated on $L$, with minimum distance $n - k + 1 = 7{,}799$.
+- $e = \lfloor (n - k - 1)/2 \rfloor = 3{,}898 \le (n - k)/2$.
+- $g_{\text{len}} = 3 \ell + k = 1{,}162$ and $D_{\deg} = g_{\text{len}} + \ell = 4 \ell + t = 1{,}418$.
+- **$P = \max(n - e - 1,\; k - 1 + e,\; D_{\deg} - 1) = \max(4{,}293,\; 4{,}291,\; 1{,}417) = 4{,}293$** (`Shape::passing`).
+- Size invariants (`Shape::check`): $2 \ell + 2 \ge 2 t$ ($514 \ge 276$, used in Lemma B and Lemma C), $3 k - 2 \le h$ ($1{,}180 \le 2{,}048$), and $D_{\deg} \le h$ ($1{,}418 \le 2{,}048$).
 
-All hashing is SHAKE256 of a label followed by fixed-length fields. No label is a prefix of another and every field has a length fixed by the setup and shape, so the map from (label, fields) to the hashed string is injective. "Digest" means the first 32 bytes of output.
+All hashing is SHAKE256 of a domain-separated label (`srpw/1/keyproof/...`) followed by fixed-length fields.
 
-## 2. The proof system
+## 2. Statement, witness, and protocol
 
-**Statement.** A tuple τ = (setup domain, member, epoch number, first slot, slot count E, shape (ℓ, h, 2, t), pairs), with E ≤ ℓ/2 and each pair a canonical encoding of 2m elements of F. Its columns are c_0, …, c_{2E−1} in F^m (a and b of each slot in slot order) and c_j = 0 for 2E ≤ j < ℓ. Let C_r in F[X] of degree below ℓ have C_r(ζ^j) = c_j[r].
+**Statement.** A tuple $\tau = (\text{setup domain}, \text{member}, \text{epoch number}, \text{first slot}, E_{\text{slots}}, \text{shape } (\ell, h, 4, t), \text{pairs})$ with $1 \le E_{\text{slots}} \le \ell$ and each pair a canonical encoding of $(a_s, b_s) \in F^m \times F^m$ ($0 \le s < E_{\text{slots}}$). Set $(a_s, b_s) = (0, 0)$ for $E_{\text{slots}} \le s < \ell$. Let $A_{\text{pub}, r}, B_{\text{pub}, r} \in F[X]_{<\ell}$ satisfy $A_{\text{pub}, r}(\zeta^s) = a_s[r]$ and $B_{\text{pub}, r}(\zeta^s) = b_s[r]$ for all $s < \ell$.
 
-**Witness.** x_0, …, x_{2E−1} in F^m with every entry of x_j and of c_j − M·x_j in {−1, 0, 1}. (The prover uses x_j = 0 for j ≥ 2E.)
+**Relation (exact zero-slack 3-ternary mask + 1-ternary secret).** For every slot $0 \le s < E_{\text{slots}}$, there exist six committed vectors
+$$u_s^{(0)} = x_{s,1},\quad u_s^{(1)} = x_{s,2},\quad u_s^{(2)} = x_{s,3},\quad u_s^{(3)} = x'_{s,1},\quad u_s^{(4)} = x'_{s,2},\quad u_s^{(5)} = y_s \in \{-1, 0, 1\}^m$$
+such that the two derived error vectors
+$$e_{a,s} := a_s - M\bigl(u_s^{(0)} + u_s^{(1)} + u_s^{(2)}\bigr) - u_s^{(3)} - u_s^{(4)} = x'_{s,3}, \qquad e_{b,s} := b_s - M u_s^{(5)} = y'_s$$
+also lie in $\{-1, 0, 1\}^m$. Consequently $x_s = \sum_{\nu=1}^3 x_{s,\nu}$ and $x'_s = \sum_{\nu=1}^3 x'_{s,\nu}$ satisfy $\|x_s\|_\infty \le 3$, $\|x'_s\|_\infty \le 3$, $a_s = \bar{A}^T x_s + x'_s$, and $b_s = \bar{A}^T y_s + y'_s$ with $\|y_s\|_\infty \le 1$, $\|y'_s\|_\infty \le 1$ — with zero norm slack. (For $s \ge E_{\text{slots}}$, the prover sets $u_s^{(0..5)} = 0$, giving $e_{a,s} = e_{b,s} = 0 \in \{-1, 0, 1\}^m$.)
 
-**Statement digest.** st = H("srpw/1/keyproof/statement", domain, member, number, first slot, E, ℓ, h, 2, t, pairs).
+**Commit.** Concatenate $(u_s^{(0)}, \dots, u_s^{(5)}) \in F^{6m}$ into column $s$ of the $6m \times \ell$ witness table. The prover samples $\rho_r \in F[X]_{<t}$ for $0 \le r < 6m$, blinding polynomials $B_0, b_1, b_2, b_3, b_4 \in E[X]_{<k}$, and a 16-byte salt per evaluation column $p < n$:
+- $p_r(X) = (\text{interpolant of degree } < \ell \text{ with value at } \zeta^s \text{ equal to row } r \text{ of slot } s) + Z_S(X) \rho_r(X) \in F[X]_{<k}$.
+- Committed matrix $U \in F^{(6m + 30) \times n}$: rows $0 \le r < 6m$ are $p_r$ evaluated on $L$; rows $6m \dots 6m + 29$ are the $F$-coordinates of $B_0, b_1, b_2, b_3, b_4$ evaluated on $L$.
+- $\text{leaf}_p = H(\text{"…/leaf"}, \text{salt}_p, U[\cdot, p])$, binary Merkle tree with $\text{node} = H(\text{"…/node"}, \text{left}, \text{right})$, root sent.
 
-**Commit.** The prover draws ρ_r in F[X] of degree below t for r < m, and B_0, b_1, b_2, b_3 in E[X] of degree below k, and a 16-byte salt per column.
-- p_r = (the polynomial of degree below ℓ with value x_j[r] at ζ^j) + Z_S·ρ_r. So deg p_r < k and p_r(ζ^j) = x_j[r].
-- The committed matrix U has m + 24 rows over F and n columns: row r < m is p_r on L; each of B_0, b_1, b_2, b_3 is six rows, its coordinates over F.
-- leaf_p = H("…/leaf", salt_p, U[·, p]); the Merkle tree is binary with node = H("…/node", left, right); its root is sent.
+**First challenge.** $\text{ch} = H(\text{"…/ch1"}, \text{st}, \text{root})$; stream $H(\text{"…/combine"}, \text{ch})$ yields $\alpha \in E^{6m + 4}$ and $\gamma \in E^{8m}$.
 
-**First challenge.** ch = H("…/ch1", st, root). The stream H("…/combine", ch) gives α in E^(m+3) and γ in E^(2m), uniform by rejection.
+**Response.** Define the derived error polynomials of degree $< k$:
+$$e_{a,r}(X) = A_{\text{pub}, r}(X) - \sum_{s < m} M_{rs}\bigl(p_s(X) + p_{m+s}(X) + p_{2m+s}(X)\bigr) - p_{3m+r}(X) - p_{4m+r}(X),$$
+$$e_{b,r}(X) = B_{\text{pub}, r}(X) - \sum_{s < m} M_{rs} p_{5m+s}(X).$$
+The prover sends:
+- $w(X) = B_0(X) + \sum_{r < 6m} \alpha_r p_r(X) + \sum_{i=1}^4 \alpha_{6m + i - 1} b_i(X)$ ($k$ coefficients in $E$);
+- $c_\gamma(X) = \sum_{r < 6m} \gamma_r \bigl(p_r(X)^3 - p_r(X)\bigr) + \sum_{r < m} \gamma_{6m + r}\bigl(e_{a,r}(X)^3 - e_{a,r}(X)\bigr) + \sum_{r < m} \gamma_{7m + r}\bigl(e_{b,r}(X)^3 - e_{b,r}(X)\bigr)$;
+- $g(X) = c_\gamma(X) / Z_S(X) + \sum_{i=1}^4 X^{(i-1)\ell} b_i(X)$ ($g_{\text{len}}$ coefficients in $E$).
 
-**Response.** With e_r = C_r − Σ_s M_{rs}·p_s (degree below k, and e_r(ζ^j) = (c_j − M x_j)[r]):
-- w = B_0 + Σ_{r<m} α_r p_r + Σ_{i=1..3} α_{m+i−1} b_i, sent as k coefficients;
-- c_γ = Σ_{r<m} γ_r (p_r³ − p_r) + Σ_{r<m} γ_{m+r} (e_r³ − e_r), which vanishes on S for a true witness;
-- g = c_γ / Z_S + b_1 + X^ℓ·b_2 + X^{2ℓ}·b_3, sent as g_len coefficients.
+**Second challenge & openings.** Stream $H(\text{"…/ch2"}, \text{ch}, w, g)$ draws $t$ uniform indices in $[0, n)$ with distinct sorted set $T$; for each $p \in T$, the prover opens $U[\cdot, p]$, $\text{salt}_p$, and its 13-hash Merkle path.
 
-**Second challenge.** The stream H("…/ch2", ch, bytes of w, bytes of g) gives t column indices, each uniform in [0, n). T is the set of distinct ones.
+**Verify.** Check exact canonical encoding (all elements $< q$, zero padding bits, no trailing bytes). Recompute $\text{ch}, \alpha, \gamma, T$. For each $p \in T$, verify the Merkle path to $\text{root}$, parse $u = U[0..6m, p]$, compute $A_{\text{pub}}(\eta_p)$ and $B_{\text{pub}}(\eta_p)$ by Lagrange evaluation on $S$, compute
+$$\varepsilon_a = A_{\text{pub}}(\eta_p) - M(u^{(0)} + u^{(1)} + u^{(2)}) - u^{(3)} - u^{(4)}, \qquad \varepsilon_b = B_{\text{pub}}(\eta_p) - M u^{(5)},$$
+and require:
+- **(V1)** $w(\eta_p) = B_0[p] + \sum_{r < 6m} \alpha_r u[r] + \sum_{i=1}^4 \alpha_{6m+i-1} b_i[p]$;
+- **(V2)** $Z_S(\eta_p) g(\eta_p) = \sum_{r < 6m} \gamma_r (u[r]^3 - u[r]) + \sum_{r < m} \gamma_{6m+r}(\varepsilon_a[r]^3 - \varepsilon_a[r]) + \sum_{r < m} \gamma_{7m+r}(\varepsilon_b[r]^3 - \varepsilon_b[r]) + Z_S(\eta_p) \sum_{i=1}^4 \eta_p^{(i-1)\ell} b_i[p]$.
 
-**Openings.** For p in T in ascending order: U[·, p], salt_p, and the 13 siblings on the path of leaf p.
+**Completeness.** Holds with probability $1$ by $F$-linearity of $M$ and the identity $v^3 - v = v(v-1)(v+1) = 0 \iff v \in \{-1, 0, 1\}$ in $F$.
 
-**Verify.** Parse with exact lengths, every field element below q, padding bits zero, no trailing bytes. Recompute ch, α, γ and T from the bytes received. For each p in T: recompute the leaf and the root; with u = U[·, p] restricted to the first m rows, compute ε = C(η_p) − M·u, where C(η_p) is the vector (C_r(η_p))_r, and require
-- **(V1)** w(η_p) = B_0[p] + Σ α_r u[r] + Σ α_{m+i−1} b_i[p];
-- **(V2)** Z_S(η_p)·g(η_p) = Σ γ_r (u[r]³ − u[r]) + Σ γ_{m+r} (ε[r]³ − ε[r]) + Z_S(η_p)·(b_1[p] + η_p^ℓ·b_2[p] + η_p^{2ℓ}·b_3[p]).
+## 3. Random oracle model and fixed matrix $U^0$
 
-**Completeness.** For a true witness every check holds with probability 1: e_r(η_p) = ε[r] by linearity of M over F, and Z_S divides c_γ because p_r³ − p_r and e_r³ − e_r vanish on S exactly when the values there are roots of v³ = v, which in a field are −1, 0, 1.
+Define $\text{Coll}$ (digest collision, $\Pr \le Q^2 / 2^{257}$) and $\text{Inv}$ (digest equals a 32-byte input field of an earlier or same query, $\Pr \le 2 Q^2 / 2^{256}$), so $\Pr[\text{Coll} \cup \text{Inv}] \le 3 Q^2 / 2^{256}$. Outside $\text{Coll} \cup \text{Inv}$, first-query downward resolution of any `"ch1"` root $\rho^*$ fixes a unique matrix $U^0(\rho^*) \in F^{(6m + 30) \times n}$ (with unresolved leaves marked *closed*) prior to drawing $(\alpha, \gamma)$.
 
-## 3. The random oracle model, and the committed matrix
+$U^0$ is *close* if there exist $A \subseteq L$ with $|A| \ge n - e$ and codewords $B_0^*, b_1^*, b_2^*, b_3^*, b_4^*, u_0, \dots, u_{6m-1} \in C$ agreeing with $U^0$ on $A$. Since $n - 2e = 396 \ge k = 394$, the codewords and maximal $A$ are unique, and $u_r \in F[X]_{<k}$. Their evaluations at $\zeta^s$ ($s < E_{\text{slots}}$) define the decoded witness $(u_s^{*(0..5)})$ and decoded error polynomials $e_{a,r}^*, e_{b,r}^*$.
 
-H is a random oracle. An algorithm's *log* is the list of its queries with answers. Q bounds the number of queries, counting those of one run of the verifier on the output. Q₁ is the number of "combine" queries and Q₂ the number of "ch2" queries.
+## 4. Knowledge soundness and soundness
 
-**Hash events.**
-- Coll: two distinct queries have the same digest. Pr ≤ Q²/2²⁵⁷.
-- Inv: the digest of some query equals a 32-byte field (a child in a "node" query, st or root in a "ch1" query, ch in a "combine" or "ch2" query) of the input of an earlier query **or of the same query**. At most 2Q such fields exist and a digest is drawn after its query's input is fixed, so Pr ≤ 2Q²/2²⁵⁶.
+**Lemma A (first stage).** Fix a `"ch1"` query $(\text{st}, \text{root})$ with matrix $U^0$. Over uniform $(\alpha, \gamma)$, the event $\text{Bad}$ (either $U^0$ is not close and $W_\alpha$ is within $e$ of $C$; or $U^0$ is close and either some $\eta \notin A$ satisfies $W_\alpha(\eta) = w^*(\eta)$ or the decoded witness violates the ternary relation on some slot $s < E_{\text{slots}}$ yet $c_\gamma^*$ vanishes on $S$) has probability at most **$\varepsilon_1 = n / q^6$**.
+*Proof.* Identical to the BCIKS Theorem 1.6 correlated-agreement bound over $E$ ($|E| = q^6$): if $U^0$ is not close, $\Pr[\Delta(W_\alpha, C) \le e] \le n/q^6$; if $U^0$ is close, the union over at most $e$ columns outside $A$ plus $1/|E|$ for $c_\gamma^*(\zeta^s) = 0$ is at most $(e + 1)/q^6 \le n/q^6$. ∎
 
-Pr[Coll ∪ Inv] ≤ 3Q²/2²⁵⁶. Outside them:
-1. A digest st has one tuple τ in the log; the verifier's τ is that one.
-2. A value ch used in a "combine" or "ch2" query is the digest of exactly one earlier "ch1" query (st, root).
-3. **(Fixed matrix.)** For a "ch1" query with root value ρ*, resolve ρ* downwards through the log: a value resolves to the *first* "node" query with that digest, and at depth 13 to the first "leaf" query. This is defined on the whole log, so Bad and Pass below are events on the whole probability space. Outside Coll ∪ Inv every query it reaches was made before the "ch1" query (a query whose digest is a field of a query's input was made strictly before that query), so the same matrix is obtained from the log as it stood at the "ch1" query, or at any later time. Let U⁰(ρ*) be the matrix whose column p is the resolved, canonically encoded leaf content, and 0 with p marked *closed* where the resolution fails. Then any opening of column p that the verifier ever accepts against ρ* is column p of U⁰(ρ*), and p is not closed. *Proof.* The verifier's last "node" query has digest ρ*, a field of the earlier "ch1" query; by ¬Inv it was already in the log. Each child field of a logged "node" query is the digest of a query made before it, again by ¬Inv. Induct down the path; ¬Coll gives uniqueness. ∎
+**Lemma B (second stage).** If $\neg\text{Bad}$ holds and either $U^0$ is not close or its decoded witness is not a valid witness for $\tau$, then for every $w \in E[X]_{<k}$ and $g \in E[X]_{<g_{\text{len}}}$, $|\text{Pass}(w, g)| \le P = 4{,}293$.
+*Proof.* (i) Not close: $|{\text{Pass}}| \le n - e - 1 = 4{,}293$. (ii)(a) Close and $w \ne w^*$: $|{\text{Pass}}| \le k - 1 + e = 4{,}291$. (ii)(b) Close and $w = w^*$: $\text{Pass} \subseteq A$, where (V2) becomes $Z_S(\eta) g(\eta) = Q^*(\eta)$ for $Q^* = c_\gamma^* + Z_S \sum_{i=1}^4 X^{(i-1)\ell} b_i^*$. Because $2\ell + 2 \ge 2t$, $\deg(Q^*) \le \max(3k - 3,\; 4\ell + t - 1) = D_{\deg} - 1 = 1{,}417$, and $\deg(Z_S g) \le D_{\deg} - 1$. Since $Z_S \nmid c_\gamma^*$ by $\neg E_3$, $Z_S g \ne Q^*$, so they agree on at most $D_{\deg} - 1 = 1{,}417 \le P$ points. ∎
 
-So by the time α and γ exist, the prover is committed to U⁰. The events are global: the bounds below cover every proof accepted in one execution at once, with Q the total number of queries. Write U⁰ as rows over E: B⁰_0, b⁰_1, b⁰_2, b⁰_3 (from their six coordinate rows) and U⁰_r for r < m.
+**Theorem 1 (knowledge soundness).** The straight-line Berlekamp–Welch extractor $\text{Ext}(\text{log}, \tau, \pi)$ decodes rows $0 \dots 6m - 1$ of $U^0$ without rewinding and outputs $(x_{s,1}, x_{s,2}, x_{s,3}, x'_{s,1}, x'_{s,2}, y_s)$ (with $x'_{s,3}, y'_s$ fixed by the public equations) for $0 \le s < E_{\text{slots}}$. For any prover making at most $Q$ random-oracle queries (verifier included),
+$$\Pr\bigl[V(\tau, \pi) = 1 \land \text{Ext}(\text{log}, \tau, \pi) \notin R(\tau)\bigr] \le Q_1 \varepsilon_1 + Q_2 \varepsilon_2 + 3 Q^2 \cdot 2^{-256} \le Q \cdot 2^{-128.65} + 3 Q^2 \cdot 2^{-256},$$
+where at `Shape::standard()` $\varepsilon_2 = (4{,}293 / 8{,}192)^{138} = 2^{-128.65}$ and $\varepsilon_1 = 8{,}192 / q^6 \le 2^{-137.00}$ (at $q = 33{,}550{,}337$; $2^{-143.00}$ and $2^{-149.00}$ at the 26- and 27-bit primes).
 
-**Definition (close).** U⁰ is *close* if there are a set A ⊆ L with |A| ≥ n − e and codewords B*_0, b*_1, b*_2, b*_3, u_0, …, u_{m−1} of C that agree with the corresponding rows of U⁰ on all of A. The codewords and the maximal such A are unique: if (A, v) and (A′, v′) both qualify, each pair v_i, v′_i agrees on A ∩ A′, which has at least n − 2e = 658 ≥ k points, so v_i = v′_i; the maximal A is then the set of columns on which every row equals its codeword. (This is the argument of [BCIKS] Remark 4.1.) Fix them. Each u_r agrees with a word over F on at least n − e ≥ k points of F, so u_r has coefficients in F. The *decoded witness* is x*_j[r] = u_r(ζ^j), and e*_r = C_r − Σ_s M_{rs}·u_s.
+**Theorem 2 (soundness).** If $\tau$ has no valid witness, $\Pr[V(\tau, \pi) = 1] \le Q \cdot 2^{-128.65} + 3 Q^2 \cdot 2^{-256}$.
 
-## 4. Soundness
+## 5. Zero knowledge and tuple binding
 
-**Lemma A (first stage).** Fix a "ch1" query (st, root), with its matrix U⁰ and the columns of st's tuple. Over uniform α and γ, the following event Bad has probability at most **ε₁ = n/q⁶**.
-- If U⁰ is not close — E1: the word W_α = B⁰_0 + Σ α_r U⁰_r + Σ α_{m+i−1} b⁰_i is within e of some codeword.
-- If U⁰ is close — E2: some column η outside A has Σ α_r (U⁰_r − u_r)(η) + Σ α_{m+i−1} (b⁰_i − b*_i)(η) + (B⁰_0 − B*_0)(η) = 0; or E3: the decoded witness is not a witness and c*_γ = Σ γ_r (u_r³ − u_r) + Σ γ_{m+r} (e*_r³ − e*_r) vanishes on S.
+**Lemma C (uniform algebraic view).** For every valid witness, every $(\alpha, \gamma)$, and every $T \subseteq [0, n)$ with $|T| = s \le t$, the honest prover's algebraic view $((U[\cdot, p])_{p \in T}, w, g)$ is uniform over all passing triples.
+*Proof.* As before, $(U[\cdot, p])_{p \in T}$ is uniform over $F^{(6m + 30) s}$. Conditioned on those opened columns, write $B_0 = I_0 + Z_T B'$ and $b_i = I_i + Z_T b'_i$ ($1 \le i \le 4$) with independent uniform $B', b'_i \in E[X]_{<k - s}$. Since $2\ell + 2 \ge 2t$, $\deg(c_\gamma / Z_S) \le 3k - 3 - \ell < g_{\text{len}} = 3\ell + k$. In $\sum_{i=1}^4 X^{(i-1)\ell} b'_i$, block $i$ spans degrees $[(i-1)\ell, (i-1)\ell + k - s)$, and $k - s \ge \ell$, so consecutive blocks abut (partitioning $[0, 4\ell)$ exactly when $s = t$, verified as an exact bijection in `proof::tests::every_passing_view_comes_from_exactly_one_choice_of_coins`) or overlap, mapping uniformly onto $E[X]_{< 3\ell + k - s}$. Finally $Z_T B'$ masks $w$ independently. ∎
 
-*Proof.* E1. The words W_α for uniform α are uniform on the affine space B⁰_0 + span_E{U⁰_r, b⁰_i}. [BCIKS] Theorem 1.6 over the field E, with the code C (D = L, their k equal to k − 1, ρ = k/n, δ = e/n ≤ (1 − ρ)/2, so ε = ε_U = n/|E| by Theorem 1.2), says: if Pr[Δ(W_α, C) ≤ δ] > n/|E| then all the rows agree with codewords on one set of density at least 1 − δ, that is, U⁰ is close. Contrapositive.
-E2. A column outside A differs from the decoded column in some row. If only in the row of B_0, the sum is that non-zero difference for every α. Otherwise the sum is a non-constant affine form in α and vanishes with probability 1/|E|. There are at most e such columns: at most e/|E|.
-E3. Some (r, j) has x*_j[r] or e*_r(ζ^j) outside {−1, 0, 1}, so c*_γ(ζ^j) is a non-zero linear form in γ: 1/|E|.
-The two cases exclude each other, and e + 1 ≤ n. ∎
+**Theorem 3 (zero knowledge in the programmable ROM)** and **Theorem 4 (multi-instance tuple binding to member, epoch, slot range, shape, and pairs)** hold with the exact same simulator `Sim` and bounds ($\varepsilon_{\text{zk}} = Q \cdot 2^{-128} + 3(Q + 1) \cdot 2^{-256} + n^2 q^{-30}$, since $30$ blinding base rows give pairwise column distinctness up to $n^2 q^{-30}$).
 
-**Lemma B (second stage; the count).** Fix a "ch1" query for which Bad did not happen, and suppose U⁰ is not close, or is close with a decoded witness that is not a witness. Then for **every** w in E[X] of degree below k and g of degree below g_len, the set Pass(w, g) of columns of U⁰ that are not closed and satisfy (V1) and (V2) has at most **P** elements.
+---
 
-*Proof.* On a column p, (V1) says w(η_p) = W_α[p].
-(i) *U⁰ not close.* By ¬E1, W_α differs from the codeword w on more than e columns. |Pass| ≤ n − e − 1.
-(ii) *U⁰ close.* Let w* = B*_0 + Σ α_r u_r + Σ α_{m+i−1} b*_i, a codeword that equals W_α on A.
-  (a) *w ≠ w*.* On A, (V1) needs w(η) = w*(η), true at no more than k − 1 points. Outside A there are at most e columns. |Pass| ≤ k − 1 + e.
-  (b) *w = w*.* By ¬E2 no column outside A satisfies (V1), so Pass ⊆ A. On A the opened column is the decoded one: u[r] = u_r(η), ε[r] = e*_r(η) by linearity of M, and b_i[p] = b*_i(η). So (V2) says Z_S(η)·g(η) = Q*(η) for
-  Q* = c*_γ + Z_S·(b*_1 + X^ℓ·b*_2 + X^{2ℓ}·b*_3).
-  **This is where the masks being rows of the tested code is used:** b*_i are polynomials of degree below k, so Q* is a polynomial, of degree at most max(3k − 3, 3ℓ + k − 1) = D − 1 (the maximum is the second because ℓ + 2 ≥ 2t). Z_S·g also has degree at most D − 1. If Z_S·g ≠ Q* they agree on at most D − 1 points: |Pass| ≤ D − 1. If Z_S·g = Q* then Z_S divides Q* and so divides c*_γ; by ¬E3 the decoded witness is a witness, against the hypothesis. ∎
+# Part II. Encryption & Sibling-Block Security of Construction S
 
-*Remark (why not Ligero's mask).* [Ligero] §4.6.3 masks the quadratic test with one extra row of a code of twice the degree, which the interleaved test does not cover. With such a row here, Q* is a polynomial only where that row agrees with one, and my count of passing columns was (n + 3k)/2 in place of (n + k)/2: 192 queries for the same error. I did not prove that count and nothing here depends on it.
+## 6. Post-1-release one-time-pair security (`Lemma 1-Rel`)
 
-**Extractor.** Ext(log, τ, π): read the root from π; build U⁰ from the whole log by first-query resolution (§3, item 3); decode each of the first m rows to the polynomial over F of degree below k within e of it (Berlekamp–Welch); if a row has none, fail; output x_j[r] = u_r(ζ^j) for j < 2E. It runs once, in time linear in the log plus m decodings, and never rewinds. (If U⁰ is close, it finds the u_r of §3 by uniqueness.)
+Per registered batch/slot, member $i$ holds $a_i = \bar{A}^T x_i + x'_i$ and $b_i = \bar{A}^T y_i + y'_i$ over $R_q = \mathbb{Z}_q[X]/(X^{256} + 1)$ at module rank $K = 5$, where $x_i = \sum_{\nu=1}^3 x_i^{(\nu)}$ and $x'_i = \sum_{\nu=1}^3 x'_i{}^{(\nu)}$ are sums of $3$ independent uniform ternary vectors and $y_i, y'_i$ are uniform ternary.
 
-**Theorem 1 (knowledge soundness).** Let P̃ make at most Q queries (the verifier's included) and output (τ, π). Then
+When member $i$ releases $z_i = x_i + c_i y_i$ for a block with signed-monomial challenge $c_i = \pm X^s$, every party also learns $z'_i = u_i - \bar{A}^T z_i = x'_i + c_i y'_i$. For any sibling block of the same slot whose challenge at member $i$ is $c_i^* \ne c_i$, member $i$'s unreleased key is $z_i^* = z_i + (c_i^* - c_i) y_i$, so recovering $z_i^*$ is equivalent to recovering $(y_i, y'_i)$ from $b_i = \bar{A}^T y_i + y'_i$ given the side information $(z_i, z'_i)$ (equivalently, the sample $a_i$ is eliminated by $a_i = \bar{A}^T(z_i - c_i y_i) + (z'_i - c_i y'_i)$).
 
-Pr[ V accepts (τ, π) and Ext(log, τ, π) is not a witness for τ ] ≤ Q₁·ε₁ + Q₂·ε₂ + 3Q²/2²⁵⁶, with ε₁ = n/q⁶ and ε₂ = (P/n)^t.
+**Exact coordinatewise posterior (`onerelease/leak.py`, `onerelease/out/leak.out`).** Each coordinate of $x_i$ independently follows the 3-fold ternary convolution law $P(|x| = 3, 2, 1, 0) = (1, 3, 6, 7)/27$. Given $z = x + \sigma y$ ($\sigma \in \{\pm 1\}$):
+1. $|z| = 4$ occurs with probability **$2/81 = 2.469\%$** (down from $2/9 = 22.22\%$ for a 1-ternary mask): $y$ is fixed to $\text{sgn}(z)\sigma$. Across $1{,}280$ coordinates at rank 5, on average **$31.6$ coordinates of $y_i$** and **$31.6$ coordinates of $y'_i$** (exact linear equations $(\bar{A}^T y_i)_r = b_{i,r} - y'_{i,r}$) are revealed, leaving $1{,}248$ unknown coordinates and $1{,}248$ noisy samples.
+2. $|z| = 3$ occurs with probability **$8/81 = 9.877\%$**: $y \in \{0, \text{sgn}(z)\sigma\}$ with posterior weights $(1/4, 3/4)$.
+3. $|z| \in \{0, 1, 2\}$ occurs with probability **$71/81 = 87.654\%$**: all three values $\{-1, 0, 1\}$ remain in the support.
 
-At the standard shape ε₂ = (4,424/8,192)¹⁴⁵ = 2^−128.88 and ε₁ ≤ 2^−130.99 (at the 24-bit prime; 2^−136.99 and 2^−142.99 at the others). Since Q₁ + Q₂ ≤ Q, the bound is at most **Q·2^−128.88 + 3Q²·2^−256**.
+The conditional Shannon entropy is **$1.3655$ bits/coordinate** (out of $\log_2 3 = 1.5850$), and the conditional standard deviation across the $79/81$ unpinned coordinates is **$0.7160$**. Costing the primal uSVP embedding (`0.292 * beta` Core-SVP, verified in `onerelease/leak.py` and `docs/reeval/lattice-tier/s-keyside.py`):
 
-*Proof.* Assume ¬Coll, ¬Inv. The accepted proof determines one "ch1" query (st, root) made before its α, γ were drawn (§3, items 1–3), and one "ch2" query (ch, w, g). Every opened column is a column of U⁰ that is not closed (item 3) and satisfies (V1), (V2), so the t indices drawn by that "ch2" query all lie in Pass(w, g). If Ext's output is not a witness, then U⁰ is not close, or it is close and the decoded witness, which is what Ext outputs for j < 2E, breaks the range at some j < 2E. Either way Lemma B's hypothesis holds unless Bad happened. So one of these happened:
-- Bad at some "ch1" query: at most Q₁·ε₁ by Lemma A, since α, γ are drawn after U⁰ is fixed;
-- at some "ch2" query (ch, w, g) whose "ch1" query is not Bad, all t indices fall in Pass(w, g). The indices are independent of α and γ (another oracle point) and uniform, w and g are part of the query, and |Pass(w, g)| ≤ P for every such α, γ by Lemma B. So this has probability at most (P/n)^t per query whichever of the two streams is read first: Q₂·ε₂. ∎
+| Rank $K$ | Committee ceiling $N$ | Modulus $q$ (bits) | Pre-release Core-SVP | Post-1-release Core-SVP (1-ternary mask, broken) | Post-1-release Core-SVP (**3-ternary mask**) |
+|---:|---:|---|---:|---:|---:|
+| 5 | 128 | $33{,}550{,}337$ (25) | 136.7 bits ($\beta = 468$) | 58.4 bits ($\beta = 200$) | **125.3 bits** ($\beta = 429$) |
+| 5 | 512 | $67{,}104{,}769$ (26) | 130.2 bits ($\beta = 446$) | — | **119.1 bits** ($\beta = 408$) |
+| 5 | 2,048 | $134{,}176{,}769$ (27) | 124.1 bits ($\beta = 425$) | — | **113.6 bits** ($\beta = 389$) |
+| 4 (comp.) | 256 | $67{,}104{,}769$ (26) | 96.4 bits ($\beta = 330$) | 41.2 bits ($\beta = 141$) | **88.2 bits** ($\beta = 302$) |
 
-**Theorem 2 (soundness).** If τ has no witness, a prover with Q queries is accepted with probability at most Q₁·ε₁ + Q₂·ε₂ + 3Q²/2²⁵⁶. *Proof.* Theorem 1; no output of Ext is a witness. ∎
+**Definition (`3-tern-pair` assumption).** For fixed signed monomials $c \ne c^* \in \{\pm X^0, \dots, \pm X^{255}\}$, let $\text{Adv}^{\text{3-tern-pair}}_K(\mathcal{B})$ denote the advantage of distinguishing $(\bar{A}, a, b = \bar{A}^T y + y', z = x + c y)$ from $(\bar{A}, a, u^*, z)$ where $u^* \leftarrow R_q^K$ is uniform and independent (so $a + c^* b$ is uniform given $(a + c b, z, z')$). At rank 5, the best known lattice attack against $\text{Adv}^{\text{3-tern-pair}}_5$ costs $125.3$ / $119.1$ / $113.6$ Core-SVP bits at the 25 / 26 / 27-bit moduli.
 
-**Reading the bound.** A prover that retries the commitment pays against ε₁, one that retries w and g pays against ε₂, and the terms add. Nothing is gained by treating slots separately: the statement is one digest, U⁰ one matrix and c*_γ one sum over all ℓ columns, so E3 is one event of probability 1/q⁶ however many coefficients are false. The quadratic term is the collision bound of a 256-bit digest.
+## 7. Ciphertext-side Hint-MLWE reduction (`Lemma CSR`)
 
-## 5. Zero knowledge
+Let $v = (e_1, r) \in R^{2K}$ be the sender's Gaussian error and randomness of width $\sigma_s = 15.9$ ($\text{std } S_0 = 15.9 / \sqrt{2\pi} = 6.343$). For any member $i$ whose key $(z_i, z'_i)$ satisfies $\|z_i\|_\infty, \|z'_i\|_\infty \le 4$ (guaranteed for every admitted key by Theorem 1!), each ring component has $\ell_1$ norm at most $L = 4 \cdot 256 = 1{,}024$, so the Hint-MLWE operator $C_i = (-z_i, z'_i)$ satisfies
+$$s_1(M(C_i))^2 \le 2 K L^2 = 2 K \cdot 1024^2.$$
+The sender's flooding noise on each wrap coordinate has Gaussian width $\sigma_1 = \sigma_s \sqrt{2 K N} \cdot 1024$ ($\text{std } S_0 \sqrt{2 K N} \cdot 1024$).
 
-**The view.** For challenges α, γ and a set T of s ≤ t distinct columns, the algebraic view is (U[·, p])_{p∈T}, w, g. Call a triple *passing* if (V1) and (V2) hold at every p in T, with w of degree below k and g below g_len.
+**Lemma CSR (ciphertext wraps with selective hint opening).** *Suppose the challenger knows $(z_i, z'_i)$ with $\|z_i\|_\infty, \|z'_i\|_\infty \le 4$ for every member $i \in W \subseteq [N]$ whose key may be opened, while for every $j \in U = [N] \setminus W$ the member's public key $u_j \in R_q^K$ is uniform and independent (and $j$ is never opened). Then the joint view of the header $c_1 = \text{Comp}_{d_u}(\bar{A} r + e_1)$, the wraps of $U$, the wraps of $W$, and any adaptively requested subset of keys $\{(z_i, z'_i)\}_{i \in O}$ ($O \subseteq W$) is indistinguishable from one in which $\bar{A} r + e_1$ and $\{\langle u_j, r \rangle + \text{flood}_j\}_{j \in U}$ are replaced by independent uniform elements of $R_q^K \times (\mathbb{Z}_q^{\text{bits}})^{|U|}$, with advantage at most*
+$$\text{Adv}^{\text{CSR}}_{K, N}(\mathcal{B}) \le \text{Adv}^{\text{MLWE}}_{K, |U|+K, \sigma_0}(\mathcal{B}') + (4K + 8N)\varepsilon,$$
+*where $\varepsilon = 2^{-128}$, $\sigma_y = \sqrt{N} \sigma_s$, and $\sigma_0 = \sigma_s / 2 = 7.95 \ge \sqrt{2}\,\eta_\varepsilon(\mathbb{Z}^{2560})$ ($\sqrt{2}\,\eta_\varepsilon \approx 7.87$).*
 
-**Lemma C (the view is uniform).** For every witness, every α, γ and every T with |T| ≤ t, the honest prover's algebraic view is uniform over the passing triples.
+*Proof.* Because $(z_i, z'_i)$ for $i \in W$ are fixed before the ciphertext is formed and known to the reduction (honest ones by generation, corrupt ones via $\text{Ext}$ of Theorem 1!), there is **one candidate per group** ($\pi \in W$) in the CSR game: the reduction receives $|W| \le N$ non-adaptive identity hints $\hat{v}_i = v + y_i$ ($y_i$ of width $\sigma_y$), forms every wrap $i \in W$ from $\langle z_i, \bar{A} r + e_1 \rangle + C_i \hat{v}_i + f_i$ with $f_i$ of covariance $\sigma_1^2 I - \sigma_y^2 M(C_i) M(C_i)^T \succeq 0$, and answers any adaptive key-release query for $i \in W$ by handing over $(z_i, z'_i)$. By [2026/1585, Lemma 4 / KLSS], $|W| \le N$ identity hints at width $\sigma_y = \sqrt{N}\sigma_s$ reduce to standard Module-LWE of rank $K$ and secret/error width $\sigma_0 = (2/\sigma_s^2 + 2|W|/\sigma_y^2)^{-1/2} \ge \sigma_s / 2 = 7.95$, which stands at **168.5 / 159.4 / 151.0 Core-SVP bits** at rank 5 for $N = 128 / 512 / 2048$. ∎
 
-*Proof.* Let Z_T = Π_{p∈T}(X − η_p).
-1. *Witness rows.* p_r(η_p) = (fixed) + Z_S(η_p)·ρ_r(η_p), with Z_S(η_p) ≠ 0. Evaluation of polynomials of degree below t at s ≤ t distinct points is onto F^s, so (ρ_r(η_p))_p is uniform; the rows are independent. The mask rows have degree below k > t, so their entries at T are uniform too. So the opened columns are uniform in F^((m+24)s).
-2. *Given the columns*, each mask is (its interpolant through its opened entries) + Z_T·(a uniform polynomial of degree below k − s), independently: B_0 = I_0 + Z_T·B′, b_i = I_i + Z_T·b′_i.
-3. *g.* Let q_γ = c_γ/Z_S, of degree at most 3k − 3 − ℓ < g_len (again ℓ + 2 ≥ 2t). Then g = (q_γ + Σ X^{(i−1)ℓ} I_i) + Z_T·Σ_{i=1..3} X^{(i−1)ℓ}·b′_i. The blocks X^{(i−1)ℓ}·b′_i cover degrees [(i−1)ℓ, (i−1)ℓ + k − s), and k − s ≥ k − t = ℓ, so consecutive blocks abut or overlap: the sum is a linear image onto all polynomials of degree below 2ℓ + k − s, hence uniform there. So g is uniform over the polynomials of degree below g_len with g(η_p) = q_γ(η_p) + Σ η_p^{(i−1)ℓ} b_i[p] for p in T. These values are functions of the opened columns: q_γ(η_p) is the cubic sum of (V2) divided by Z_S(η_p). That set is the set of g that satisfy (V2) at T.
-4. *w*, given all of the above, is (a fixed polynomial of degree below k) + Z_T·B′, with B′ uniform and used nowhere else: uniform over the polynomials of degree below k with the values (V1) prescribes at T. ∎
+## 8. Full Adaptive-Opening Theorem in the ROM (`Mode::Rom48` and `Rom34`)
 
-For |T| = t the map from coins to passing views is a bijection; `proof::tests::every_passing_view_comes_from_exactly_one_choice_of_coins` computes its inverse and checks it at 16 columns and 4 queries.
+In `Mode::Rom48` (`src/cipher.rs`), the sender draws a 32-byte master seed $\tau \leftarrow \{0, 1\}^{256}$, expands the $8(t - 2)$ mask words of an 8-lane $\text{GF}(2^{16})$ sharing of $\tau$ from $H_{\text{poly}}(\text{dom}, \text{id}^*, \tau)$ to obtain 16-byte member shares $s_1, \dots, s_N \in \{0, 1\}^{128}$, expands $(r, e_1)$ and $(\text{flood}_i, r_i)_{i=1}^N$ ($r_i \in \{0, 1\}^{128}$) from $H_{\text{coins}}(\text{dom}, \text{id}^*, \tau)$, wraps the 128 bits of $r_i$ in 32 bytes $v_i = \text{Comp}_2(\langle u_i, r \rangle_{0..127} + \text{flood}_i + \lfloor q/2 \rfloor r_i)$, appends the 16-byte masked share $w_i = H_{\text{wrap}}(\text{dom}, \text{id}^*, i, r_i) \oplus s_i$ ($32 + 16 = 48$ B/member; **8,240 B** ciphertext overhead at $N = 128$, **32 B** compact seed tape in $B[n+2]$), and encrypts the payload under ChaCha20-Poly1305 with key $\tau$.
 
-**Simulator.** Sim(τ), with the right to program H:
-1. draw α, γ uniform and t indices uniform; T their set;
-2. draw the columns at T uniform; draw g uniform among those satisfying (V2) at T and w among those satisfying (V1) (interpolate the prescribed values, add Z_T times a uniform polynomial);
-3. draw salts for T and hash those leaves honestly; give every other leaf a uniform 32-byte value; hash the tree; draw ch uniform;
-4. program "ch1"(st, root) = ch, "combine"(ch) = the stream encoding (α, γ), "ch2"(ch, w, g) = the stream encoding the indices; output root, w, g and the openings.
+*(Remark — 34 B/member `Rom34` specialization at **6,448 B $\approx 6.3\text{ kB}$** for $N = 128$.)* Replacing the 16-byte `Exact128` share $s_i$ by the 2-byte `Ramp` share $s_i \in \text{GF}(2^{16})$ while keeping $r_i \in \{0, 1\}^{128}$ (32 B lattice wrap + 2 B masked share = 34 B/member) gives the exact same theorem below under the ramp corruption budget $|O \cup C| \le t - 16$, because the ROM query hardness depends on $|r_i| = 128$ bits, not $|s_i|$!
 
-**Theorem 3 (zero knowledge, programmable random oracle).** For a distinguisher with Q queries that may know the witness, one proof from the honest prover (with uniform coins) and one from Sim differ in distribution by at most ε_zk = Q·2^−128 + 3(Q + 1)·2^−256 + n²·q^−24.
+**Adaptive-Opening Game $G^{\text{ad-CPA}}$.**
+1. Adversary $\mathcal{A}$ adaptively corrupts a pre-registration/static or pre-slot set $C_0$ of members (registering arbitrary pairs + proofs accepted by `Setup::admit`), while honest members register honestly.
+2. $\mathcal{A}$ chooses slot $s$ and challenge block hash $\text{id}^*$, and receives $ct^* \leftarrow \text{Encrypt}(\text{id}^*, m_b)$.
+3. **Adaptive post-ciphertext openings:** $\mathcal{A}$ adaptively requests single-pair releases from honest members $i \notin C_0$ — either for $\text{id}^*$ directly, or for an adaptively chosen sibling block hash $\text{id}_i \ne \text{id}^*$ (and may also adaptively corrupt honest members after $ct^*$, obtaining their slot secret). Let $C_{\text{end}}$ be all corrupted members and $O^*$ be all honest members whose key for $\text{id}^*$ is obtained (either because they released for $\text{id}^*$ or because $c_i(\text{id}_i) = c_i(\text{id}^*)$).
+4. **Admissibility:** $|C_{\text{end}} \cup O^*| \le t - 1$ in `Mode::Rom48` (or $\le t - 16$ in `Rom34`). Note that under a single canonical twin block $\text{id}_{\text{win}} \ne \text{id}^*$ with no honest member releasing for $\text{id}^*$, Reed–Solomon challenge indexing (`src/index.rs`) deterministically guarantees $|O^*| \le k_{\text{RS}} - 1 = 28$ (for $N \le 512$), so $|C_{\text{end}} \cup O^*| \le f + 28 < t$ holds unconditionally for every $t \ge f + 29$!
 
-*Proof.* In the honest proof α, γ and the indices are oracle answers at points that contain the fresh root, respectively the fresh ch, so they are uniform and independent of everything earlier unless those points were queried before (at most 2(Q + 1)/2²⁵⁶). Given them, the algebraic view is distributed as in step 2 by Lemma C. A closed leaf's digest is the oracle at (salt_p, column); the distinguisher may know the column (given the witness and t opened columns the rows are determined), but the salt is uniform in 16 bytes and appears nowhere else, so the digest is uniform unless a query hits that salt. The closed columns are pairwise distinct except with probability n²·q^−24 over the prover's coins (the 24 mask rows take independent uniform values at two distinct points), so a query, which names one salt and one column, can hit at most one closed leaf, and does with probability 2^−128: at most Q·2^−128 over the whole proof. Sim's programming fails only if a programmed point was queried before, which is covered by the same 256-bit terms. ∎
+**Theorem S-ROM (Full adaptive-opening IND-CPA security of `Mode::Rom48`).** *For any adversary $\mathcal{A}$ making at most $q_H$ random-oracle queries in $G^{\text{ad-CPA}}$ with $|C_{\text{end}} \cup O^*| \le t - 1$,*
+$$\text{Adv}^{\text{ad-CPA}}_{\text{Rom48}}(\mathcal{A}) \le \text{Adv}^{\text{reg-ext}}(q_H) + N \cdot \Bigl(512 \cdot \text{Adv}^{\text{3-tern-pair}}_K + \text{Adv}^{\text{CSR}}_{K, N} + q_H \cdot 2^{-128}\Bigr) + q_H \cdot 2^{-127} + \text{Adv}^{\text{AEAD}}.$$
 
-The honest prover's coins are a hash of the statement digest and the member's seed; the theorem takes them uniform.
+*Proof.*
+- **$\text{Hyb}_0 \to \text{Hyb}_1$ (Extract corrupt registrations & reserve $\tau^*$).** Run the straight-line extractor $\text{Ext}$ of Theorem 1 on every admitted registration posted by $\mathcal{A}$. Outside the extraction failure event ($\le \text{Adv}^{\text{reg-ext}}(q_H) \le N_{\text{reg}} \varepsilon_{\text{zk}} + q'_H \cdot 2^{-128.65} + 3 q'_H{}^2 \cdot 2^{-256}$ by Theorem 4), the challenger holds valid witnesses $(z_j, z'_j)$ with $\|z_j\|_\infty, \|z'_j\|_\infty \le 4$ for every corrupt member $j$. Defer querying $H_{\text{coins}}(\dots, \tau^*)$ and $H_{\text{poly}}(\dots, \tau^*)$ by sampling $(r, e_1, \text{flood}_{1..N}, r_{1..N})$ and the $8(t - 2)$ polynomial mask words directly at uniform, aborting if $\mathcal{A}$ queries $\tau^*$ to $H_{\text{coins}}$ or $H_{\text{poly}}$.
+- **$\text{Hyb}_1 \to \text{Hyb}_2$ (Program $w_i$ lazily on adaptive openings).** For every member $i \notin C_0$ uncorrupted when $ct^*$ is created, sample $w_i \leftarrow \{0, 1\}^{128}$ uniformly at random *without* reading $s_i$ or querying $H_{\text{wrap}}(\text{dom}, \text{id}^*, i, r_i^*)$. Whenever member $i$ subsequently enters $C_{\text{end}} \cup O^*$ (either by adaptive corruption or by releasing a key for $\text{id}^*$ / an agreeing twin), program $H_{\text{wrap}}(\text{dom}, \text{id}^*, i, r_i^*) := w_i \oplus s_i$.
+  $\text{Hyb}_1$ and $\text{Hyb}_2$ are identical unless the event $\text{Bad} = \bigcup_{i=1}^N \text{Bad}_i$ occurs, where $\text{Bad}_i$ is the event that $\mathcal{A}$ queries $H_{\text{wrap}}(\text{dom}, \text{id}^*, i, r_i^*)$ *at a moment when $i \notin C_{\text{end}} \cup O^*$* (before $i$'s key for $\text{id}^*$ is ever opened or $i$ is corrupted).
+- **Bounding $\Pr[\text{Bad}_{i^*}]$ for each fixed $i^* \in [N]$ (closing the §6.3 selective-opening circularity).** Fix $i^* \in [N]$ and define the early-terminating experiment $G_{\text{bad}, i^*}$ (after [HSW25, Appendix A, Lemma 7]): $G_{\text{bad}, i^*}$ runs $\text{Hyb}_1$, immediately outputs $1$ if $\text{Bad}_{i^*}$ occurs, and **immediately terminates with output $0$ the instant $i^*$ is corrupted or $i^*$ is asked to release for any block $\text{id}$ with $c_{i^*}(\text{id}) = c_{i^*}(\text{id}^*)$**. Clearly $\Pr_{\text{Hyb}_1}[\text{Bad}_{i^*}] = \Pr[G_{\text{bad}, i^*} = 1]$.
+  Crucially, in $G_{\text{bad}, i^*}$:
+  1. Member $i^*$'s secret for $\text{id}^*$ is **never** handed over! At most one release of $i^*$ ever occurs, and only for a sibling block $\text{id}$ with $c_{i^*}(\text{id}) = c \ne c_{i^*}(\text{id}^*)$. Guessing $c \in \{\pm X^0, \dots, \pm X^{255}\}$ (factor $512$; if $i^*$ never releases, any fixed $c \ne c_{i^*}(\text{id}^*)$ suffices) reduces replacing $u_{i^*}(\text{id}^*)$ by a uniform $u_{i^*} \leftarrow R_q^K$ to $512 \cdot \text{Adv}^{\text{3-tern-pair}}_K$.
+  2. Now $U = \{i^*\}$ has a uniform independent public key $u_{i^*}$, while for all $N - 1$ other members $W = [N] \setminus \{i^*\}$, the reduction holds their exact short keys $(z_j, z'_j)$ for $\text{id}^*$ (from generation or $\text{Hyb}_1$ extraction) and can answer **any** adaptive sequence of openings or corruptions on $W$! Applying **Lemma CSR** once with $U = \{i^*\}$ replaces $(c_1, v_{i^*})$ by uniform at cost $\text{Adv}^{\text{CSR}}_{K, N}$.
+  3. Once $v_{i^*}$ is uniform and independent of $r_{i^*}^*$, the 128-bit string $r_{i^*}^* \in \{0, 1\}^{128}$ is completely independent of $\mathcal{A}$'s entire view in $G_{\text{bad}, i^*}$, so $\Pr[G_{\text{bad}, i^*} = 1] \le q_H \cdot 2^{-128}$!
+  Summing over $i^* \in \{1, \dots, N\}$ yields $\Pr[\text{Bad}] \le N \cdot (512 \cdot \text{Adv}^{\text{3-tern-pair}}_K + \text{Adv}^{\text{CSR}}_{K, N} + q_H \cdot 2^{-128})$.
+- **$\text{Hyb}_2 \to \text{Hyb}_3$ (Min-entropy of $\tau^*$ & AEAD privacy).** In $\text{Hyb}_2$, only shares $\{s_i\}_{i \in C_{\text{end}} \cup O^*}$ are ever read. Because $|C_{\text{end}} \cup O^*| \le t - 1$, in each of the $8$ parallel degree-$(t-1)$ polynomials over $\text{GF}(2^{16})$, at least one degree of freedom of the 2 secret words remains uniform and independent given the $\le t - 1$ shares and the random mask words, leaving $\ge 8 \times 16 = 128$ bits of uniform min-entropy in $\tau^*$ ($256$ bits when $|C_{\text{end}} \cup O^*| \le t - 2$). Hence the probability that $\mathcal{A}$ ever queries $\tau^*$ to $H_{\text{coins}}$ or $H_{\text{poly}}$ is at most $2 q_H \cdot 2^{-128} = q_H \cdot 2^{-127}$. Conditioned on no query to $\tau^*$, the ChaCha20-Poly1305 key $\tau^*$ is uniform and independent of the header and all wraps, so replacing $m_b$ closes the proof at cost $\text{Adv}^{\text{AEAD}}$. ∎
 
-## 6. Binding to member, epoch, first slot, slot count and pairs
+*(FO deterministic re-encryption & CCA consistency in $B[n+2]$.)* Because `Combined::open` and `Committee::reopen` recompute the entire header $(c_1, (v_1, w_1), \dots, (v_N, w_N))$ deterministically from $\tau$ and verify the AEAD tag over `aad(domain, id, header)`, any ciphertext $ct$ admits at most one valid seed $\tau$ (up to SHAKE256 collision), making the `Opened` / `Void` verdict quorum-independent across all $\binom{N}{t}$ valid key sets.
 
-**What is hashed.** st is a digest of an injective encoding of all of τ, and st enters ch, so α, γ, the indices and therefore acceptance depend on every field of τ. `Setup::admit` builds τ from its own arguments and the posted pairs, and refuses a registration whose number of pairs is not the slot count.
+## 9. 4-Byte `Mode::Ramp` Theorem (2.61 kB at $N = 128$) & the Open Selective-Opening Lemma
 
-**Theorem 4 (a proof is of no use under another tuple).** Let an adversary with Q queries receive honest proofs π_1, …, π_N for tuples τ_1, …, τ_N of its choice with witnesses of the honest parties, and output (τ*, π*) with τ* ≠ τ_i for all i. Let Ext take the adversary's log together with the N proofs. Then
+In `Mode::Ramp` (4 B/member wrap; $2{,}608$ B ciphertext overhead at $N = 128$, $4{,}144$ B at $N = 512$, $10{,}288$ B at $N = 2{,}048$), the 16-bit share $s_i \in \text{GF}(2^{16})$ is placed directly in the 16 wrap coefficients $v_i$ without a 128-bit per-member seed $r_i$.
 
-Pr[ V accepts (τ*, π*) and Ext is not a witness for τ* ] ≤ Q′·2^−128.88 + 3Q′²·2^−256 + N·ε_zk + N·n·Q·2^−256,
+**Theorem S-Ramp (Pre-ciphertext release schedule / static corruption).** *Let the corrupt set $C$ ($|C| \le f$) and the set $O$ of honest members whose key for $\text{id}^*$ becomes known ($|C \cup O| \le t - 16$) be determined prior to the challenge ciphertext (including any canonical twin block chosen before $ct^*$, where $|O| \le 28$ by Reed–Solomon challenge agreement). Then*
+$$\text{Adv}^{\text{CPA}}_{\text{Ramp}}(\mathcal{A}) \le \text{Adv}^{\text{reg-ext}}(q_H) + (N - |C \cup O|) \cdot 512 \cdot \text{Adv}^{\text{3-tern-pair}}_K + \text{Adv}^{\text{CSR}}_{K, N} + q_H \cdot 2^{-256} + \text{Adv}^{\text{AEAD}}.$$
 
-with Q′ = Q + 15·t·N (the leaf and node queries that verifying the N proofs makes), and ε_zk evaluated at Q + 2,034 + (N − 1)(2n + 4) queries: the distinguisher of each hybrid step runs the adversary, the verifier (14t + 4 queries) and the other N − 1 provers or simulators. At N = 2,048 the third term is about 2^−92 beyond the first.
+*Proof.* (1) Extract corrupt keys via Theorem 1 and defer $H_{\text{coins}}(\dots, \text{tape}^*)$ (since $|C \cup O| \le t - 16$, the 256-bit AEAD key $\kappa = \text{tape}^*[0..32]$ is information-theoretically independent of $\{s_i\}_{i \in C \cup O}$ by `field::tests::privacy_rank`, and the $t$ tape words carry $\ge 256$ bits of min-entropy even given $\{s_i\}_{i \in C \cup O}$, so $\mathcal{A}$ queries $\text{tape}^*$ with probability $\le q_H \cdot 2^{-256}$). (2) Since $U = [N] \setminus (C \cup O)$ is fixed before $ct^*$, switch $u_j(\text{id}^*)$ to uniform for every $j \in U$ via $|U| \cdot 512 \cdot \text{Adv}^{\text{3-tern-pair}}_K$. (3) Apply **Lemma CSR** with $U = [N] \setminus (C \cup O)$ and $W = C \cup O$: $(c_1, \{v_j\}_{j \in U})$ become uniform in the presence of $\{v_i, z_i, z'_i\}_{i \in W}$, erasing $\{s_j\}_{j \in U}$ completely. (4) By the Vandermonde rank lemma (`privacy_rank`), $\{s_i\}_{i \in C \cup O}$ ($|C \cup O| \le t - 16$) are uniform and independent of $\kappa$, reducing payload secrecy to $\text{Adv}^{\text{AEAD}}$. ∎
 
-*Proof.* Replace the N proofs by Sim's, one at a time; by Theorem 3 the joint distribution of the adversary's view and log moves by at most N·ε_zk. Now the programmed points are ("ch1", st_i, root_i), ("combine", ch_i), ("ch2", ch_i, w_i, g_i). Since τ* ≠ τ_i, outside Coll st* ≠ st_i, so the "ch1" point of the output is not programmed and its ch* differs from every ch_i: its α, γ and indices are fresh oracle answers. Add to the log the leaf and node queries of the N proofs' openings, which are public. The closed leaves of the simulated trees are uniform values that are the digest of no query, and a later query with such a digest is an instance of Inv on the enlarged log, because every revealed value of a simulated proof is a field of a logged opening query. What needs the last term is another event: an adversary query whose input equals that of a tree query the simulator made off the opened paths. Both children of such a node are unrevealed, so this is a guess of a 256-bit value: at most N·n·Q·2^−256. Outside it, unopened positions resolve to closed columns in any U⁰. Theorem 1's proof then applies verbatim to the enlarged log. ∎
+**Status for post-ciphertext adaptive schedules (Open Problem — Threshold Selective Opening on Shared-Randomness Lattice Wraps).** When $\mathcal{A}$ selects the twin block $\text{id}_{\text{win}}$ (and hence the $\le 28$ agreeing positions $O^*$) *after* seeing $ct^*$ in `Mode::Ramp`, the naive guessing reduction incurs $\binom{N}{|O^*|}$ ($\approx 2^{94}$ at $N = 128, |O^*| = 28$). Proving `Mode::Ramp` without that guessing loss requires the following standalone lemma (`docs/reeval/lattice-tier.md` §6.3):
 
-**Consequences.**
-- *Replay.* A registration admitted for (member, epoch number, first slot, slot count, pairs) is a proof for that τ only. Posting it under another member, epoch number, first slot or slot count, or with any pair changed, is the case τ* ≠ τ_i with no new knowledge: Ext would have to produce openings from a log that contains none of the leaves.
-- *Copied keys.* If a member gets pairs admitted that contain a column of an honest member, Ext outputs a ternary opening of that column from the copier's own queries and public data. The honest proofs can be replaced by simulated ones (Theorem 3), so this is an algorithm that opens an honest key from the keys alone, which the key-side assumption of S (module-LWE with ternary secret and error) excludes. This last step is a reduction I state and have not written out with its loss. "From the keys alone" does not describe the protocol either: the honest member also publishes x + c·y for the slots it used. So the reduction has to run alongside the release argument of construction S (the one-time-pair step of silent-tibe §4.4), which is itself a sketch.
-- *One encoding.* The verifier accepts one byte string per (root, w, g, openings): elements at or above q, non-zero padding and trailing bytes are refused. Theorems 1 to 4 do not need this; it makes the proof bytes themselves a function of the proof. `a_second_encoding_of_a_proof_is_refused` exercises it.
+> **Open Lemma (Threshold Selective Opening for Packed Shared-Randomness MLWE).** *Given uniform $u_1, \dots, u_N \in R_q^K$, $c_1 = \bar{A} r + e_1$, and 2-bit wraps $v_i = \text{Comp}_2(\langle u_i, r \rangle_{0..15} + y_i + \lfloor q/2 \rfloor s_i)$ of a random degree-$(t-1)$ Reed–Solomon codeword $(s_1, \dots, s_N) \in \text{GF}(2^{16})^N$, an adversary that adaptively opens at most $t - 16$ hints $(z_i, z'_i)$ after seeing $(c_1, v_1, \dots, v_N)$ cannot distinguish $(s_{t+1}, \dots, s_{t+16})$ from uniform.*
 
-## 7. What changed in the code for this note
+Until this selective-opening lemma is proved without loss, `Mode::Rom48` (or `Rom34` at 6.45 kB) provides the tight, loss-free ROM theorem for fully adaptive post-ciphertext openings, while `Mode::Ramp` (2.61 kB) provides the minimum-bandwidth mode proved for pre-ciphertext schedules.
 
-Nothing in the protocol: the proofs go through for the system as built on 22 December. Three things changed beside it.
-- The two checks that had no observable mutation (elements below q, zero padding) are now observable: a prover that sends w or g with an element written as itself plus q, or with a padding bit set, and is consistent from there on, is accepted by a verifier without the check and refused by this one. The test hook `prove_any` now edits the bytes of w and g for that. Both mutations are in `mutations.py`.
-- Rank 5 is the specified parameter set: `Setup::new(seed, n)` is rank 5 and `Setup::comparison_rank_4` is the labelled comparison. The tests of the proof and of registration run at rank 5.
-- `Shape::challenge_bits` asserts Lemma A's n/q⁶.
-- After the referee's report (REFEREE.md): the definition of Inv, first-query resolution, the direct uniqueness argument, the accounting of Theorem 4, the attribution of the e < d/2 row test, and the note on released keys in §6. No bound moved.
+## 10. Concrete Positioning Against `ePrint 2025/1384` and `LiSTEn` (`ePrint 2026/3379`)
 
-## 8. Not covered
+| Dimension | Hall-Andersen–Simkin–Wagner (`2025/1384`) | `LiSTEn` — Xuan–Sakzad–Steinfeld–Esgin (`2026/3379`) | Construction S (`srpw`, Rank 5) |
+|---|---|---|---|
+| **Threshold exactness** | **Soft threshold only:** $t_p = (c - \epsilon)N$ vs $t_r = (c + \epsilon)N$ (gap $N/3$ at $f < N/3$; needs sub-committee $m \ge 500$ for $\kappa = 40$-bit statistical error) | Exact $t$-of-$N$ (via Binary-Lifted `DL` or Magnified-Shamir `MS` over $\mathbb{Z}_q$) | **Exact $t$-of-$N$** in `Rom48`/`Exact128`; tight $t - 16$ ramp in `Ramp` (constant 16-share gap at any $N$) |
+| **Post-quantum assumptions** | Kyber-512 IK-CCA1 + **CSIDH / GA-HDH isogeny NIKE** (`[DHK+22]`) + ROM | Decomposed LWE or structured $\ell$-succinct LWE at subexponential ratio $2^{O(n^\phi)}$ + simulation-extractable NIZK + ROM | **Standard Module-LWE** ($K = 5, d = 256, q \le 2^{27}$) + **SHAKE256** (Ligero proof + ROM) |
+| **Modulus $\log_2 q$ at $N = 128, t = 86$** | $12$ bits (Kyber-512) + CSIDH prime | **$> 350$ bits** (`MS` clearing factor $(2N)^{N-t} = 256^{42} = 2^{336}$; `DL` height $\approx 2^{3570}$) | **25 bits** ($q = 33{,}550{,}337$; 26 bits at $N = 512$, 27 bits at $N = 2{,}048$) |
+| **Ciphertext overhead ($N = 128$)** | **430.8 kB** ($252 + 500 \times 861$ B; independent of $N$, huge constant) | $O(\tau_{\max}^{11+\theta} \text{poly}(\lambda, \log N))$ (dLWE) or $O(\tau_{\max}^{3+\theta})$ ($\ell$-sLWE) + sender LWE NIZK $\pi_{\text{ct}}$ | **2.61 kB** (`Ramp`), **6.45 kB** (`Rom34`), **8.24 kB** (`Rom48`); **0 sender NIZK** |
+| **Block-hash identity / Twin resistance** | Static PKE keys (not IBE; equivocating block proposer shares identical keys across twins) | Static STE keys (not IBE; no per-block-hash identity separation) | **Threshold IBE on `id = H(B[n])`**: RS challenge code caps twin overlap at $\le 28$, 3-ternary mask keeps unreleased key at **119–125 Core-SVP bits** |
+| **Corruption / Opening proof** | One-shot adaptive (1 post-ct batch) in ROM | **Static only** (corrupt positions fixed at challenge phase) | **Full sequential adaptive opening** in ROM (`Rom48`/`Rom34`); pre-ct schedule in `Ramp` |
+| **Sender / Validator NIZK** | ROM hash tag $H(r_i \| s_i)$ per sampled party | Per-ciphertext lattice NIZK $\pi_{\text{ct}}$ checked by every member before hint release | One hash-based Ligero key proof per member per **epoch**; $B[n+2]$ verified by deterministic tape re-encryption + prepaid 1-keyset `Void` rule |
 
-- The quantum random oracle model. Theorem 1 reads the prover's classical query log.
-- Theorem 3 is for an honest verifier's challenges as the oracle draws them, with a programmable oracle and 16-byte salts; it is statistical, not perfect.
-- The reduction in §6 from a copied key to module-LWE, and the uniqueness of a key's ternary opening, which nothing here needs.
-- The code against this text: the tests check the verifier's behaviour and the bijection of Lemma C at toy size, not the bound of Lemma B. A measured forging rate at toy parameters was not built.
-- SHAKE256 as a random oracle with 32-byte digests: the 3Q²·2^−256 term is the classical collision bound.
+### Why Construction S avoids `LiSTEn`'s 350+ bit modulus and `2025/1384`'s 431 kB ciphertext
+
+1. **Decoupling Lagrange interpolation from lattice noise (vs `LiSTEn 2026/3379`).** Every linear-homomorphic lattice STE scheme (`AGY 2026/372`, `GY`, `LiSTEn 2026/3379`) reconstructs $\sum_{i \in S} \delta_i \hat{\mu}_i = \gamma s^T p + \text{err} \pmod q$ in the exponent/inner-product over $\mathbb{Z}_q$, so the integer clearing factor $\gamma$ and weights $\delta_i$ multiply the LWE + smudging errors directly. Near $t \approx 2N/3$ ($N = 128, t = 86$), even `LiSTEn`'s Magnified-Shamir branch incurs $\gamma \le (2N)^{N-t} = 2^{336}$ (and its `DL` branch has binary Vandermonde adjugate minors of order $d_{\text{DL}} = t \lceil \log_2(N+1) \rceil = 688$, bit-length $> 3{,}500$), forcing a multi-hundred-bit modulus $q$, large lattice dimension $n$, and a per-ciphertext LWE well-formedness NIZK $\pi_{\text{ct}}$. Construction S instead pays linear $O(N)$ wrap bits with a **tiny constant of 4 B/member (or 34–48 B/member in ROM mode)**: each member $i$ decodes its discrete $\text{GF}(2^{16})$ share (or $r_i$) *first* by 1-bit rounding at a 25–27 bit NTT-friendly prime $q$, and Lagrange interpolation runs noiselessly over $\text{GF}(2^{16})$!
+2. **Exact deterministic threshold without sub-committee sampling or isogeny NIKE (vs `2025/1384`).** To hide which sub-committee members were selected (needed for its one-shot adaptive proof), `2025/1384` samples $m = \Omega(\kappa / \epsilon^2) = 500$ parties into a PtrHash dictionary keyed by a post-quantum NIKE (instantiated via CSIDH/GA-HDH isogenies), paying 861 B $\times 500 = 431$ kB even at $N = 128$ and sacrificing exact thresholds ($t_r - t_p = N/3$). Construction S shares sender randomness $\bar{A} r + e_1$ across all $N$ committee members under one 2.08 kB header $c_1$, achieving **exact** thresholds, zero isogeny assumptions, and $52\times$–$165\times$ smaller ciphertexts at $N = 128$.

@@ -1,6 +1,6 @@
 # S with ramp-packed sliced wraps
 
-The section of 2026-12-22 at the end adds the proof of well-formed keys and changes the registration calls. The section of 2026-12-21 is kept as written; where it says registrations are assumed honest, or treats rank 4 and rank 5 alike, the later section replaces it. **Rank 5 is the specified parameter set** (`Setup::new`); rank 4 is kept as a labelled comparison (`Setup::comparison_rank_4`). The proof system's specification and proofs are in [SOUNDNESS.md](SOUNDNESS.md).
+The section of **2026-12-23** at the end upgrades the mask distribution to a **sum of 3 independent ternaries** (restoring post-1-release Core-SVP from 58.4 bits to **125.3 / 119.1 / 113.6 bits** across `N = 128 / 512 / 2,048` while keeping wrap decryption failure below `2^-157`), upgrades the Ligero epoch registration proof (`src/proof.rs`, [SOUNDNESS.md](SOUNDNESS.md)) to prove the 3-ternary mask + 1-ternary secret relation with zero norm slack, adds **`Mode::Rom48`** with a complete adaptive-opening IND-CPA/FO proof in the random-oracle model, implements **Row (ii) directory-free validator verification with non-empty batch indexing** (`src/dirfree.rs`), and wires Construction S and the `buy_every_ticket_and_spoil_all_ciphertexts` prepaid-gas `Void` test into `research/ef-mempool-a`. Earlier dated sections (2026-12-21 and 2026-12-22) are retained as historical record; where parameters or wire lengths moved, the 2026-12-23 section supersedes them. **Rank 5 is the specified parameter set** (`Setup::new`); rank 4 is kept as a labelled comparison (`Setup::comparison_rank_4`).
 
 ## 2026-12-21 · Rust implementation and measurements
 
@@ -260,3 +260,77 @@ The sizes at N = 128, 512 and 2,048 in the tables above already had 12 bits at r
 - **Smaller proofs.** A Merkle multiproof saves about 25 kB. A sumcheck over the same commitment with a free row layout would open columns of 256 to 512 entries, for about 300 kB [INFERRED, unsized beyond that], at the price of a zero-knowledge sumcheck. Below that needs a different commitment; these moduli rule out a plain FRI domain.
 - **Prover speed**, threads, constant time, erasure of the witness and coins.
 - The measurement example of the earlier section now registers through proofs, on all cores, and takes committee sizes as arguments. Rerun at N = 128 only: the sizes match the earlier table [RAN `--example measure 128`]. Its timings at 512 and 2,048 were not rerun.
+
+---
+
+## 2026-12-23 · Sum-of-3-ternaries mask, `Mode::Rom48` adaptive theorem, Row (ii) directory-free verification, and prepaid `Void` settlement
+
+Tags: **[READ]** read directly in this lane; **[RAN]** executed in this lane with outputs saved; **[PROVED]** proved in [SOUNDNESS.md](SOUNDNESS.md).
+
+### 1. Closing the 1-release sibling-block leak via sum-of-3-ternaries mask
+
+`docs/reeval/lattice-tier.md` §6.1 and `onerelease/leak.py` identified that when both $(x, x')$ and $(y, y')$ are uniform ternary, a single honest release $z = x + c y$ (which also reveals $z' = u - \bar{A}^T z = x' + c y'$) hits $\pm 2$ on $2/9 = 22.22\%$ of coordinates, pinning $284.4$ of $1{,}280$ secret coordinates of $y$ and $284.4$ error coordinates of $y'$ (exact noiseless equations!) and dropping rank-5 post-1-release primal uSVP from $136.7$ bits to **$58.4$ Core-SVP bits** ($\beta = 200$).
+
+**Implemented fix (`src/lib.rs`, `src/cipher.rs`, `src/proof.rs`, `reference.py`, `onerelease/leak.py`).**
+- Keep $(y, y')$ uniform ternary in $\{-1, 0, 1\}^{256 K}$, and draw the mask $(x, x')$ as the **sum of $3$ independent uniform ternaries**:
+  $$x = x^{(1)} + x^{(2)} + x^{(3)}, \qquad x' = x'^{(1)} + x'^{(2)} + x'^{(3)} \in \{-3, \dots, 3\}^{256 K}.$$
+- Released keys satisfy $\|z\|_\infty \le 4$ and $\|u - \bar{A}^T z\|_\infty \le 4$, packed at $4$ bits per coefficient (`z + 4`, $640$ B at rank 5, checked by `Committee::check`).
+- Because $L_1 = 4 \cdot 256 = 1{,}024$ doubles from $512$, flooding standard deviation scales to $S_0 \sqrt{2 K N} \cdot 1{,}024$, the ring modulus steps $+1$ bit across the three committee tiers ($q = 33{,}550{,}337$ at $25$ bits for $N \le 128$; $67{,}104{,}769$ at $26$ bits for $129 \le N \le 512$; $134{,}176{,}769$ at $27$ bits for $513 \le N \le 2{,}048$), and $c_1$ compression uses $d_u = 13$ bits at rank 5 ($12$ at rank-4 comparison).
+- By exact scale invariance, the wrap decoding margin at rank 5 is **$17.30\sigma$ (tail $2^{-220}$) for honest keys** and **$14.56\sigma$–$14.59\sigma$ (tail $2^{-157.2}$ to $2^{-157.8} < 2^{-150}$) for the worst key admitted by the registration proof** (`x_1 = x_2 = x_3 = c_0 y` with all entries $\pm 1$ on a ground challenge $c_0$, verified across all boundaries in `tests::the_worst_admitted_key_meets_the_failure_target`).
+
+**[RAN `uv run --with numpy python3 -I onerelease/leak.py` -> `onerelease/out/leak.out`; `python_reference` passes byte-for-byte]:**
+
+| Rank $K$ | $N$ | $q$ (bits) | $y$ known ($\|z\|=4$) | $y$ two-value ($\|z\|=3$) | $y$ full ternary ($\|z\|\le 2$) | $y'$ exact eqs | Pre-release Core-SVP | Post-1-release Core-SVP |
+|---:|---:|---|---|---|---|---|---:|---:|
+| **5** | **128** | $33{,}550{,}337$ (25) | $2.42\%$ ($31.6/1280$) | $9.92\%$ | $87.66\%$ | $2.53\%$ | $136.7$ bits | **$125.3$ bits** ($\beta = 429$) |
+| **5** | **512** | $67{,}104{,}769$ (26) | $2.49\%$ ($31.6/1280$) | $9.94\%$ | $87.57\%$ | $2.46\%$ | $130.2$ bits | **$119.1$ bits** ($\beta = 408$) |
+| **5** | **2,048** | $134{,}176{,}769$ (27) | $2.51\%$ ($31.6/1280$) | $9.78\%$ | $87.71\%$ | $2.40\%$ | $124.1$ bits | **$113.6$ bits** ($\beta = 389$) |
+| 4 (comp.) | 256 | $67{,}104{,}769$ (26) | $2.44\%$ ($25.3/1024$) | $9.87\%$ | $87.69\%$ | $2.48\%$ | $96.4$ bits | **$88.2$ bits** ($\beta = 302$) |
+
+Theoretical fractions: known $2/81 = 2.47\%$, two-value $8/81 = 9.88\%$, three-value $71/81 = 87.65\%$; conditional entropy $1.3655$ bits/coeff; posterior std on unpinned coordinates $0.7160$. Ciphertext-side post-CSR Hint-MLWE ($\sigma_0 = \sigma_s / 2 = 7.95 > \sqrt{2}\,\eta_{2^{-128}}(\mathbb{Z}^{2560}) = 7.87$) stands at **$168.5$ / $159.4$ / $151.0$ Core-SVP bits** at $N = 128 / 512 / 2{,}048$.
+
+### 2. Upgraded Ligero epoch registration proof (`src/proof.rs`, `SOUNDNESS.md` §§1–5)
+
+To prove $a_s = \bar{A}^T(x_{s,1} + x_{s,2} + x_{s,3}) + (x'_{s,1} + x'_{s,2} + x'_{s,3})$ and $b_s = \bar{A}^T y_s + y'_s$ with **zero norm slack** using only the existing cubic check $u(u-1)(u+1) = 0$ (and keeping the public directory at **1 pair = 2 columns per slot**), `src/proof.rs` indexes the subgroup $S$ by slot ($\ell = 256$, $h = 2{,}048$, $\text{cosets} = 4$, $n = 8{,}192$, $t = 138$ queries, $k = 394$, $g_{\text{len}} = 1{,}162$, $P = 4{,}293$):
+- Each slot commits $6 m$ witness coordinates $(x_{s,1}, x_{s,2}, x_{s,3}, x'_{s,1}, x'_{s,2}, y_s)$ plus $5$ extension blinding polynomials ($B_0$ and $b_1 \dots b_4$, $30$ base rows).
+- The final error summands $x'_{s,3} = a_s - \bar{A}^T(x_{s,1} + x_{s,2} + x_{s,3}) - x'_{s,1} - x'_{s,2}$ and $y'_s = b_s - \bar{A}^T y_s$ are computed linearly at each opened column and tested under the same cubic $u^3 - u = 0$.
+- Knowledge soundness error is at most $Q \cdot 2^{-128.65} + 3 Q^2 \cdot 2^{-256}$ ($\varepsilon_1 = 8{,}192 / q^6 \le 2^{-137.00}$, $\varepsilon_2 = (4{,}293/8{,}192)^{138} = 2^{-128.65}$), and the algebraic view bijection is verified in `proof::tests::every_passing_view_comes_from_exactly_one_choice_of_coins`.
+
+**[RAN `cargo run --release --example keyproof` (256-slot epoch, 1 thread, Apple Silicon Mac)]:**
+
+| $K$ | $N$ | Pair B | Pairs / 256-slot epoch | Proof B | Proof B / slot | Prove (`register`) ms | Keygen-only ms | Verify (`admit`) ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **5** | **128** | 8,000 | 2,048,000 | **3,340,218** | **13,048** | **1,723** | 22 | **49** |
+| **5** | **512** | 8,320 | 2,129,920 | **3,497,014** | **13,660** | **1,745** | 21 | **50** |
+| **5** | **2,048** | 8,640 | 2,211,840 | **3,655,740** | **14,280** | **1,763** | 21 | **51** |
+| 4 | 128 | 6,400 | 1,638,400 | 2,731,670 | 10,671 | 1,379 | 17 | 41 |
+| 4 | 512 | 6,656 | 1,703,936 | 2,838,600 | 11,088 | 1,419 | 17 | 42 |
+| 4 | 2,048 | 6,912 | 1,769,472 | 2,924,262 | 11,423 | 1,401 | 17 | 42 |
+
+**[RAN `cargo run --release --example measure 128 512 2048` (256 B payload, median of 7 runs)]:**
+
+| $K$ | $N$ | $t$ | Mode | CT overhead B | Tape B in `B[n+2]` | Pair B | Release B | Encrypt ms | Release µs | Combine ms | Decrypt ms |
+|---:|---:|---:|:---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **5** | **128** | 86 | `Ramp` | **2,608** | 172 | 8,000 | 640 | 2.053 | 4.018 | 2.086 | 2.314 |
+| **5** | **128** | 86 | `Exact128` | **6,192** | 1,376 | 8,000 | 640 | 3.657 | 4.018 | 2.014 | 4.777 |
+| **5** | **128** | 86 | `Rom48` | **8,240** | **32** | 8,000 | 640 | 3.717 | 4.018 | 2.088 | 4.898 |
+| **5** | **512** | 342 | `Ramp` | **4,144** | 684 | 8,320 | 640 | 9.707 | 4.262 | 8.337 | 11.812 |
+| **5** | **512** | 342 | `Exact128` | **18,480** | 5,472 | 8,320 | 640 | 15.992 | 4.262 | 8.158 | 21.563 |
+| **5** | **512** | 342 | `Rom48` | **26,672** | **32** | 8,320 | 640 | 16.287 | 4.262 | 8.229 | 21.882 |
+| **5** | **2,048** | 1,366 | `Ramp` | **10,288** | 2,732 | 8,640 | 640 | 65.388 | 4.698 | 32.907 | 91.841 |
+| **5** | **2,048** | 1,366 | `Exact128` | **67,632** | 21,856 | 8,640 | 640 | 91.351 | 4.698 | 33.167 | 131.558 |
+| **5** | **2,048** | 1,366 | `Rom48` | **100,400** | **32** | 8,640 | 640 | 92.525 | 4.698 | 32.979 | 132.964 |
+
+### 3. Row (ii) directory-free validator verification & prepaid-gas 1-keyset `Void` rule
+
+- **Row (ii) directory-free verification + non-empty batch indexing (`src/dirfree.rs`, `research/ef-mempool-a/src/srpw_mempool.rs`).**
+  Validators on chain store **0 bytes of the pair directory**: `BatchTracker` / `ValidatorState` holds only the **32-byte per-validator epoch root** (`EpochTree::root`, $4{,}096$ B total at $N = 128$). Empty slots with zero seen encrypted transactions carry **0 witness bytes** and consume **0 registered pairs** (`empty_slots_consume_zero_pairs_and_carry_zero_bytes_in_row_ii`). On an active slot, the $t$ releasing validators supply `(z_i, z'_i)` ($1{,}280$ B, 0 column bytes) + 17-hash Merkle path ($544$ B) so any validator recomputes $u_i = \bar{A}^T z_i + z'_i \pmod q$ directly and checks `H(u_i)` against `root_i`, while Merkle column openings (`SilentColumn`, $4{,}000$ B column $u_j$ + $544$ B path at $N = 128$) are required **only for the $\le N - t$ silent validators** ($348.0$ kB total at $N = 128, t = 86$, nearly $3\times$ below the $1.02$ MB slot directory).
+- **Prepaid-gas 1-keyset-per-slot `Void` settlement (`src/block.rs`, `out/void-bytes.txt`, `tests::buy_every_ticket_and_spoil_all_ciphertexts`, `research/ef-mempool-a/tests/srpw.rs`).**
+  Every ticket reserves gas for $1$ slot key-set (`(2 + 642 t) * gas_per_byte`: $55{,}214$ B = $2.21$ M gas at $40$ gas/B for $N = 128, t = 86$, $3.7\%$ of a $60$ M block). In $B[n+2]$, valid tickets carry only their compact tape ($32$ B in `Rom48`, $172$ B in `Ramp`), while any number of malformed ciphertexts ($1$ or $64$) triggers **at most ONE slot key-set** ($55{,}212$ B of releases), whose calldata cost is split equally across voided tickets' reservations while refunding $100\%$ of every honest ticket's reservation. `buy_every_ticket_and_spoil_all_ciphertexts` tests an attacker buying $63$ of $64$ tickets and stuffing all $63$ with malformed ciphertexts beside $1$ honest encrypted swap: the honest swap executes with $0$ dispute gas charged, $B[n+2]$ carries $1$ key-set (not $63$), framing the honest swap as `Void` is rejected with `Invalid::NotVoid`, and the attacker pays $100\%$ of the key-set gas.
+
+### 4. Adaptive-opening ROM theorem & literature positioning (`SOUNDNESS.md` §§8–10)
+
+- **`Mode::Rom48` (and 34 B/member `Rom34` at $6{,}448$ B $\approx 6.3$ kB for $N = 128$):** [SOUNDNESS.md](SOUNDNESS.md) §8 (`Theorem S-ROM`) proves full sequential adaptive-opening IND-CPA security in the ROM with bound $\text{Adv}^{\text{reg-ext}}(q_H) + N \cdot (512 \cdot \text{Adv}^{\text{3-tern-pair}}_K + \text{Adv}^{\text{CSR}}_{K, N} + q_H \cdot 2^{-128}) + q_H \cdot 2^{-127} + \text{Adv}^{\text{AEAD}}$, closing the selective-opening circularity of `docs/reeval/lattice-tier.md` §6.3 via per-member early-terminating bad-query games $G_{\text{bad}, i^*}$.
+- **`Mode::Ramp` ($2{,}608$ B at $N = 128$):** [SOUNDNESS.md](SOUNDNESS.md) §9 (`Theorem S-Ramp`) proves the complete pre-ciphertext-schedule reduction and states the standalone packed-MLWE Threshold Selective-Opening open lemma required to drop $\binom{N}{|O^*|}$ for post-ciphertext schedules at 4 B/member.
+- **Literature comparison ([SOUNDNESS.md](SOUNDNESS.md) §10):** Against **Hall-Andersen–Simkin–Wagner (`ePrint 2025/1384`)**, Construction S provides exact thresholds ($t$ vs $t-1$ in `Rom48`, or constant $16$-share ramp gap vs `2025/1384`'s soft $N/3$ gap requiring $m \ge 500$), block-hash IBE twin separation, pure Module-LWE + SHAKE256 (no CSIDH/GA-HDH isogeny NIKE), and **$52\times$–$165\times$ smaller ciphertexts** ($2.61$–$8.24$ kB vs $430.8$ kB PQ overhead). Against **`LiSTEn` (`ePrint 2026/3379`)**, decoding discrete $\text{GF}(2^{16})$ shares *before* Lagrange interpolation avoids integer clearing factors ($\gamma \le (2N)^{N-t} = 2^{336}$ on `MS` and $> 2^{3500}$ on `DL` at $N = 128, t = 86$), keeping a **25–27 bit machine-word prime $q$** instead of a $> 350$-bit super-polynomial modulus, eliminating per-ciphertext sender LWE NIZKs, and achieving adaptive opening rather than static-only security.
+

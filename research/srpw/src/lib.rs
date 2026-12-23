@@ -5,6 +5,7 @@
 //! one-release guard or production sampler.
 mod block;
 mod cipher;
+pub mod dirfree;
 mod field;
 mod index;
 mod proof;
@@ -13,6 +14,10 @@ mod wire;
 mod zq;
 
 pub use block::{Entry, Invalid, KeyPart, Opened, Settled, release_len, settle};
+pub use dirfree::{
+    AuthenticatedRelease, BatchTracker, DirFreeError, DirectoryFreeWitness, EpochTree, FullRelease,
+    SilentColumn, SlotSpec, build_directory_free_witness,
+};
 pub use index::ChallengeCode;
 use ring::{D, Poly, Ring};
 use sha3::{
@@ -37,16 +42,33 @@ pub enum Error {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Mode {
-    /// One packed polynomial, t-16 perfectly private shares.
+    /// One packed polynomial, t-16 perfectly private shares (4 B/member wrap, 2t B tape).
     Ramp,
-    /// Eight parallel two-symbol packings. t-1 leaves 128 bits unknown.
+    /// Eight parallel two-symbol packings. t-1 leaves 128 bits unknown (32 B/member wrap, 16t B tape).
     Exact128,
+    /// Adaptive-opening ROM wrap mode: 32 B wrap of a 128-bit random r_i plus
+    /// 16 B ROM-masked Exact128 share w_i = H(r_i) XOR s_i (48 B/member wrap, 32 B seed tape).
+    Rom48,
 }
 impl Mode {
     fn width(self) -> usize {
         match self {
             Self::Ramp => 1,
+            Self::Exact128 | Self::Rom48 => 8,
+        }
+    }
+    pub(crate) fn tag(self) -> u8 {
+        match self {
+            Self::Ramp => 1,
             Self::Exact128 => 8,
+            Self::Rom48 => 48,
+        }
+    }
+    pub(crate) fn wrap_bytes(self) -> usize {
+        match self {
+            Self::Ramp => 4,
+            Self::Exact128 => 32,
+            Self::Rom48 => 48,
         }
     }
 }
@@ -95,7 +117,8 @@ pub const EPOCH_SLOTS: usize = 256;
 pub const RANK: usize = 5;
 
 /// What a member posts for an epoch: one pair per slot, in slot order, and
-/// one proof that every column of them is A^T x + x' with ternary x, x'.
+/// one proof that every slot's a-column is a sum of 3 ternary MLWE samples
+/// and b-column is a ternary MLWE sample.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registration {
     pub pairs: Vec<Vec<u8>>,
@@ -105,13 +128,22 @@ pub struct Registration {
 /// A registration whose proof verified for this member and epoch. Only
 /// `Setup::admit` makes one.
 pub struct Admitted {
-    member: usize,
-    epoch: Epoch,
-    pairs: Vec<Vec<u8>>,
+    pub(crate) member: usize,
+    pub(crate) epoch: Epoch,
+    pub(crate) pairs: Vec<Vec<u8>>,
 }
 
-/// One slot's samples: x, x', y, y'.
-type Samples = [Vector; 4];
+impl Admitted {
+    pub fn member(&self) -> usize {
+        self.member
+    }
+    pub fn epoch(&self) -> Epoch {
+        self.epoch
+    }
+}
+
+/// One slot's ternary summands: x_1, x_2, x_3, x'_1, x'_2, x'_3, y, y'.
+type Samples = [Vector; 8];
 
 impl Setup {
     /// The specified parameter set: rank 5. Public seed, independent of
@@ -121,14 +153,14 @@ impl Setup {
         Self::with_rank(seed, n, RANK)
     }
 
-    /// Rank 4, for comparison only. A member may register x = c0 * y with
-    /// every coefficient at +-1, so that its key for a block whose
-    /// challenge is c0 has every coefficient at +-2. At rank 4 and the
+    /// Rank 4, for comparison only. A member may register x_1 = x_2 = x_3 = c0 * y
+    /// with every coefficient at +-1, so that its key for a block whose
+    /// challenge is c0 has every coefficient at +-4. At rank 4 and the
     /// largest committee of each modulus (128, 512, 2048) the bound on a
     /// decoding failure of that member's own wrap is then 2^-98, short
     /// of the 2^-128 target (13.1 standard deviations). Rank 5 with
-    /// 12 bits of c1 keeps at least 14.5 standard deviations at every
-    /// committee size.
+    /// 13 bits of c1 keeps at least 14.5 standard deviations (tail < 2^-157)
+    /// at every committee size.
     pub fn comparison_rank_4(seed: Hash, n: usize) -> Result<Self, Error> {
         Self::with_rank(seed, n, 4)
     }
@@ -138,14 +170,13 @@ impl Setup {
             return Err(Error::Parameters);
         }
         let bits = match n {
-            1..=128 => 24,
-            129..=512 => 25,
-            _ => 26,
+            1..=128 => 25,
+            129..=512 => 26,
+            _ => 27,
         };
-        // Rank 5 keeps 12 bits of c1 at every committee size: with 11, the
-        // worst key a member may register misses the failure target for
-        // n in 129..=256 and 513..=1024.
-        let du = if k == 5 { 12 } else { 11 };
+        // Rank 5 keeps 13 bits of c1 at every committee size so wrap failure
+        // stays < 2^-157 even for the worst admitted key (||z||_inf = 4).
+        let du = if k == 5 { 13 } else { 12 };
         let ring = Ring::new(bits);
         let field = zq::Field::new(ring.q as u32, bits);
         let shape = proof::Shape::standard();
@@ -185,8 +216,12 @@ impl Setup {
         })
     }
 
+    pub fn release_entry_len(&self) -> usize {
+        2 + self.k * D * 4 / 8
+    }
+
     fn fits(&self, epoch: &Epoch, member: usize) -> bool {
-        member < self.n && epoch.slots >= 1 && 2 * epoch.slots <= self.shape.ell
+        member < self.n && epoch.slots >= 1 && epoch.slots <= self.shape.ell
     }
 
     /// Member numbers are zero-based roster indices. The registration is
@@ -258,27 +293,37 @@ impl Setup {
             .collect()
     }
 
-    /// Pairs, secrets and the proof's witness (x then y of every slot).
+    /// Pairs, secrets and the proof's witness ([x_1, x_2, x_3, x'_1, x'_2, y] per slot).
     fn build(
         &self,
         member: usize,
         samples: Vec<Samples>,
     ) -> (Vec<Vec<u8>>, Vec<Secret>, Vec<Vec<u32>>) {
         let mut out = (vec![], vec![], vec![]);
-        for [x, x1, y, y1] in samples {
-            let a = self.product_plus(&x, &x1, true);
-            let b = self.product_plus(&y, &y1, true);
+        let add3 = |u: &[Poly], v: &[Poly], w: &[Poly]| -> Vector {
+            (0..self.k)
+                .map(|j| std::array::from_fn(|h| u[j][h] + v[j][h] + w[j][h]))
+                .collect()
+        };
+        for [x1, x2, x3, x1p, x2p, x3p, y, yp] in samples {
+            let x = add3(&x1, &x2, &x3);
+            let xp = add3(&x1p, &x2p, &x3p);
+            let a = self.product_plus(&x, &xp, true);
+            let b = self.product_plus(&y, &yp, true);
             out.0
                 .push(pack(a.into_iter().chain(b).flatten(), self.bits));
-            for v in [&x, &y] {
-                let column = v.iter().flatten().map(|&c| self.field.signed(c as i64));
-                out.2.push(column.collect());
+            let mut slot_wit = Vec::with_capacity(6 * self.k * D);
+            for v in [&x1, &x2, &x3, &x1p, &x2p, &y] {
+                slot_wit.extend(v.iter().flatten().map(|&c| self.field.signed(c as i64)));
             }
+            out.2.push(slot_wit);
             out.1.push(Secret {
                 member,
                 code: self.code,
                 x,
+                x_err: xp,
                 y,
+                y_err: yp,
             });
         }
         out
@@ -421,6 +466,41 @@ impl Setup {
         self.committee_of(slot, &pairs, t, mode)
     }
 
+    /// Committee for non-empty batch `batch` at `slot`, from admitted registrations.
+    pub fn committee_for_batch(
+        &self,
+        slot: u64,
+        batch: usize,
+        roster: &[Admitted],
+        t: usize,
+        mode: Mode,
+    ) -> Result<Committee<'_>, Error> {
+        let Some(first) = roster.first() else {
+            return Err(Error::Parameters);
+        };
+        let epoch = first.epoch;
+        if batch >= epoch.slots {
+            return Err(Error::Parameters);
+        }
+        if let Some(i) =
+            (0..roster.len()).find(|&i| roster[i].member != i || roster[i].epoch != epoch)
+        {
+            return Err(Error::Registration(i));
+        }
+        let pairs: Vec<&[u8]> = roster.iter().map(|a| &a.pairs[batch][..]).collect();
+        self.committee_of(slot, &pairs, t, mode)
+    }
+
+    pub(crate) fn committee_of_batch(
+        &self,
+        slot: u64,
+        roster: &[&[u8]],
+        t: usize,
+        mode: Mode,
+    ) -> Result<Committee<'_>, Error> {
+        self.committee_of(slot, roster, t, mode)
+    }
+
     /// Decode full precision columns, in roster order. This checks syntax
     /// only: with shared sender randomness, columns that nobody proved
     /// well formed let their owners read every other member's wrap.
@@ -434,12 +514,6 @@ impl Setup {
         if roster.len() != self.n || t > self.n || t < 16 / mode.width() {
             return Err(Error::Parameters);
         }
-        let mut h = Shake256::default();
-        h.update(b"srpw/1/roster");
-        h.update(&self.domain);
-        h.update(&slot.to_be_bytes());
-        h.update(&(t as u32).to_be_bytes());
-        h.update(&[mode.width() as u8]);
         let mut pairs = Vec::with_capacity(self.n);
         for (i, raw) in roster.iter().enumerate() {
             if raw.len() != 2 * self.k * D * self.bits / 8 {
@@ -449,16 +523,15 @@ impl Setup {
             if pair.iter().flatten().any(|&v| v >= self.ring.q) {
                 return Err(Error::Registration(i));
             }
-            h.update(raw);
             let b = pair.split_off(self.k);
             pairs.push((pair, b));
         }
         Ok(Committee {
             setup: self,
+            slot,
             pairs,
             t,
             mode,
-            domain: read(&mut h.finalize_xof()),
         })
     }
 }
@@ -490,7 +563,9 @@ pub struct Secret {
     member: usize,
     code: ChallengeCode,
     x: Vector,
+    x_err: Vector,
     y: Vector,
+    y_err: Vector,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -505,17 +580,30 @@ impl Secret {
         let z = identity(&self.x, &self.y, &self.code, self.member, id);
         Release {
             member: self.member,
-            bytes: pack(z.into_iter().flatten().map(|v| v + 2), 3),
+            bytes: pack(z.into_iter().flatten().map(|v| v + 4), 4),
+        }
+    }
+
+    /// Consumes the slot secret and emits both `z = x + c*y` and `z' = x' + c*y'`
+    /// so Row (ii) directory-free validators can recompute `u = A^T z + z'`
+    /// without holding the pair directory.
+    pub fn release_with_error(self, id: &Hash) -> FullRelease {
+        let z = identity(&self.x, &self.y, &self.code, self.member, id);
+        let z_err = identity(&self.x_err, &self.y_err, &self.code, self.member, id);
+        FullRelease {
+            member: self.member,
+            z_bytes: pack(z.into_iter().flatten().map(|v| v + 4), 4),
+            z_err_bytes: pack(z_err.into_iter().flatten().map(|v| v + 4), 4),
         }
     }
 }
 
 pub struct Committee<'s> {
     setup: &'s Setup,
+    slot: u64,
     pairs: Vec<(Vector, Vector)>,
     t: usize,
     mode: Mode,
-    domain: Hash,
 }
 
 /// Reusable for every transaction on this block.
@@ -526,25 +614,33 @@ pub struct Combined<'c, 's> {
 }
 
 impl<'s> Committee<'s> {
-    fn public_key(&self, i: usize, id: &Hash) -> Vector {
+    pub(crate) fn public_key(&self, i: usize, id: &Hash) -> Vector {
         let (a, b) = &self.pairs[i];
-        identity(a, b, &self.setup.code, i, id)
+        let q = self.setup.ring.q;
+        let mut u = identity(a, b, &self.setup.code, i, id);
+        for v in u.iter_mut().flatten() {
+            *v = v.rem_euclid(q);
+        }
+        u
+    }
+    pub(crate) fn all_public_keys(&self, id: &Hash) -> Vec<Vector> {
+        (0..self.setup.n).map(|i| self.public_key(i, id)).collect()
     }
     fn checked(&self, id: &Hash, r: &Release) -> Result<Vector, Error> {
         let s = self.setup;
         let i = r.member;
-        if i >= s.n || r.bytes.len() != s.k * D * 3 / 8 {
+        if i >= s.n || r.bytes.len() != s.k * D * 4 / 8 {
             return Err(Error::InvalidRelease(i));
         }
-        let z = vectors(unpack(&r.bytes, 3).map(|v| v - 2), s.k);
-        if z.iter().flatten().any(|&v| v > 2) {
+        let z = vectors(unpack(&r.bytes, 4).map(|v| v - 4), s.k);
+        if z.iter().flatten().any(|&v| v > 4) {
             return Err(Error::InvalidRelease(i));
         }
         let az = s.ring.apply(&s.matrix, &z, true);
         let u = self.public_key(i, id);
         if u.iter().flatten().zip(az.iter().flatten()).any(|(&a, &b)| {
             let d = (a - b).rem_euclid(s.ring.q);
-            d > 2 && d < s.ring.q - 2
+            d > 4 && d < s.ring.q - 4
         }) {
             return Err(Error::InvalidRelease(i));
         }

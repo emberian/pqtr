@@ -21,6 +21,22 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 M = [
+    # Construction S (`srpw`) mempool binding (`src/srpw_mempool.rs`).
+    ("srpw-empty-slot-consumes-batch", "src/srpw_mempool.rs",
+     "        if included.is_empty() {\n            // Non-empty batch indexing: 0 seen tickets -> 0 consumed pairs, 0 bytes!\n            return Ok(SrpwAction::Empty);\n        }",
+     "        if included.is_empty() {\n            self.secrets.remove(&view.next_batch);\n            return Ok(SrpwAction::Empty);\n        }",
+     "empty_slots_consume_zero_pairs_and_carry_zero_bytes_in_row_ii",
+     "an empty slot consumes zero registered pairs"),
+    ("srpw-accept-unverified-release", "src/srpw_mempool.rs",
+     "                && sr.verify(&self.verifiers[sr.position].1)",
+     "",
+     "searched_twin_block_stays_closed_and_member_restart_is_durable",
+     "only releases signed for the block and batch count"),
+    ("srpw-skip-etx-signature", "src/srpw_mempool.rs",
+     "            if etx.block != block || etx.index != j || !etx.valid(chain) {\n                return Err(VerifyBlockError::InvalidEtx(j));\n            }",
+     "            if false {\n                return Err(VerifyBlockError::InvalidEtx(j));\n            }",
+     "buy_every_ticket_and_spoil_all_ciphertexts",
+     "the validator checks every seen ticket's one-time signature"),
     # The code-indexed binding.
     ("indexed-member-releases-a-cover", "src/slot.rs",
      "        if let Some((code, position)) = self.index {\n",

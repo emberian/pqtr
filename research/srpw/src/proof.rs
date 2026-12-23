@@ -1,27 +1,36 @@
-//! Proof that registered columns are well formed.
+//! Proof that registered slot pairs are well formed under the sum-of-3-ternaries
+//! mask distribution.
 //!
-//! Statement, for public columns c_0..c_(L-1) in R_q^K (a member's a and b
-//! of every slot of an epoch): there are x_j with every coefficient of x_j
-//! and of c_j - A^T x_j in {-1, 0, 1}. The bounds are exact.
+//! Statement, for public pairs (a_0, b_0)..(a_(E-1), b_(E-1)) in R_q^K x R_q^K
+//! (a member's slot pairs of an epoch): for every slot s < E there are ternary
+//! vectors x_(s,1), x_(s,2), x_(s,3), x'_(s,1), x'_(s,2), x'_(s,3), y_s, y'_s
+//! with every coefficient in {-1, 0, 1} such that
+//!   a_s = A^T (x_(s,1) + x_(s,2) + x_(s,3)) + (x'_(s,1) + x'_(s,2) + x'_(s,3))
+//!   b_s = A^T y_s + y'_s.
+//! The bounds are exact (zero norm slack): ||x_s||_inf <= 3, ||x'_s||_inf <= 3,
+//! ||y_s||_inf <= 1, ||y'_s||_inf <= 1, so ||z||_inf <= 4 and ||u - A^T z||_inf <= 4.
 //!
 //! The proof is an interleaved Reed-Solomon proof with Merkle-committed
-//! columns (Ligero, eprint 2022/1608), laid out so that the errors need no
-//! commitment. Row r of the witness matrix holds coefficient r of every
-//! x_j, as the values at the `ell` points of a subgroup S of a polynomial
-//! p_r of degree below k = ell + t; the other t coefficients are random.
-//! A column of the encoded matrix is then p(eta) in Z_q^(256 K), a ring
-//! vector, and the matching column of the error rows is the public
-//! C(eta) - A^T p(eta), with C the same encoding of the public columns.
+//! columns (Ligero, eprint 2022/1608), laid out by slot on a subgroup S of
+//! order `ell` so that the final error component of each column need not be
+//! committed. For slot s, the 6m witness rows hold
+//!   (x_(s,1), x_(s,2), x_(s,3), x'_(s,1), x'_(s,2), y_s)
+//! as the values at zeta^s in S of polynomials p_r of degree below k = ell + t;
+//! the other t coefficients are random. At an opened column eta, the two
+//! remaining ternary error vectors are computed linearly from the public pairs
+//! and the opened column:
+//!   e_a(eta) = A_pub(eta) - A^T (u_0(eta) + u_1(eta) + u_2(eta)) - u_3(eta) - u_4(eta)
+//!   e_b(eta) = B_pub(eta) - A^T u_5(eta).
 //!
 //! The verifier draws alpha and gamma in the degree-6 extension, receives
-//!   w = B_0 + sum alpha_r p_r + sum alpha_(m+i) b_i          (degree < k)
-//!   g = (sum gamma_r (p_r^3 - p_r) + sum gamma_(m+r) (e_r^3 - e_r)) / Z_S
-//!       + b_1 + X^ell b_2 + X^(2 ell) b_3                    (Z_S = X^ell - 1)
-//! and checks both at t random columns. B_0 and b_1..b_3 are committed
+//!   w = B_0 + sum alpha_r p_r + sum alpha_(6m+i) b_(i+1)     (degree < k)
+//!   g = (sum gamma_r (p_r^3 - p_r) + sum gamma_(6m+r) (e_r^3 - e_r)) / Z_S
+//!       + b_1 + X^ell b_2 + X^(2 ell) b_3 + X^(3 ell) b_4    (Z_S = X^ell - 1)
+//! and checks both at t random columns. B_0 and b_1..b_4 are committed
 //! random rows over the extension; because the b_i are rows of the tested
 //! code, the mask of g is a polynomial wherever the rows agree with
-//! codewords. Sending the quotient g is what forces the sum to vanish on
-//! S, which is the claim that every coefficient is ternary.
+//! codewords. Sending the quotient g forces all 8m cubic terms per slot to
+//! vanish on S, proving every secret and error summand is in {-1, 0, 1}.
 //!
 //! Soundness, by stage (BCIKS, eprint 2020/654, Theorem 1.6 at the unique
 //! decoding radius, for the first):
@@ -44,13 +53,17 @@ use crate::{
 };
 use sha3::digest::XofReader;
 
-/// Committed base rows that only blind: B_0, b_1, b_2, b_3.
-const BLIND: usize = 4 * EXT;
+/// Committed witness ring-vectors per slot: x_1, x_2, x_3, x'_1, x'_2, y.
+pub(crate) const WIT_BLOCKS: usize = 6;
+/// Quotient blinding polynomials over the extension: b_1, b_2, b_3, b_4.
+pub(crate) const G_MASKS: usize = 4;
+/// Committed base rows that only blind: B_0 and b_1..b_4.
+const BLIND: usize = (1 + G_MASKS) * EXT;
 const SALT: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
-    /// Columns proved, padded with zero columns to a power of two.
+    /// Slots proved, padded with zero slots to a power of two.
     pub ell: usize,
     /// Order of the subgroup whose cosets carry the code.
     pub h: usize,
@@ -67,7 +80,7 @@ impl Shape {
         self.h * self.cosets
     }
     pub fn g_len(&self) -> usize {
-        2 * self.ell + self.k()
+        (G_MASKS - 1) * self.ell + self.k()
     }
     /// The most columns that can satisfy both checks when the statement is
     /// false and no first-stage event happened: all but e + 1 (rows far
@@ -84,12 +97,12 @@ impl Shape {
     pub fn challenge_bits(&self, q: u32) -> f64 {
         EXT as f64 * (q as f64).log2() - (self.n() as f64).log2()
     }
-    /// Up to 256 slots, at 2^-128 per stage for the three moduli.
+    /// Up to 256 slots, at 2^-128 per stage for all moduli.
     pub fn standard() -> Self {
         let mut shape = Self {
-            ell: 512,
-            h: 4096,
-            cosets: 2,
+            ell: 256,
+            h: 2048,
+            cosets: 4,
             t: 128,
         };
         while shape.query_bits() < 128.0 {
@@ -102,11 +115,11 @@ impl Shape {
     pub fn check(&self) {
         let (k, h) = (self.k(), self.h);
         assert!(self.ell.is_power_of_two() && h.is_power_of_two() && self.cosets.is_power_of_two());
-        // Masking g needs the quotient to be shorter than the mask.
-        assert!(self.ell + 2 >= 2 * self.t && self.t >= 1);
+        // Masking g needs deg(c_gamma / Z_S) = 3k - 3 - ell < g_len.
+        assert!((G_MASKS - 2) * self.ell + 2 >= 2 * self.t && self.t >= 1);
         // One coset determines the cubic sum and Z_S g.
         assert!(self.g_len() + self.ell <= h && 3 * k - 2 <= h);
-        // The weights of 2^26-sized terms are summed without reduction.
+        // The weights of 2^27-sized terms are summed with periodic reduction.
         assert!(self.ell <= 2048 && k < self.n());
     }
 }
@@ -173,6 +186,7 @@ pub(crate) struct Ctx<'s> {
     small: Domain,
     big: Domain,
     m: usize,
+    m_wit: usize,
 }
 
 /// Everything the prover draws.
@@ -194,12 +208,15 @@ struct Committed {
 impl<'s> Ctx<'s> {
     pub fn new(s: &'s Setup, shape: Shape) -> Self {
         shape.check();
+        assert!(shape.cosets < (s.field.q as usize - 1) / shape.h);
+        let m = s.k * D;
         Self {
             s,
             shape,
             small: Domain::new(&s.field, shape.ell),
             big: Domain::new(&s.field, shape.h),
-            m: s.k * D,
+            m,
+            m_wit: WIT_BLOCKS * m,
         }
     }
     fn f(&self) -> &Field {
@@ -236,7 +253,7 @@ impl<'s> Ctx<'s> {
     pub fn draw(&self, rng: &mut impl XofReader) -> Randomness {
         let (f, sh) = (self.f(), self.shape);
         let mut row = |len| (0..len).map(|_| f.sample(rng)).collect::<Vec<_>>();
-        let rho = (0..self.m).map(|_| row(sh.t)).collect();
+        let rho = (0..self.m_wit).map(|_| row(sh.t)).collect();
         let blind = (0..BLIND).map(|_| row(sh.k())).collect();
         let salts = (0..sh.n()).map(|_| read(rng)).collect();
         Randomness { rho, blind, salts }
@@ -244,8 +261,8 @@ impl<'s> Ctx<'s> {
 
     fn commit(&self, xs: &[Vec<u32>], rand: &Randomness) -> Committed {
         let (f, sh) = (self.f(), self.shape);
-        let mut coef = Vec::with_capacity(self.m + BLIND);
-        for r in 0..self.m {
+        let mut coef = Vec::with_capacity(self.m_wit + BLIND);
+        for r in 0..self.m_wit {
             let mut row = vec![0; sh.ell];
             for (slot, x) in row.iter_mut().zip(xs) {
                 *slot = x[r];
@@ -280,8 +297,8 @@ impl<'s> Ctx<'s> {
     }
 
     /// w, g, and whether the cubic sum vanished on S (it does exactly when
-    /// the committed witness and its errors are ternary, up to the choice
-    /// of gamma).
+    /// every committed witness summand and derived error summand is ternary,
+    /// up to the choice of gamma).
     fn respond(
         &self,
         cols: &[Vec<u32>],
@@ -289,54 +306,96 @@ impl<'s> Ctx<'s> {
         alpha: &[Ext],
         gamma: &[Ext],
     ) -> (Vec<Ext>, Vec<Ext>, bool) {
-        let (f, sh, m) = (self.f(), self.shape, self.m);
+        let (f, sh, m, m_wit) = (self.f(), self.shape, self.m, self.m_wit);
         let (k, h) = (sh.k(), sh.h);
-        let blind =
-            |i: usize, d: usize| -> Ext { std::array::from_fn(|l| c.coef[m + EXT * i + l][d]) };
+        let blind = |i: usize, d: usize| -> Ext {
+            std::array::from_fn(|l| c.coef[m_wit + EXT * i + l][d])
+        };
         let w: Vec<Ext> = (0..k)
             .map(|d| {
                 let mut acc = [0u64; EXT];
-                for (a, row) in alpha.iter().zip(&c.coef[..m]) {
+                for (r, (a, row)) in alpha.iter().zip(&c.coef[..m_wit]).enumerate() {
                     for l in 0..EXT {
                         acc[l] += a[l] as u64 * row[d] as u64;
                     }
+                    if r % 256 == 255 {
+                        acc = acc.map(|x| f.red(x) as u64);
+                    }
                 }
                 let mut v = f.ext_add(&acc.map(|x| f.red(x)), &blind(0, d));
-                for i in 1..4 {
-                    v = f.ext_add(&v, &f.ext_mul(&alpha[m + i - 1], &blind(i, d)));
+                for i in 1..=G_MASKS {
+                    v = f.ext_add(&v, &f.ext_mul(&alpha[m_wit + i - 1], &blind(i, d)));
                 }
                 v
             })
             .collect();
 
-        // Error rows, coefficient by coefficient: A^T is linear over Z_q.
-        let mut err = vec![vec![0; k]; m];
-        for (r, row) in err.iter_mut().enumerate() {
-            let mut public = vec![0; sh.ell];
-            for (slot, col) in public.iter_mut().zip(cols) {
-                *slot = col[r];
+        // Derived error rows, coefficient by coefficient: A^T is linear over Z_q.
+        // err_a = A_pub - A^T(p_0 + p_1 + p_2) - p_3 - p_4, err_b = B_pub - A^T p_5.
+        let slots = cols.len() / 2;
+        let mut err_a = vec![vec![0; k]; m];
+        let mut err_b = vec![vec![0; k]; m];
+        for r in 0..m {
+            let mut pub_a = vec![0; sh.ell];
+            let mut pub_b = vec![0; sh.ell];
+            for s in 0..slots {
+                pub_a[s] = cols[2 * s][r];
+                pub_b[s] = cols[2 * s + 1][r];
             }
-            self.small.transform(f, &mut public, true);
-            row[..sh.ell].copy_from_slice(&public);
+            self.small.transform(f, &mut pub_a, true);
+            self.small.transform(f, &mut pub_b, true);
+            err_a[r][..sh.ell].copy_from_slice(&pub_a);
+            err_b[r][..sh.ell].copy_from_slice(&pub_b);
         }
         for d in 0..k {
-            let v: Vec<u32> = c.coef[..m].iter().map(|row| row[d]).collect();
-            for (row, x) in err.iter_mut().zip(self.apply(&v)) {
-                row[d] = f.sub(row[d], x);
+            let va: Vec<u32> = (0..m)
+                .map(|r| {
+                    f.add(
+                        f.add(c.coef[r][d], c.coef[m + r][d]),
+                        c.coef[2 * m + r][d],
+                    )
+                })
+                .collect();
+            for (r, x) in self.apply(&va).into_iter().enumerate() {
+                let e1 = c.coef[3 * m + r][d];
+                let e2 = c.coef[4 * m + r][d];
+                err_a[r][d] = f.sub(f.sub(f.sub(err_a[r][d], x), e1), e2);
+            }
+            let vb: Vec<u32> = (0..m).map(|r| c.coef[5 * m + r][d]).collect();
+            for (r, x) in self.apply(&vb).into_iter().enumerate() {
+                err_b[r][d] = f.sub(err_b[r][d], x);
             }
         }
 
         // The cubic sum on the first coset, then its coefficients.
         let mut acc = vec![[0u64; EXT]; h];
-        for r in 0..m {
-            let e = self.big.evaluate(f, &err[r], self.shift(0));
+        for r in 0..m_wit {
             for j in 0..h {
-                let (a, b) = (self.cube(c.evals[r][j]) as u64, self.cube(e[j]) as u64);
+                let u_cube = self.cube(c.evals[r][j]) as u64;
                 for l in 0..EXT {
-                    acc[j][l] += gamma[r][l] as u64 * a + gamma[m + r][l] as u64 * b;
+                    acc[j][l] += gamma[r][l] as u64 * u_cube;
                 }
             }
             if r % 256 == 255 {
+                for x in acc.as_flattened_mut() {
+                    *x = f.red(*x) as u64;
+                }
+            }
+        }
+        for x in acc.as_flattened_mut() {
+            *x = f.red(*x) as u64;
+        }
+        for r in 0..m {
+            let ea = self.big.evaluate(f, &err_a[r], self.shift(0));
+            let eb = self.big.evaluate(f, &err_b[r], self.shift(0));
+            for j in 0..h {
+                let (ca, cb) = (self.cube(ea[j]) as u64, self.cube(eb[j]) as u64);
+                for l in 0..EXT {
+                    acc[j][l] +=
+                        gamma[m_wit + r][l] as u64 * ca + gamma[m_wit + m + r][l] as u64 * cb;
+                }
+            }
+            if r % 128 == 127 {
                 for x in acc.as_flattened_mut() {
                     *x = f.red(*x) as u64;
                 }
@@ -358,7 +417,7 @@ impl<'s> Ctx<'s> {
         }
         let exact = cubic[..sh.ell].iter().all(|x| *x == ZERO);
         let mut g = cubic[sh.ell..sh.ell + sh.g_len()].to_vec();
-        for i in 0..3 {
+        for i in 0..G_MASKS {
             for d in 0..k {
                 let slot = &mut g[i * sh.ell + d];
                 *slot = f.ext_add(slot, &blind(i + 1, d));
@@ -377,54 +436,86 @@ impl<'s> Ctx<'s> {
         p: usize,
         column: &[u32],
     ) -> (Ext, Ext) {
-        let (f, sh, m) = (self.f(), self.shape, self.m);
+        let (f, sh, m, m_wit) = (self.f(), self.shape, self.m, self.m_wit);
         let eta = self.point(p);
         let eta_l = f.pow(eta, sh.ell as u64);
         let vanish = f.sub(eta_l, 1);
-        let (u, masks) = column.split_at(m);
+        let (u, masks) = column.split_at(m_wit);
         let blind = |i: usize| -> Ext { std::array::from_fn(|l| masks[EXT * i + l]) };
 
         let mut acc = [0u64; EXT];
-        for r in 0..m {
+        for r in 0..m_wit {
             for l in 0..EXT {
                 acc[l] += alpha[r][l] as u64 * u[r] as u64;
-            }
-        }
-        let mut for_w = f.ext_add(&acc.map(|x| f.red(x)), &blind(0));
-        for i in 1..4 {
-            for_w = f.ext_add(&for_w, &f.ext_mul(&alpha[m + i - 1], &blind(i)));
-        }
-
-        // The public columns at eta: Lagrange weights on the subgroup are
-        // zeta^j (eta^ell - 1) / (ell (eta - zeta^j)).
-        let scale = f.mul(vanish, f.inv(sh.ell as u32));
-        let mut public = vec![0u64; m];
-        for (j, col) in cols.iter().enumerate() {
-            let zeta = self.small.w[j];
-            let weight = f.mul(f.mul(scale, zeta), f.inv(f.sub(eta, zeta))) as u64;
-            for (acc, &c) in public.iter_mut().zip(col) {
-                *acc += weight * c as u64;
-            }
-        }
-        let image = self.apply(u);
-        let mut acc = [0u64; EXT];
-        for r in 0..m {
-            let e = f.sub(f.red(public[r]), image[r]);
-            let (a, b) = (self.cube(u[r]) as u64, self.cube(e) as u64);
-            for l in 0..EXT {
-                acc[l] += gamma[r][l] as u64 * a + gamma[m + r][l] as u64 * b;
             }
             if r % 256 == 255 {
                 acc = acc.map(|x| f.red(x) as u64);
             }
         }
-        let mask = f.ext_add(
-            &blind(1),
-            &f.ext_add(
-                &f.ext_scale(&blind(2), eta_l),
-                &f.ext_scale(&blind(3), f.mul(eta_l, eta_l)),
-            ),
-        );
+        let mut for_w = f.ext_add(&acc.map(|x| f.red(x)), &blind(0));
+        for i in 1..=G_MASKS {
+            for_w = f.ext_add(&for_w, &f.ext_mul(&alpha[m_wit + i - 1], &blind(i)));
+        }
+
+        // The public slot pairs at eta: Lagrange weights on the subgroup are
+        // zeta^s (eta^ell - 1) / (ell (eta - zeta^s)).
+        let scale = f.mul(vanish, f.inv(sh.ell as u32));
+        let slots = cols.len() / 2;
+        let mut pub_a = vec![0u64; m];
+        let mut pub_b = vec![0u64; m];
+        for s in 0..slots {
+            let zeta = self.small.w[s];
+            let weight = f.mul(f.mul(scale, zeta), f.inv(f.sub(eta, zeta))) as u64;
+            for (acc_a, &ca) in pub_a.iter_mut().zip(&cols[2 * s]) {
+                *acc_a += weight * ca as u64;
+            }
+            for (acc_b, &cb) in pub_b.iter_mut().zip(&cols[2 * s + 1]) {
+                *acc_b += weight * cb as u64;
+            }
+            if s % 128 == 127 {
+                for x in &mut pub_a {
+                    *x = f.red(*x) as u64;
+                }
+                for x in &mut pub_b {
+                    *x = f.red(*x) as u64;
+                }
+            }
+        }
+        let ua_sum: Vec<u32> = (0..m)
+            .map(|r| f.add(f.add(u[r], u[m + r]), u[2 * m + r]))
+            .collect();
+        let img_a = self.apply(&ua_sum);
+        let img_b = self.apply(&u[5 * m..6 * m]);
+        let mut acc = [0u64; EXT];
+        for r in 0..m_wit {
+            let u_cube = self.cube(u[r]) as u64;
+            for l in 0..EXT {
+                acc[l] += gamma[r][l] as u64 * u_cube;
+            }
+            if r % 256 == 255 {
+                acc = acc.map(|x| f.red(x) as u64);
+            }
+        }
+        acc = acc.map(|x| f.red(x) as u64);
+        for r in 0..m {
+            let ea = f.sub(
+                f.sub(f.sub(f.red(pub_a[r]), img_a[r]), u[3 * m + r]),
+                u[4 * m + r],
+            );
+            let eb = f.sub(f.red(pub_b[r]), img_b[r]);
+            let (ca, cb) = (self.cube(ea) as u64, self.cube(eb) as u64);
+            for l in 0..EXT {
+                acc[l] +=
+                    gamma[m_wit + r][l] as u64 * ca + gamma[m_wit + m + r][l] as u64 * cb;
+            }
+            if r % 128 == 127 {
+                acc = acc.map(|x| f.red(x) as u64);
+            }
+        }
+        let mut mask = ZERO;
+        for i in (1..=G_MASKS).rev() {
+            mask = f.ext_add(&f.ext_scale(&mask, eta_l), &blind(i));
+        }
         let for_g = f.ext_add(&acc.map(|x| f.red(x)), &f.ext_scale(&mask, vanish));
         (for_w, for_g)
     }
@@ -437,7 +528,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// First challenge: one coefficient per witness row and per b_i, then
-    /// one per ternary constraint row.
+    /// one per ternary constraint row (6m committed + 2m derived errors).
     fn first(&self, statement: &Hash, root: &Hash) -> (Hash, Vec<Ext>, Vec<Ext>) {
         let ch: Hash = read(&mut xof(&[b"srpw/1/keyproof/ch1", statement, root]));
         let mut rng = xof(&[b"srpw/1/keyproof/combine", &ch]);
@@ -446,8 +537,8 @@ impl<'s> Ctx<'s> {
                 .map(|_| self.f().sample_ext(&mut rng))
                 .collect::<Vec<_>>()
         };
-        let alpha = draw(self.m + 3);
-        let gamma = draw(2 * self.m);
+        let alpha = draw(self.m_wit + G_MASKS);
+        let gamma = draw(self.m_wit + 2 * self.m);
         (ch, alpha, gamma)
     }
     /// Second challenge: the queried columns, distinct and ascending.
@@ -540,7 +631,11 @@ impl<'s> Ctx<'s> {
         let (ch, alpha, gamma) = self.first(statement, &root);
         let depth = sh.n().trailing_zeros() as usize;
         for p in self.second(&ch, w_raw, g_raw) {
-            let column = unpack(take(packed_len(self.m + BLIND, f.bits))?, self.m + BLIND, f)?;
+            let column = unpack(
+                take(packed_len(self.m_wit + BLIND, f.bits))?,
+                self.m_wit + BLIND,
+                f,
+            )?;
             let salt: [u8; SALT] = take(SALT)?.try_into().unwrap();
             let mut hash = self.leaf(&salt, column.iter().copied());
             for level in 0..depth {

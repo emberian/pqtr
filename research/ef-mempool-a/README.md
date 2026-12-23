@@ -15,13 +15,16 @@ under those keys, and a member releases for the seen tickets once it holds B[n+1
 then erases what it held for the slot.
 
 Keys fixed before a block exists are shared by two blocks of one proposer in one slot. The crate
-builds five ways to bind a ciphertext to a fork (`src/lib.rs`): keys per slot with a refusal rule
+builds six ways to bind a ciphertext to a fork (`src/lib.rs`): keys per slot with a refusal rule
 (`slot`), keys per ticket fetched from each member (`ticketbound`), a pad per ciphertext
 (`shares`), private delivery of a symmetric key per member with 32 bytes per member in the
-public ciphertext (`private`), and code-indexed slot keys (`slot`, `Member::indexed`), in which
+public ciphertext (`private`), code-indexed slot keys (`slot`, `Member::indexed`), in which
 each member's key for a block is the symbol of a Reed–Solomon codeword of the block hash at the
 member's position, so that two blocks of one slot share at most k − 1 members' keys and the twin
-stays closed for every t ≥ f + k (REPORT.md §2.7). In the first two a member releases seeds, and its leaves commit a
+stays closed for every t ≥ f + k (REPORT.md §2.7), and Construction S lattice TIBE
+(`srpw_mempool`, `tests/srpw.rs`) with sum-of-3-ternaries mask, Reed–Solomon challenge indexing,
+Row (ii) directory-free validator verification (32-byte per-validator epoch roots, 0 bytes and
+0 consumed pairs on empty slots), and the prepaid-gas 1-keyset-per-slot `Void` dispute rule. In the first two a member releases seeds, and its leaves commit a
 hash of each seed. In the last two a member decapsulates what senders chose and never releases a
 seed; its lanes are of `pqtr-sched`'s sealed kind, whose leaves commit the keys and no function
 of a seed (`Member::sealed`; REPORT.md §8).

@@ -29,7 +29,7 @@ fn the_standard_shape_gives_128_bits_at_each_stage() {
     let shape = Shape::standard();
     assert_eq!(
         (shape.t, shape.k(), shape.n(), shape.passing()),
-        (145, 657, 8192, 4424)
+        (138, 394, 8192, 4293)
     );
     assert!(shape.query_bits() >= 128.0);
     assert!(
@@ -40,15 +40,15 @@ fn the_standard_shape_gives_128_bits_at_each_stage() {
         .query_bits()
             < 128.0
     );
-    for q in [16_760_833, 33_550_337, 67_104_769] {
+    for q in [16_760_833, 33_550_337, 67_104_769, 134_176_769] {
         assert!(
             shape.challenge_bits(q) >= 128.0,
             "{}",
             shape.challenge_bits(q)
         );
     }
-    // Five base elements would not do.
-    assert!(5.0 * 16_760_833f64.log2() < 128.0);
+    // Five base elements would not do at the 25-bit modulus.
+    assert!(5.0 * 33_550_337f64.log2() < 128.0);
 }
 
 #[test]
@@ -61,11 +61,12 @@ fn every_part_of_a_proof_is_checked() {
         assert!(ctx.verify(&statement, &cols, &proof));
 
         let bits = s.field.bits;
+        let m_wit = WIT_BLOCKS * k * D;
         let w = 32;
         let g = w + packed_len(TOY.k() * EXT, bits);
         let column = g + packed_len(TOY.g_len() * EXT, bits);
-        let masks = column + packed_len(k * D, bits) - 1;
-        let salt = column + packed_len(k * D + BLIND, bits);
+        let masks = column + packed_len(m_wit, bits) - 1;
+        let salt = column + packed_len(m_wit + BLIND, bits);
         let path = salt + SALT;
         let second = path + 32 * 9;
         // Four queries; two of them may coincide.
@@ -117,13 +118,15 @@ fn a_changed_combination_or_quotient_is_refused() {
     let (statement, cols, xs) = instance(&s, 0);
     let (honest, exact) = ctx.prove_any(&statement, &cols, &xs, &[1; 32], |_, _| ());
     assert!(exact && ctx.verify(&statement, &cols, &honest));
-    // Bit 0 of a 24-bit element: the element stays below q.
-    for byte in [0, 3 * (EXT * TOY.k() - 1)] {
+    let w_bytes = packed_len(TOY.k() * EXT, s.field.bits);
+    let g_bytes = packed_len(TOY.g_len() * EXT, s.field.bits);
+    // Bit 0 of an interior byte: the 25-bit element stays below q and padding bits stay 0.
+    for byte in [0, w_bytes - 2] {
         let (proof, _) = ctx.prove_any(&statement, &cols, &xs, &[1; 32], |w, _| w[byte] ^= 1);
-        assert!(unpack_ext(&proof[32..32 + 3 * EXT * TOY.k()], TOY.k(), &s.field).is_some());
+        assert!(unpack_ext(&proof[32..32 + w_bytes], TOY.k(), &s.field).is_some());
         assert!(!ctx.verify(&statement, &cols, &proof));
     }
-    for byte in [0, 3 * (EXT * TOY.g_len() - 1)] {
+    for byte in [0, g_bytes - 2] {
         let (proof, _) = ctx.prove_any(&statement, &cols, &xs, &[1; 32], |_, g| g[byte] ^= 1);
         assert!(!ctx.verify(&statement, &cols, &proof));
     }
@@ -135,9 +138,9 @@ fn a_changed_combination_or_quotient_is_refused() {
 /// run without the change is accepted.
 #[test]
 fn a_second_encoding_of_a_proof_is_refused() {
-    // 25-bit modulus; t = 5 leaves two padding bits after w and after g.
+    // 25-bit modulus (n <= 128); t = 5 leaves padding bits after w and after g.
     let shape = Shape { t: 5, ..TOY };
-    let s = Setup::new([8; 32], 300).unwrap();
+    let s = Setup::new([8; 32], 16).unwrap();
     let ctx = Ctx::new(&s, shape);
     let f = &s.field;
     let (statement, cols, xs) = instance(&s, 0);
@@ -193,9 +196,9 @@ fn a_second_encoding_of_a_proof_is_refused() {
     assert!(plus_q >= 2 && padded == 1);
 }
 
-/// One coefficient of the witness or of an error outside {-1, 0, 1}, in
-/// any column and row, and the honest algorithm has no proof; the proof
-/// it would send with the remainder dropped is refused.
+/// One coefficient of the witness or of a derived error outside {-1, 0, 1},
+/// in any slot, witness block and row, and the honest algorithm has no proof;
+/// the proof it would send with the remainder dropped is refused.
 #[test]
 fn a_witness_that_is_not_ternary_has_no_proof() {
     let s = Setup::new([8; 32], 16).unwrap();
@@ -208,31 +211,50 @@ fn a_witness_that_is_not_ternary_has_no_proof() {
         let (proof, exact) = ctx.prove_any(&statement, cols, xs, &[2; 32], |_, _| ());
         assert!(!exact && !ctx.verify(&statement, cols, &proof));
     };
-    for (j, r) in [(0, 0), (7, 300), (15, m - 1)] {
-        // The witness moves and the key does not: the error moves by A^T.
+    // Check perturbations across both the 3-ternary a-column witness blocks (0..5)
+    // and the b-column witness block (5).
+    for (slot, block, r) in [
+        (0, 0, 0),
+        (3, 1, 300),
+        (5, 2, m - 1),
+        (2, 3, 77),
+        (6, 4, 512),
+        (7, 5, m - 1),
+    ] {
+        let row = block * m + r;
+        // The witness moves by three (outside {-1, 0, 1}) and the key does not.
         let mut other = xs.clone();
-        other[j][r] = f.add(other[j][r], 1);
+        other[slot][row] = f.add(other[slot][row], 3);
         refused(&cols, &other);
-        // The key moves by one: the secret is ternary, the error is not,
-        // unless it was -1 or 0 there. So move it by three.
+        // The public column moves by three: witness is ternary, derived error is not.
+        let col_idx = if block < 5 { 2 * slot } else { 2 * slot + 1 };
         let mut key = cols.clone();
-        key[j][r] = f.add(key[j][r], 3);
+        key[col_idx][r] = f.add(key[col_idx][r], 3);
         refused(&key, &xs);
-        // Secret 2 with the key that belongs to it.
+        // Witness coordinate 2 with the public column adjusted to keep the derived error ternary!
         let mut two = xs.clone();
-        two[j][r] = 2;
-        let mut delta = vec![0; m];
-        delta[r] = f.sub(2, xs[j][r]);
+        two[slot][row] = 2;
+        let diff = f.sub(2, xs[slot][row]);
         let mut key = cols.clone();
-        for (c, d) in key[j].iter_mut().zip(ctx.apply(&delta)) {
-            *c = f.add(*c, d);
+        if block < 3 || block == 5 {
+            let mut delta = vec![0; m];
+            delta[r] = diff;
+            for (c, d) in key[col_idx].iter_mut().zip(ctx.apply(&delta)) {
+                *c = f.add(*c, d);
+            }
+        } else {
+            // Committed error summand x'_1 or x'_2 set to 2, public a_s shifted by diff
+            // so derived x'_3 stays ternary!
+            key[col_idx][r] = f.add(key[col_idx][r], diff);
         }
         refused(&key, &two);
     }
-    // A column that is no key at all.
-    let mut key = cols.clone();
-    key[4] = (0..m).map(|i| f.red(i as u64 * 0x9e37_79b9)).collect();
-    refused(&key, &xs);
+    // A column that is no key at all (both an a-column and a b-column).
+    for bad_col in [4, 5] {
+        let mut key = cols.clone();
+        key[bad_col] = (0..m).map(|i| f.red(i as u64 * 0x9e37_79b9)).collect();
+        refused(&key, &xs);
+    }
 }
 
 /// prod (X - x), low coefficient first.
@@ -309,14 +331,19 @@ fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
     let s = Setup::new([5; 32], 16).unwrap();
     let ctx = Ctx::new(&s, TOY);
     let (f, m) = (&s.field, s.k * D);
+    let m_wit = WIT_BLOCKS * m;
     let (ell, t, k, g_len) = (TOY.ell, TOY.t, TOY.k(), TOY.g_len());
     assert_eq!(
-        m * t + BLIND * k,
-        (m + BLIND) * t + EXT * (k - t) + EXT * (g_len - t)
+        m_wit * t + BLIND * k,
+        (m_wit + BLIND) * t + EXT * (k - t) + EXT * (g_len - t)
     );
     let mut rng = xof(&[b"a view"]);
-    let alpha: Vec<Ext> = (0..m + 3).map(|_| f.sample_ext(&mut rng)).collect();
-    let gamma: Vec<Ext> = (0..2 * m).map(|_| f.sample_ext(&mut rng)).collect();
+    let alpha: Vec<Ext> = (0..m_wit + G_MASKS)
+        .map(|_| f.sample_ext(&mut rng))
+        .collect();
+    let gamma: Vec<Ext> = (0..m_wit + 2 * m)
+        .map(|_| f.sample_ext(&mut rng))
+        .collect();
     let picks = [3usize, 200, 256, 511];
     let points = picks.map(|p| ctx.point(p));
     let z = vanishing(f, &points);
@@ -326,7 +353,7 @@ fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
         // The view, from public data alone.
         let columns: Vec<Vec<u32>> = picks
             .iter()
-            .map(|_| (0..m + BLIND).map(|_| f.sample(&mut rng)).collect())
+            .map(|_| (0..m_wit + BLIND).map(|_| f.sample(&mut rng)).collect())
             .collect();
         let targets: Vec<(Ext, Ext)> = picks
             .iter()
@@ -358,7 +385,7 @@ fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
         }
 
         // The coins. Row randomness from the opened witness entries.
-        let rho: Vec<Vec<u32>> = (0..m)
+        let rho: Vec<Vec<u32>> = (0..m_wit)
             .map(|r| {
                 let mut message = vec![0; ell];
                 for (slot, x) in message.iter_mut().zip(&xs) {
@@ -393,14 +420,14 @@ fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
         let (w0, g0, exact) = ctx.respond(&cols, &ctx.commit(&xs, &bare), &alpha, &gamma);
         assert!(exact);
         // b_i = (interpolant of its opened entries) + Z_T b'_i, and the
-        // b'_i are the three blocks of (g - g0 - interpolants) / Z_T.
+        // b'_i are the G_MASKS blocks of (g - g0 - interpolants) / Z_T.
         let opened = |i: usize| -> Vec<Ext> {
             columns
                 .iter()
-                .map(|c| std::array::from_fn(|l| c[m + EXT * i + l]))
+                .map(|c| std::array::from_fn(|l| c[m_wit + EXT * i + l]))
                 .collect()
         };
-        let through: Vec<Vec<Ext>> = (1..4)
+        let through: Vec<Vec<Ext>> = (1..=G_MASKS)
             .map(|i| interpolate(f, &points, &opened(i)))
             .collect();
         let mut rest = plus(f, &g, &g0, true);
@@ -419,7 +446,7 @@ fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
             }
         }
         assert!(rest.iter().all(|x| *x == ZERO));
-        let mut masks: Vec<Vec<Ext>> = (0..3)
+        let mut masks: Vec<Vec<Ext>> = (0..G_MASKS)
             .map(|i| {
                 plus(
                     f,
@@ -432,7 +459,7 @@ fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
         let mut first = plus(f, &w, &w0, true);
         for (i, b) in masks.iter().enumerate() {
             for (slot, x) in first.iter_mut().zip(b) {
-                *slot = f.ext_sub(slot, &f.ext_mul(&alpha[m + i], x));
+                *slot = f.ext_sub(slot, &f.ext_mul(&alpha[m_wit + i], x));
             }
         }
         masks.insert(0, first);

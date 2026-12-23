@@ -1,0 +1,19 @@
+this file's sampler gives reference.py's 256 pairs and 256 releases byte for byte: True
+
+One release per slot pair (sum-of-3-ternaries mask x, x'; ternary secret y, y')
+(every posterior set below was checked to contain the true coefficient; every known value equals it;
+ every exact equation holds on the true y; for every member the sibling key z + (c* - c) y passes
+ Committee::check (||z||, ||z'|| <= 4) under the sibling's public key, and the released z fails it wherever c* != c)
+
+| rank | n | q (bits) | members | y known (|z|=4) | y two-value (|z|=3) | y full ternary (|z|<=2) | y' known (exact eqs) | pre-rel Core-SVP | post-1-rel Core-SVP |
+|---:|---:|---|---:|---|---|---|---|---:|---:|
+| 5 | 128 | 33550337 (25) | 128 | 3967 (2.42 %) | 16255 (9.92 %) | 143618 (87.66 %) | 4149 (2.53 %) | 136.7 b | 125.3 b (beta=429) |
+| 5 | 512 | 67104769 (26) | 128 | 4084 (2.49 %) | 16282 (9.94 %) | 143474 (87.57 %) | 4033 (2.46 %) | 130.2 b | 119.1 b (beta=408) |
+| 5 | 2048 | 134176769 (27) | 128 | 4117 (2.51 %) | 16020 (9.78 %) | 143703 (87.71 %) | 3936 (2.40 %) | 124.1 b | 113.6 b (beta=389) |
+| 4 | 256 | 67104769 (26) | 128 | 3202 (2.44 %) | 12931 (9.87 %) | 114939 (87.69 %) | 3247 (2.48 %) | 96.4 b | 88.2 b (beta=302) |
+
+expected fractions for sum-of-3-ternaries x and ternary y: known 2/81 = 2.47 %, two-value 8/81 = 9.88 %, full ternary 71/81 = 87.65 %
+per member at rank 5 (1,280 coefficients): 31.6 known coefficients of y and 31.6 exact equations (down from 284.4)
+residual posterior entropy: 1.3655 bits/coeff, posterior std on unknown coordinates: 0.7160
+
+two releases of one pair under different challenges recover y exactly: True

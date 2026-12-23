@@ -75,9 +75,9 @@ pub enum Invalid {
     NotVoid(u32),
 }
 
-/// Bytes of one release in a key set: member (2 bytes) and the key.
+/// Bytes of one release in a key set: member (2 bytes) and the 4-bit-packed key.
 pub fn release_len(c: &Committee) -> usize {
-    2 + c.setup.k * crate::ring::D * 3 / 8
+    2 + c.setup.k * crate::ring::D * 4 / 8
 }
 
 impl KeyPart {

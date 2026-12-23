@@ -26,7 +26,15 @@ CASES = [
     ("block.rs", [("Some(i) => each + u64::from((i as u64) < rest),", "Some(_) => each,")],
      "tests::a_spoiler_in_every_slot_pays_for_its_key_set"),
     ("block.rs", [("                None => 0,\n", "                None => each,\n")],
-     "tests::a_spoiler_in_every_slot_pays_for_its_key_set"),
+     "tests::buy_every_ticket_and_spoil_all_ciphertexts"),
+    # Row (ii) directory-free verification and non-empty batch indexing (src/dirfree.rs).
+    ("dirfree.rs", [("if verify_merkle(leaf, merkle_idx, &auth.path) != self.roots[i] {", "if false {")],
+     "tests::row_ii_directory_free_validator_and_nonempty_batch_indexing"),
+    ("dirfree.rs", [("if verify_merkle(leaf, merkle_idx, &col.path) != self.roots[j] {", "if false {")],
+     "tests::row_ii_directory_free_validator_and_nonempty_batch_indexing"),
+    ("dirfree.rs", [("DirectoryFreeWitness::Empty => Ok(vec![]),",
+                     "DirectoryFreeWitness::Empty => { self.next_batch += 1; Ok(vec![]) },")],
+     "tests::row_ii_directory_free_validator_and_nonempty_batch_indexing"),
     # The challenge code (src/index.rs).
     ("index.rs", [("let y = self.field.evaluate(&self.message(id), i as u16);",
                    "let y = self.field.evaluate(&self.message(id), (i % 16) as u16);")],
@@ -34,9 +42,9 @@ CASES = [
     ("index.rs", [("if name >> 8 == 1 { 1 } else { -1 },", "1,")], "index::tests::names_are_one_to_one"),
     ("index.rs", [("let width = if s == 0 { usize::from(NAME) } else { m };\n            out.push",
                    "let width = m;\n            out.push")], "index::tests::parameters"),
-    ("lib.rs", [("d > 2 && d < s.ring.q - 2", "false")], "tests::release_mutations"),
+    ("lib.rs", [("d > 4 && d < s.ring.q - 4", "false")], "tests::release_mutations"),
     ("lib.rs", [("if seen[r.member]", "if false")], "tests::release_mutations"),
-    ("cipher.rs", [("if self.header(id, tape) != header {", "if false {")],
+    ("cipher.rs", [("if self.build_header(tape) != header {", "if false {")],
      "cipher::tests::reauthenticated_absent_wrap"),
     # Shares 14 and 31 are the same evaluation.
     ("field.rs", [("(rows, targets)", "(rows, &targets.iter().map(|x| x & 14).collect::<Vec<_>>())")],
@@ -52,9 +60,11 @@ CASES = [
      "tests::malformed_registrations_name_their_member"),
     ("lib.rs", [("if values.iter().any(|&v| v >= self.field.q) {", "if false {")],
      "tests::malformed_registrations_name_their_member"),
-    ("lib.rs", [("roster[i].member != i || roster[i].epoch != epoch", "roster[i].epoch != epoch")],
+    ("lib.rs", [("        if index >= epoch.slots as u64 {\n            return Err(Error::Parameters);\n        }\n        if let Some(i) =\n            (0..roster.len()).find(|&i| roster[i].member != i || roster[i].epoch != epoch)",
+                 "        if index >= epoch.slots as u64 {\n            return Err(Error::Parameters);\n        }\n        if let Some(i) =\n            (0..roster.len()).find(|&i| roster[i].epoch != epoch)")],
      "tests::committee_limits"),
-    ("lib.rs", [("roster[i].member != i || roster[i].epoch != epoch", "roster[i].member != i")],
+    ("lib.rs", [("        if index >= epoch.slots as u64 {\n            return Err(Error::Parameters);\n        }\n        if let Some(i) =\n            (0..roster.len()).find(|&i| roster[i].member != i || roster[i].epoch != epoch)",
+                 "        if index >= epoch.slots as u64 {\n            return Err(Error::Parameters);\n        }\n        if let Some(i) =\n            (0..roster.len()).find(|&i| roster[i].member != i)")],
      "tests::committee_limits"),
     ("lib.rs", [("if index >= epoch.slots as u64 {", "if false {")], "tests::committee_limits"),
     # The proof's verifier.
@@ -68,7 +78,7 @@ CASES = [
      "proof::tests::a_changed_combination_or_quotient_is_refused"),
     ("proof.rs", [("&& f.ext_scale(&f.eval_ext(g, eta), vanish) == targets.1", "&& true")],
      "proof::tests::a_witness_that_is_not_ternary_has_no_proof"),
-    ("lib.rs", [("let du = if k == 5 { 12 } else { 11 };", "let du = 11;")],
+    ("lib.rs", [("let du = if k == 5 { 13 } else { 12 };", "let du = 12;")],
      "tests::the_worst_admitted_key_meets_the_failure_target"),
     # A proof would have a second encoding: an element written as itself
     # plus q, or a padding bit set.
@@ -76,11 +86,15 @@ CASES = [
      "proof::tests::a_second_encoding_of_a_proof_is_refused"),
     ("proof.rs", [("(buf == 0).then_some(out)", "Some(out)")],
      "proof::tests::a_second_encoding_of_a_proof_is_refused"),
-    # No range check on the errors, then none on the secrets, in both
-    # the prover and the verifier.
-    ("proof.rs", [("self.cube(e[j]) as u64", "0"), ("self.cube(e) as u64", "0")],
+    # No range check on the derived errors, then none on the committed secrets/errors,
+    # in both the prover and the verifier.
+    ("proof.rs", [("let (ca, cb) = (self.cube(ea[j]) as u64, self.cube(eb[j]) as u64);",
+                   "let (ca, cb) = (0u64, 0u64);"),
+                  ("let (ca, cb) = (self.cube(ea) as u64, self.cube(eb) as u64);",
+                   "let (ca, cb) = (0u64, 0u64);")],
      "proof::tests::a_witness_that_is_not_ternary_has_no_proof"),
-    ("proof.rs", [("self.cube(c.evals[r][j]) as u64", "0"), ("self.cube(u[r]) as u64", "0")],
+    ("proof.rs", [("let u_cube = self.cube(c.evals[r][j]) as u64;", "let u_cube = 0u64;"),
+                  ("let u_cube = self.cube(u[r]) as u64;", "let u_cube = 0u64;")],
      "proof::tests::a_witness_that_is_not_ternary_has_no_proof"),
     # The mask of g no longer enters the check or the answer.
     ("proof.rs", [("let for_g = f.ext_add(&acc.map(|x| f.red(x)), &f.ext_scale(&mask, vanish));",

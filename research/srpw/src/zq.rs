@@ -298,7 +298,12 @@ mod tests {
     use super::*;
     use crate::xof;
 
-    const MODULI: [(u32, usize); 3] = [(16_760_833, 24), (33_550_337, 25), (67_104_769, 26)];
+    const MODULI: [(u32, usize); 4] = [
+        (16_760_833, 24),
+        (33_550_337, 25),
+        (67_104_769, 26),
+        (134_176_769, 27),
+    ];
 
     #[test]
     fn reduction_and_transform() {

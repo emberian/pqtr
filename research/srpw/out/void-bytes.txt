@@ -1,6 +1,6 @@
-# cargo test --release void_bytes_per_slot -- --ignored --nocapture (research/srpw), 2026-12-22
+# cargo test --release void_bytes_per_slot -- --ignored --nocapture (research/srpw), 2026-12-23
 | N | t | tape | release | key set | key part, all open | key part, all void | key-set gas at 40/byte | of a 60 M block |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 128 | 86 | 172 | 482 | 41452 | 11334 | 41778 | 1658160 | 2.8 % |
-| 512 | 342 | 684 | 482 | 164844 | 44102 | 165170 | 6593840 | 11.0 % |
-| 2048 | 1366 | 2732 | 482 | 658412 | 175174 | 658738 | 26336560 | 43.9 % |
+| 128 | 86 | 172 | 642 | 55212 | 11334 | 55538 | 2208560 | 3.7 % |
+| 512 | 342 | 684 | 642 | 219564 | 44102 | 219890 | 8782640 | 14.6 % |
+| 2048 | 1366 | 2732 | 642 | 876972 | 175174 | 877298 | 35078960 | 58.5 % |

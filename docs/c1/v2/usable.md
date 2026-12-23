@@ -734,12 +734,12 @@ A Solana program `c1-board` with no interpretation of the protocol:
   the author's registered fee-payer key; claims and requests may be posted by anyone who pays rent and fee.
 - The program's upgrade authority is removed for the epoch.
 
-Kinds and authors: `KeyReg` (seat: ek_i, signed); DKG and Prep `Header`, `Complaint` (`Missing`,
-`KeyMismatch`, `Open`), `Answer` (seat); `RecordEcho` (seat, §3.5); `Claim` (anyone, signed by pk_R inside);
-`PadRefused`, `Decoded` (seat); `Accept` (anyone, signed by pk_R inside); `Done` (seat, a key for a public
+Kinds and authors: `KeyReg` (seat: ek_i, signed, pad modes only); DKG and Prep `Header`, `Complaint` (`Missing`,
+`KeyMismatch`, `Open`), `Answer` (seat); `RecordEcho` (seat, §3.5); `Claim`, `Retry` (anyone, signed by pk_R
+inside); `PadOk`, `Decoded` (seat); `Accept` (anyone, signed by pk_R inside); `Done` (seat, a key for a public
 request); `Request` (anyone). Every seat record carries its ML-DSA-65 signature inside the data; the state
-function verifies it and ignores the record if it fails. ω, echoes, ζ, `PadRelMsg` and envelopes stay off chain
-(seat to seat and seat to claimant), as in the crate.
+function verifies it and ignores the record if it fails. `Lock`, ω, echoes, ζ, `EncRelMsg`, `PadRelMsg` and
+envelopes stay off chain (seat to seat and seat to claimant), as in the crate.
 
 Sizes on chain at n = 7: a Prep header with κ is about 10 kB, a claim 20 kB (mode P, K = 3), a `Missing` answer
 one ciphertext (about 100 kB, only on a complaint), a `Done` key 48.7 kB. Solana transactions carry at most
@@ -756,10 +756,13 @@ one ciphertext (about 100 kB, only on a complaint), a `Done` key 48.7 kB. Solana
 3. Ticks: the rules of `consistency-liveness.md` Rules 3 and 4 (assignment, retries, supply) run at every slot
    that is a multiple of a parameter P (for example 25 slots, about 10 s), in order, up to F; requests in place of
    heights; an assignment is (request, attempt, σ, u) with u = `used`.
-4. Claims: at the first tick after a `Claim` entry, the gate's verifier is run on the witness for rb; the first
-   claim for (gate_id, k) that passes is approved and (claim, 1) joins `demand`. `Accept` (valid pk_R signature)
-   or f + 1 distinct valid `Decoded` complete the attempt and make k used; a retry joins `demand` at
-   assignment + T if a < K.
+4. Claims: at the first tick after a `Claim` entry on the current unused `(gate_id, k)`, the gate's verifier is
+   run on the witness for `rb`; the first claim that passes is approved and **immediately advances `gate_id`'s
+   incarnation counter to `k + 1`** (§1.4.1, `C1-2` fix). In Mode E, `(claim, 1)` joins `demand` immediately; in
+   pad modes P/D, `(claim, a)` joins `demand` once `n − f` valid `PadOk(claim, a)` entries are present. `Accept`
+   (valid `pk_R` signature) or `f + 1` distinct valid `Decoded` complete the attempt; if an assigned attempt has
+   not completed by `assignment + T`, a paid `Retry(claim, a + 1)` for that already-approved `(gate_id, k)` is
+   eligible without advancing the counter again.
 5. `Done` for a public request: valid iff `KeyValid` accepts the key for the request's identity; the first valid
    one is the key, as Rule 5.
 
@@ -827,7 +830,7 @@ most one `Lock` for `σ` (`G6`); hence **every honest `ω` of `σ` is for one id
 by honest seats per pool `σ`, the `Hyb4` order of events (identity fixed before the single syndrome `w` of `σ`
 exists) is preserved identically to a consistent chain, and `Lemma X` / `Theorem P` apply unchanged. ∎
 
-So the chain is trusted for nothing in safety, given G1 to G5 and the soundness of the gate. One policy property
+So the chain is trusted for nothing in safety, given `G1` to `G6` and the soundness of the gate. One policy property
 does rest on its order: which of two claims for one (gate_id, k) is first. Under a reverted finalized slot both
 can be approved by different seats, and both claimants, who both passed the gate, may receive keys of the
 identity.
@@ -852,7 +855,7 @@ ticks of §3.3; Rule 6 gains G3 and the u < Q check; Rule 5 has the claim forms 
 hypothesis moves to §2.9. §2.9: (CL) is instantiated by (S1) to (S5).
 
 **What the seats must trust about the chain:** for secrecy, one release per pool and the budget, nothing
-(Theorem B), provided each seat runs the state function on views it obtained itself and keeps G1 to G5. For
+(Theorem B), provided each seat runs the state function on views it obtained itself and keeps `G1` to `G6`. For
 liveness: (S1) to (S5), that is, fewer than a third of Solana's stake faulty for finality, inclusion despite
 leaders that may censor (resubmission over rotating leaders), paid rent, and an immutable program. A seat that
 reads a third-party RPC adds that RPC to what it trusts for liveness.

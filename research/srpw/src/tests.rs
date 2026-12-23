@@ -40,8 +40,8 @@ fn release_mutations() {
     assert_eq!(c.combine(&id, &rs).err(), Some(Error::Duplicate(3)));
     rs.pop();
     let orig = rs[5].bytes[0];
-    for v in [(orig & 7).wrapping_add(1) % 5, 7] {
-        rs[5].bytes[0] = (orig & !7) | v;
+    for v in [(orig & 15).wrapping_add(1) % 9, 15] {
+        rs[5].bytes[0] = (orig & !15) | v;
         assert_eq!(c.combine(&id, &rs).err(), Some(Error::InvalidRelease(5)));
     }
     rs[5].bytes.pop();
@@ -56,11 +56,11 @@ fn round_trip(n: usize) {
         let s = quick([9; 32], n, k);
         let (bytes, secrets) = roster(&s);
         let releases: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
-        for mode in [Mode::Ramp, Mode::Exact128] {
+        for mode in [Mode::Ramp, Mode::Exact128, Mode::Rom48] {
             let t = (2 * n).div_ceil(3).max(16 / mode.width());
             let c = s.committee(42, &bytes, t, mode).unwrap();
             let ct = c.encrypt(&id, b"transaction").unwrap();
-            assert_eq!(ct.len(), k * 32 * s.du + 4 * mode.width() * n + 16 + 11);
+            assert_eq!(ct.len(), k * 32 * s.du + mode.wrap_bytes() * n + 16 + 11);
             let sibling = c.encrypt(&[41; 32], b"transaction").unwrap();
             for (offset, stride) in [(0, 1), (n - 1, n - 1), (7, 13)] {
                 let rs: Vec<_> = (0..t)
@@ -216,33 +216,33 @@ fn committee_limits() {
 
 /// Standard deviations between a wrap coefficient and its decoding
 /// threshold, in the Gaussian model of the design's parameter script,
-/// for a key whose coefficients have variance `key`: 4/3 for an honest
-/// key, 4 for the worst the proof admits (x = c0 * y with entries +-1,
-/// on a block whose challenge is c0).
+/// for a key whose coefficients have variance `key`: 8/3 for an honest
+/// 3-ternary-mask key, 16 for the worst the proof admits (x_1 = x_2 = x_3 = c0 * y
+/// with entries +-1, on a block whose challenge is c0, giving ||z||_inf = 4).
 fn margin(s: &Setup, key: f64) -> f64 {
     let (q, k, d) = (s.ring.q as f64, s.k as f64, D as f64);
     let sender = 15.9 / std::f64::consts::TAU.sqrt();
-    let flood = sender * (s.n as f64 * 2.0 * k).sqrt() * 2.0 * d;
+    let flood = sender * (s.n as f64 * 2.0 * k).sqrt() * 4.0 * d;
     let rounding = q / (1u64 << s.du) as f64 / 12f64.sqrt() * (k * d * key).sqrt();
     let cross = (2.0 * k * d * key).sqrt() * sender;
     (q / 8.0) / (flood * flood + rounding * rounding + cross * cross).sqrt()
 }
 
-/// 13.1 standard deviations is the design's 2^-128 two-sided tail. The
-/// specified set meets it for the worst admitted key on both sides of
-/// every change of modulus. The rank 4 comparison misses it at the
-/// largest committee of each modulus.
+/// 13.1 standard deviations is the design's 2^-128 two-sided tail; 14.5 is
+/// < 2^-157 (< 2^-150). The specified set meets 14.5+ for the worst admitted
+/// key on both sides of every change of modulus. The rank 4 comparison misses
+/// it at the largest committee of each modulus.
 #[test]
 fn the_worst_admitted_key_meets_the_failure_target() {
     for n in [16, 128, 129, 256, 257, 512, 513, 1024, 1025, 2048] {
         let s = Setup::new([0; 32], n).unwrap();
-        assert!(margin(&s, 4.0) >= 14.5, "{n}: {}", margin(&s, 4.0));
-        assert!(margin(&s, 4.0 / 3.0) >= 16.6);
+        assert!(margin(&s, 16.0) >= 14.5, "{n}: {}", margin(&s, 16.0));
+        assert!(margin(&s, 8.0 / 3.0) >= 17.2);
     }
     for n in [128, 512, 2048] {
         let four = Setup::comparison_rank_4([0; 32], n).unwrap();
         assert!(
-            margin(&four, 4.0) < 11.5 && margin(&four, 4.0 / 3.0) >= 13.1,
+            margin(&four, 16.0) < 11.5 && margin(&four, 8.0 / 3.0) >= 13.1,
             "{n}"
         );
     }
@@ -320,9 +320,16 @@ fn malformed_registrations_name_their_member() {
     let honest = s.register_with(&epoch, me, pairs.clone(), &witness);
     assert!(s.admit(&epoch, me, &honest).is_ok());
 
-    // A secret coefficient of 2 in x of slot 200; the key is consistent.
-    // An error coefficient of 2, then of -40, in y' of the last slot.
-    for (slot, which, value) in [(200, 0, 2), (255, 3, 2), (255, 3, -40)] {
+    // Non-ternary summands across x_1, committed x'_2, derived x'_3, y, and derived y'.
+    for (slot, which, value) in [
+        (200, 0, 2),
+        (120, 4, 2),
+        (255, 5, 2),
+        (255, 5, -40),
+        (50, 6, 2),
+        (255, 7, 2),
+        (255, 7, -40),
+    ] {
         let mut bad = samples.clone();
         bad[slot][which][1][77] = value;
         let (pairs, _, witness) = s.build(me, bad);
@@ -805,4 +812,269 @@ fn void_bytes_per_slot() {
             gas as f64 / 60e6 * 100.0
         );
     }
+}
+
+/// Explicit 64-ticket griefing test at N = 128, t = 86: an attacker buys 63 of
+/// 64 tickets in a slot and stuffs all 63 with malformed ciphertexts while one
+/// honest user submits one valid encrypted transaction.
+#[test]
+fn buy_every_ticket_and_spoil_all_ciphertexts() {
+    const N: usize = 128;
+    const T: usize = 86;
+    const TICKETS: usize = 64;
+    const HONEST_TICKET: usize = 32;
+    const GAS_PER_BYTE: u64 = 40;
+
+    let s = quick([0x42; 32], N, RANK);
+    let (pairs, secrets) = roster(&s);
+    let id = [0x99; 32];
+    let releases: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
+
+    for mode in [Mode::Ramp, Mode::Rom48] {
+        let c = s.committee(42, &pairs, T, mode).unwrap();
+        let mut spoiled = [true; TICKETS];
+        spoiled[HONEST_TICKET] = false;
+        let mut cts = block_ciphertexts(&c, &id, &spoiled);
+        cts[HONEST_TICKET] = c.encrypt(&id, b"honest swap tx").unwrap();
+
+        let part = c.key_part(&id, &listed(&cts), &releases).unwrap();
+
+        // 1. Exactly ONE slot key-set (86 keys * 642 B = 55,212 B), NOT 63 key-sets!
+        assert_eq!(part.keys.as_ref().unwrap().len(), T);
+        assert_eq!(part.key_set_len(), T * release_len(&c));
+        assert_eq!(part.key_set_len(), 86 * 642);
+
+        // Honest entry carries compact tape (172 B in Ramp, 32 B seed in Rom48).
+        match &part.entries[HONEST_TICKET] {
+            Entry::Opened { ticket, tape } => {
+                assert_eq!(*ticket, HONEST_TICKET as u32);
+                assert_eq!(
+                    tape.len(),
+                    if mode == Mode::Rom48 { 32 } else { 2 * T }
+                );
+            }
+            Entry::Void { .. } => panic!("honest tx must not be voided"),
+        }
+
+        // 2. Honest tx executes; all 63 spoiled tickets resolve to None.
+        let opened = c.check_key_part(&id, &listed(&cts), &part).unwrap();
+        assert_eq!(
+            opened[HONEST_TICKET],
+            (HONEST_TICKET as u32, Some(b"honest swap tx".to_vec()))
+        );
+        assert_eq!(opened.iter().filter(|(_, tx)| tx.is_none()).count(), 63);
+
+        // 3. A malicious builder attempting to falsely Void the honest tx is rejected!
+        let mut framed = part.clone();
+        framed.entries[HONEST_TICKET] = Entry::Void {
+            ticket: HONEST_TICKET as u32,
+        };
+        assert_eq!(
+            c.check_key_part(&id, &listed(&cts), &framed),
+            Err(Invalid::NotVoid(HONEST_TICKET as u32))
+        );
+
+        // 4. Honest user pays 0 dispute gas and gets 100% refund; attacker pays 100% of key-set gas!
+        let reserved = c.key_set_reservation(GAS_PER_BYTE);
+        let cost = (2 + part.key_set_len()) as u64 * GAS_PER_BYTE;
+        assert_eq!(cost, reserved);
+        let settled = settle(&part, reserved, cost);
+
+        let honest_bill = settled[&(HONEST_TICKET as u32)];
+        assert_eq!(honest_bill.charged, 0);
+        assert_eq!(honest_bill.refunded, reserved);
+
+        let attacker_charged: u64 = (0..TICKETS as u32)
+            .filter(|&tk| tk != HONEST_TICKET as u32)
+            .map(|tk| settled[&tk].charged)
+            .sum();
+        assert_eq!(attacker_charged, cost);
+    }
+}
+
+/// Row (ii) directory-free validator verification and non-empty batch indexing:
+/// validators hold only 32-byte per-validator epoch roots (0 directory bytes),
+/// empty slots consume 0 pairs and carry 0 bytes, releasing validators supply
+/// (z_i, z'_i) so u_i = A^T z_i + z'_i is recomputed without the directory,
+/// and Merkle column openings are required only for the <= N - t silent members.
+#[test]
+fn row_ii_directory_free_validator_and_nonempty_batch_indexing() {
+    let n = 24;
+    let t = 16;
+    let epoch = Epoch {
+        number: 5,
+        first_slot: 100,
+        slots: 4,
+    };
+    let s = quick([0x55; 32], n, RANK);
+    let (admitted, mut secrets): (Vec<_>, Vec<_>) = (0..n)
+        .map(|i| {
+            let (posted, sks) = s.register(&epoch, i).unwrap();
+            (s.admit(&epoch, i, &posted).unwrap(), sks)
+        })
+        .unzip();
+    let trees: Vec<_> = admitted.iter().map(|a| EpochTree::new(&s, a)).collect();
+    let roots: Vec<Hash> = trees.iter().map(EpochTree::root).collect();
+
+    let mut tracker = BatchTracker::new(roots, epoch.slots).unwrap();
+    assert_eq!(tracker.state_bytes(), 32 * n);
+    assert_eq!(tracker.consumed_batches(), 0);
+
+    // Slot 100: empty (0 encrypted transactions) -> 0 bytes, 0 consumed pairs!
+    let spec_100 = SlotSpec {
+        slot: 100,
+        t,
+        mode: Mode::Ramp,
+        id: [0xa0; 32],
+    };
+    let w_empty = build_directory_free_witness(
+        &s,
+        &trees,
+        &admitted,
+        tracker.consumed_batches(),
+        &spec_100,
+        &[],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(w_empty, DirectoryFreeWitness::Empty);
+    assert_eq!(w_empty.directory_witness_bytes(), 0);
+    assert_eq!(
+        tracker.verify_slot(&s, &spec_100, &[], &w_empty).unwrap(),
+        vec![]
+    );
+    assert_eq!(tracker.consumed_batches(), 0);
+
+    // Slot 101: active (consumes batch 0, even though slot is 101!). Only t = 16
+    // validators release (z_i, z'_i); the N - t = 8 silent validators need Merkle
+    // column openings.
+    let id_101 = [0xa1; 32];
+    let spec_101 = SlotSpec {
+        slot: 101,
+        t,
+        mode: Mode::Ramp,
+        id: id_101,
+    };
+    let c_b0 = s
+        .committee_for_batch(101, 0, &admitted, t, Mode::Ramp)
+        .unwrap();
+    let tx_a = c_b0.encrypt(&id_101, b"batch0 tx0").unwrap();
+    let tx_b = c_b0.encrypt(&id_101, b"batch0 tx1").unwrap();
+    let cts_101 = vec![(0, tx_a.as_slice()), (1, tx_b.as_slice())];
+    // Only the first t validators release; the last n - t are silent!
+    let full_rels_b0: Vec<FullRelease> = secrets[..t]
+        .iter_mut()
+        .map(|sks| sks.remove(0).release_with_error(&id_101))
+        .collect();
+    // Unused batch-0 secrets of silent validators are dropped locally by them.
+    for sks in &mut secrets[t..] {
+        let _ = sks.remove(0);
+    }
+    let w_101 = build_directory_free_witness(
+        &s,
+        &trees,
+        &admitted,
+        0,
+        &spec_101,
+        &cts_101,
+        &full_rels_b0,
+    )
+    .unwrap();
+    if let DirectoryFreeWitness::Active {
+        releases, silent, ..
+    } = &w_101
+    {
+        assert_eq!(releases.len(), t);
+        assert_eq!(silent.len(), n - t);
+    } else {
+        panic!("expected active witness");
+    }
+
+    // Tampering with a releaser's z'_i or a silent member's column fails against the 32B root!
+    let mut bad_rel = w_101.clone();
+    if let DirectoryFreeWitness::Active { releases, .. } = &mut bad_rel {
+        let b0 = releases[0].release.z_err_bytes[0];
+        releases[0].release.z_err_bytes[0] = (b0 & !15) | (((b0 & 15) + 1) % 9);
+    }
+    assert_eq!(
+        tracker.verify_slot(&s, &spec_101, &cts_101, &bad_rel),
+        Err(DirFreeError::BadMerkleProof(0))
+    );
+
+    let mut bad_silent = w_101.clone();
+    if let DirectoryFreeWitness::Active { silent, .. } = &mut bad_silent {
+        silent[0].u_bytes[0] ^= 1;
+    }
+    assert!(matches!(
+        tracker.verify_slot(&s, &spec_101, &cts_101, &bad_silent),
+        Err(DirFreeError::BadMerkleProof(_) | DirFreeError::InvalidSilentColumn(_))
+    ));
+
+    let opened_101 = tracker
+        .verify_slot(&s, &spec_101, &cts_101, &w_101)
+        .unwrap();
+    assert_eq!(
+        opened_101,
+        vec![
+            (0, Some(b"batch0 tx0".to_vec())),
+            (1, Some(b"batch0 tx1".to_vec())),
+        ]
+    );
+    assert_eq!(tracker.consumed_batches(), 1);
+
+    // Slots 102 and 103: empty -> still consumed_batches() == 1!
+    for empty_slot in [102, 103] {
+        let espec = SlotSpec {
+            slot: empty_slot,
+            t,
+            mode: Mode::Ramp,
+            id: [empty_slot as u8; 32],
+        };
+        assert_eq!(
+            tracker
+                .verify_slot(&s, &espec, &[], &DirectoryFreeWitness::Empty)
+                .unwrap(),
+            vec![]
+        );
+    }
+    assert_eq!(tracker.consumed_batches(), 1);
+
+    // Slot 104: active with 1 valid tx and 1 spoiled tx (consumes batch 1), in Rom48 mode!
+    let id_104 = [0xa4; 32];
+    let spec_104 = SlotSpec {
+        slot: 104,
+        t,
+        mode: Mode::Rom48,
+        id: id_104,
+    };
+    let c_b1 = s
+        .committee_for_batch(104, 1, &admitted, t, Mode::Rom48)
+        .unwrap();
+    let good_tx = c_b1.encrypt(&id_104, b"rom48 valid").unwrap();
+    let mut bad_tx = c_b1.encrypt(&id_104, b"spoiled").unwrap();
+    *bad_tx.last_mut().unwrap() ^= 1;
+    let cts_104 = vec![(0, good_tx.as_slice()), (1, bad_tx.as_slice())];
+    let full_rels_b1: Vec<FullRelease> = secrets
+        .iter_mut()
+        .skip(n - t)
+        .map(|sks| sks.remove(0).release_with_error(&id_104))
+        .collect();
+    let w_104 = build_directory_free_witness(
+        &s,
+        &trees,
+        &admitted,
+        1,
+        &spec_104,
+        &cts_104,
+        &full_rels_b1,
+    )
+    .unwrap();
+    let opened_104 = tracker
+        .verify_slot(&s, &spec_104, &cts_104, &w_104)
+        .unwrap();
+    assert_eq!(
+        opened_104,
+        vec![(0, Some(b"rom48 valid".to_vec())), (1, None)]
+    );
+    assert_eq!(tracker.consumed_batches(), 2);
 }
