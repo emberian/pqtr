@@ -1,0 +1,74 @@
+A. The counterexample (n = 12, f = 4, three late corruptions, GF(3329))
+   late sets of size 3: 220; distinct values at 0 of the degree-8 interpolant: 126
+   so the check passes at 126 challenges of 3329 per coordinate; eq:late allows 105
+   (the stopped worker's theory proves 126 > 105; reproduced: True)
+B. An arbitrary blind error (same size): challenges reached, over all late sets of size <= 3
+   sets of at most 3 members: 299; a random error is of degree 2f only on sets of exactly 2f+1 = 9,
+   and reaches 218 distinct challenges of the 220 possible (5 trials)
+C. Exact pass probabilities in GF(p), n = 7, f = 2, nobody corrupt before the coin, e = 2 late
+   p =  61  as it is, blind error x^(2f+1): wrong square passes at  19 of 61 challenges   (static bound 1; sets of exactly 2 late members: 21)
+   p =  61  as it is, blind error random  : wrong square passes at  21 of 61 challenges   (static bound 1; sets of exactly 2 late members: 21)
+   p =  61  every value bound, same error:        passes at   0 of 61
+   p = 251  as it is, blind error x^(2f+1): wrong square passes at  19 of 251 challenges   (static bound 1; sets of exactly 2 late members: 21)
+   p = 251  as it is, blind error random  : wrong square passes at  20 of 251 challenges   (static bound 1; sets of exactly 2 late members: 21)
+   p = 251  every value bound, same error:        passes at   0 of 251
+   p = 31: blind from degree-f rows; joint event (C1 passes on H-S and the square check passes on H-S),
+           exact count over all 31^3 challenges of C1 and 31 of the square check
+           no error on the blind rows      : 0.03226  <=  1/p + Pr[C1 passes with a row off degree] = 0.03226 + 0.00000
+           one row wrong at one member     : 0.04787  <=  1/p + Pr[C1 passes with a row off degree] = 0.03226 + 0.03226
+           two rows wrong at two members   : 0.04293  <=  1/p + Pr[C1 passes with a row off degree] = 0.03226 + 0.06348
+           both rows wrong at members 3, 6 : 0.04280  <=  1/p + Pr[C1 passes with a row off degree] = 0.03226 + 0.06348
+           both rows wrong everywhere      : 0.00161  <=  1/p + Pr[C1 passes with a row off degree] = 0.03226 + 0.03226
+   p = 61: blind from degree-f rows; joint event (C1 passes on H-S and the square check passes on H-S),
+           exact count over all 61^3 challenges of C1 and 61 of the square check
+           no error on the blind rows      : 0.01639  <=  1/p + Pr[C1 passes with a row off degree] = 0.01639 + 0.00000
+           one row wrong at one member     : 0.02042  <=  1/p + Pr[C1 passes with a row off degree] = 0.01639 + 0.01639
+           two rows wrong at two members   : 0.01910  <=  1/p + Pr[C1 passes with a row off degree] = 0.01639 + 0.03252
+           both rows wrong at members 3, 6 : 0.01912  <=  1/p + Pr[C1 passes with a row off degree] = 0.01639 + 0.03252
+           both rows wrong everywhere      : 0.00007  <=  1/p + Pr[C1 passes with a row off degree] = 0.01639 + 0.00027
+D. Which bound holds at which degree (challenge field 3329^13 = 2^152.1)
+   n = 100, f = 33; sets of at most f late members: 2^88.8
+      degree  f =   33: tolerates e <=  33 late in the unique regime; (2f+1)^2 > n k: True ; bound at e = f: 2^-144.5 (unique)
+      degree  D =   44: tolerates e <=  22 late in the unique regime; (2f+1)^2 > n k: True ; bound at e = f: 2^-98.4 (Johnson)
+      degree Ds =   40: tolerates e <=  26 late in the unique regime; (2f+1)^2 > n k: True ; bound at e = f: 2^-110.8 (Johnson)
+      degree Dc =   55: tolerates e <=  11 late in the unique regime; (2f+1)^2 > n k: False; bound at e = f: no theorem; union over late sets gives 2^-63
+      degree 2f =   66: tolerates e <=   0 late in the unique regime; (2f+1)^2 > n k: False; bound at e = f: no theorem; union over late sets gives 2^-63
+   n = 2000, f = 666; sets of at most f late members: 2^1831.2
+      degree  f =  666: tolerates e <= 666 late in the unique regime; (2f+1)^2 > n k: True ; bound at e = f: 2^-140.1 (unique)
+      degree  D =  857: tolerates e <= 475 late in the unique regime; (2f+1)^2 > n k: True ; bound at e = f: 2^-98.6 (Johnson)
+      degree Ds =  793: tolerates e <= 539 late in the unique regime; (2f+1)^2 > n k: True ; bound at e = f: 2^-106.5 (Johnson)
+      degree Dc = 1048: tolerates e <= 284 late in the unique regime; (2f+1)^2 > n k: False; bound at e = f: no theorem; union over late sets gives 2^1679 (void)
+      degree 2f = 1332: tolerates e <=   0 late in the unique regime; (2f+1)^2 > n k: False; bound at e = f: no theorem; union over late sets gives 2^1679 (void)
+   release of packed blocks by list decoding: least m with (m - f)^2 > m Ds, f wrong votes among m present
+      n = 100, Ds = 40: m >= 95;   the count rule needs 2f+1 = 67 correct, so m = 100 when f are wrong
+      n = 100, Ds = 44: m >= 100;   the count rule needs 2f+1 = 67 correct, so m = 100 when f are wrong
+      n = 2000, Ds = 793: m >= 1891;   the count rule needs 2f+1 = 1333 correct, so m = 1999 when f are wrong
+      n = 2000, Ds = 857: m >= 1964;   the count rule needs 2f+1 = 1333 correct, so m = 1999 when f are wrong
+E. Sizes
+   E1. linear opening against a 32-byte root, per validator and attempt (128-bit, Fiat-Shamir)
+       W =   12400 elements: committer honest when it committed:  19.0 kB (N 3328, row 88, 32 columns of 142) over GF(3329);  16.7 kB over GF(3329^2) (N 65536, 16 columns);  against any committer: 109.0 kB
+       W =   50000 elements: committer honest when it committed:  36.1 kB (N 3328, row 160, 40 columns of 314) over GF(3329);  28.7 kB over GF(3329^2) (N 65536, 18 columns);  against any committer: 169.4 kB
+       W =  100000 elements: committer honest when it committed:  53.0 kB (N 3328, row 200, 44 columns of 501) over GF(3329);  39.4 kB over GF(3329^2) (N 65536, 20 columns);  against any committer: 219.8 kB
+       W =  150000 elements: committer honest when it committed:  67.8 kB (N 3328, row 256, 50 columns of 587) over GF(3329);  47.4 kB over GF(3329^2) (N 65536, 20 columns);  against any committer: 256.1 kB
+   E2. pairwise one-time tags (erasure): bytes per validator and session
+       n =  100,  2 bound values: key field 3329^1; seeds    3.2 kB before the coin, tags    3.9 kB after it, one bitmap of 13 B on the chain
+       n =  100, 10 bound values: key field 3329^1; seeds    3.2 kB before the coin, tags   19.3 kB after it, one bitmap of 13 B on the chain
+       n = 2000,  2 bound values: key field 3329^1; seeds   64.0 kB before the coin, tags   78.0 kB after it, one bitmap of 250 B on the chain
+       n = 2000, 10 bound values: key field 3329^1; seeds   64.0 kB before the coin, tags  389.8 kB after it, one bitmap of 250 B on the chain
+   E3. release anchors: public record per key (fingerprint field 3329^m)
+       n =  100, stored degree   40, m =  2 (2^-23 per wrong share):   0.30 kB as n points,   0.12 kB as a polynomial; vote = share + 35 B (mask share, salt) + path
+       n =  100, stored degree   40, m =  4 (2^-47 per wrong share):   0.60 kB as n points,   0.25 kB as a polynomial; vote = share + 38 B (mask share, salt) + path
+       n =  100, stored degree   40, m = 11 (2^-129 per wrong share):   1.65 kB as n points,   0.68 kB as a polynomial; vote = share + 48 B (mask share, salt) + path
+       n =  100, stored degree   66, m =  2 (2^-23 per wrong share):   0.30 kB as n points,   0.20 kB as a polynomial; vote = share + 35 B (mask share, salt) + path
+       n =  100, stored degree   66, m =  4 (2^-47 per wrong share):   0.60 kB as n points,   0.40 kB as a polynomial; vote = share + 38 B (mask share, salt) + path
+       n =  100, stored degree   66, m = 11 (2^-129 per wrong share):   1.65 kB as n points,   1.11 kB as a polynomial; vote = share + 48 B (mask share, salt) + path
+       n = 2000, stored degree  793, m =  2 (2^-23 per wrong share):   6.00 kB as n points,   2.38 kB as a polynomial; vote = share + 35 B (mask share, salt) + path
+       n = 2000, stored degree  793, m =  4 (2^-47 per wrong share):  12.00 kB as n points,   4.76 kB as a polynomial; vote = share + 38 B (mask share, salt) + path
+       n = 2000, stored degree  793, m = 11 (2^-129 per wrong share):  33.00 kB as n points,  13.10 kB as a polynomial; vote = share + 48 B (mask share, salt) + path
+       n = 2000, stored degree 1332, m =  2 (2^-23 per wrong share):   6.00 kB as n points,   4.00 kB as a polynomial; vote = share + 35 B (mask share, salt) + path
+       n = 2000, stored degree 1332, m =  4 (2^-47 per wrong share):  12.00 kB as n points,   8.00 kB as a polynomial; vote = share + 38 B (mask share, salt) + path
+       n = 2000, stored degree 1332, m = 11 (2^-129 per wrong share):  33.00 kB as n points,  21.99 kB as a polynomial; vote = share + 48 B (mask share, salt) + path
+   E4. a blind for the unpacked square check from degree-f sharings: 13 f extracted rows per session
+       n =   16: 65 rows, 142 B sent per validator per session (the 26 rows of degree 2f and their check go)
+       n =  100: 429 rows, 960 B sent per validator per session (the 26 rows of degree 2f and their check go)
+       n =  400: 1729 rows, 3885 B sent per validator per session (the 26 rows of degree 2f and their check go)
