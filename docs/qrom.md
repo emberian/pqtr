@@ -3,55 +3,63 @@
 Every random-oracle proof in the four papers lets the adversary query its oracles classically, and each paper's
 "Does not cover" lists quantum queries. This file works out, step by step, what holds when the adversary queries
 every hash in superposition. The challenger, the network and the opening, release and decapsulation interfaces
-stay classical. Section 1 states the tools: the theorems we cite, each read in the paper it comes from, and one
-lemma of ours (Lemma W, windowed puncturing) with its proof. Sections 2 to 5 take the schemes in turn. Section 6
-says what the Isabelle development could hold. Section 7 has one table per scheme.
+stay classical. Section 1 states the tools: the theorems we cite, each read in the paper it comes from, and three
+lemmas of ours (W: windowed puncturing; B: bundles; R: programming at the challenge) with their proofs. Sections 2 to 5 take the schemes in turn. Section 6
+says what the Isabelle development could hold. Section 7 has one table per scheme. Section 8 says what changed from the first version of this file
+and how far each part has been checked.
 
-Papers cited, all read in the local copy of the IACR ePrint archive. Bracketed tags are used below.
+Papers cited, from the local copy of the IACR ePrint archive; section 8 says which statements were read at the
+source for this version. Bracketed tags are used below.
 
 | tag | ePrint | what we use |
 |---|---|---|
 | [AHU] | 2018/904 | Ambainis, Hamburg, Unruh, semi-classical O2H: Lemma 1, Theorem 1, Theorem 2, Corollary 1, Lemma 2, §4.2 |
-| [GHHM] | 2020/1361 | Grilo, Hövelmanns, Hülsing, Majenz, tight adaptive reprogramming: Theorem 1, Proposition 2 |
+| [GHHM] | 2020/1361 | Grilo, Hövelmanns, Hülsing, Majenz, tight adaptive reprogramming: Theorem 1 (used in Lemma R), Proposition 2 |
 | [PZ] | 2023/1682 | Pan, Zeng, selective opening in the QROM: Lemma 3.1, Theorem 4.1 (for comparison) |
 | [Z12a] | 2012/076 | Zhandry, IBE in the QROM: Theorem 3.2, Lemma 4.2, Corollary 4.3, §5.1, Theorem 6.1 |
 | [Z12b] | 2012/182 | Zhandry, quantum random functions: Theorem 1.1, Corollary 7.5 (small-range distributions) |
 | [Z18] | 2018/276 | Zhandry, compressed oracles: Corollaries 1 and 2 (preimages, collisions) |
-| [BHHHP] | 2019/590 | Bindel et al., tighter CCA proofs in the QROM: Corollary 1, Theorems 1, 2, 5, Lemma 6 |
+| [BHHHP] | 2019/590 | Bindel et al., tighter CCA proofs in the QROM: Corollary 1, Theorems 1, 2, 3, 5, Lemma 6, Appendix D |
 | [DFMS] | 2021/280 | Don, Fehr, Majenz, Schaffner, online extractability: Theorem 4.3, Theorem 6.1 (explicit-rejection FO) |
 | [HHM] | 2022/365 | Hövelmanns, Hülsing, Majenz, "Failing gracefully": Corollaries 8, 9, Theorem 10 |
 | [DFM] | 2020/282 | Don, Fehr, Majenz, measure-and-reprogram 2.0: Theorem 6 |
 | [CMS] | 2019/834 | Chiesa, Manohar, Spooner, succinct arguments in the QROM: Theorem 8.6 (BCS) |
+| [BH] | 2023/755 | Barbosa, Hülsing, the FO transform of Kyber: the two modelling remarks of its introduction |
 | [KYY] | 2018/451 | Katsumata, Yamada, Yamakawa, GPV-IBE in the QROM: §1.1 (the loss of [Z12a]'s proof), the approach |
 
 ## 0. The answer in brief
 
+Throughout, `q` is the number of oracle queries and `d ≤ q` their depth; numbers are at `q = d = 2^64`.
+
 - **Silent setup** (silent-release): every random-oracle step carries over, including corruption after the
-  ciphertext, which programs the oracle at corruption time. Theorem 1 below is proved here. The loss is one
-  square root, over the sum of the per-leaf computational advantages and the statistical terms, times the
-  square root of the number of queries:
-  `Adv ≤ Adv^body + Σ_b [2√((d+1)·P₁ᵇ) + 2√((d₁+1)·P₂ᵇ)]`, with `P₂ᵇ ≤ Σ_l (C_{l,b} + T_{l,b}) + 4d₁κ'`.
-  The classical bound has `Σ_l (C + T)` linearly. There is no factor in the number of openings: Pan and Zeng's
-  framework would give one, quadratic ([PZ] Theorem 4.1). Their bound is also `q·√OW`, where ours is `√(q·IND)`.
-  The proof needs the IND-CPA (real-or-random key) form of the KEM's security, which ML-KEM has. At `2^64`
-  queries the statistical part is about `2^-56` (classically below `2^-180`). The computational part is
-  `4·√(2^64·L'·ε)` for `L'` leaves with `C + T ≤ ε` each: `2^-44.6` for Alice's seven leaves at `ε = 2^-160`.
-  The paper may claim the QROM theorem with this bound. It may not claim, in the QROM, that "no computational
-  term is multiplied by a number of queries".
+  ciphertext. Theorem 1 below is proved here:
+  `Adv ≤ Adv^body + Σ_b [2√((d+1)·P_σᵇ) + ε_rep + 2√((d₁+1)·P₂ᵇ)]`, with
+  `P₂ᵇ ≤ Σ_l (C_{l,b} + T_{l,b}) + 4q₁(1+L')·2^-256`, `P_σᵇ ≤ Σ_a T^σ_{a,b} + 4q·A'·2^-256` and
+  `ε_rep = (1+2L')·(√(q₀·2^-256) + q₀·2^-257)`. The classical bound has `Σ_l (C + T)` linearly; here it stands
+  under one square root with the query depth. `C_{l,b}` is an IND-CPA advantage against **K-PKE** (the
+  encryption scheme inside ML-KEM), with no oracle. The reduction must go to K-PKE and not to ML-KEM as a KEM:
+  ML-KEM's own key indistinguishability in the QROM already costs a square root (Proposition 3), and a root
+  inside a root is vacuous at `2^64` queries. There is no factor in the number of openings; Pan and Zeng's
+  framework gives a quadratic one, and `q·√OW` where this is `√(q·IND)` ([PZ] Theorem 4.1). The statistical
+  part is about `2^-58` (classically below `2^-180`). The computational part is `4·√(2^64·L'·ε)` for `L'` leaves
+  with `C + T ≤ ε` each: `2^-44.6` for seven leaves at `ε = 2^-160`. The paper may claim the QROM theorem with
+  this bound. It may not claim, in the QROM, that "no computational term is multiplied by a number of queries".
 - **Slot keys** (tske): the FO step as machine-checked (`fo_cca`, IND-CCA with explicit rejection and
   `2 q_G δ`) does not survive at the paper's `δ = 2^-128`. Every QROM bound we know for explicit rejection
-  has a Grover term, `q²√δ` ([DFMS] Theorem 6.1), or an FFP-CPA term for which no bound is known for these keys
-  ([HHM]). It is vacuous at `q ≥ 2^29` (DFMS) or at `2^64` (the generic search bound). The protocol never
-  decapsulates under a key before its release, so IND-CPA of the KEM suffices, and that holds in the QROM with
-  `4√((q+1)(Adv^cpa + 4(q+1)/2^256))` per slot (Proposition 3, proved here). The grinding bound `q_H·N·ε`
-  becomes `4(q_H+2)(q_H+1)·N·ε` ([AHU] Lemma 2), which is vacuous at `2^64` unless `b₂` is unpredictable.
+  has a search term in `δ`, `q²√δ` ([DFMS] Theorem 6.1), or an FFP-CPA term for which no bound is known for
+  these keys ([HHM]). The protocol never decapsulates under a key before its release, so IND-CPA of the KEM
+  suffices, and that holds in the QROM with `4√((d+1)(Adv^cpa + 4q/2^256))` per slot (Proposition 3, proved
+  here). The grinding bound `q_H·N·ε` becomes `4(q_H+2)(q_H+1)·N·ε` ([AHU] Lemma 2), which is vacuous at `2^64`
+  unless `b₂` is unpredictable.
 - **Shared ML-KEM keys and the release rule** (threshold-mlkem, consensus-release): confirmed. The main
   theorems use no oracle of their own. Their reductions forward ML-KEM's hash queries and never program them,
-  so they hold verbatim against quantum adversaries. They inherit ML-KEM's own QROM bound, about
-  `2√((q+2)·Adv^{IND-CPA}_{K-PKE}) + 4q²δ + 4q·2^-128` with `δ = 2^-164.8`
-  ([BHHHP] Theorems 1, 2, 5, Lemma 6, Corollary 1). The commit–reveal coin of threshold-mlkem, which is outside
-  the main theorem, loses its `(κ+1)ε` (`κ` the abort budget) to `(κ+1)·4q²ε` in the QROM (proved here, without
-  binding).
+  so they hold verbatim against quantum adversaries, with `Adv^cca` the QROM advantage against ML-KEM. For
+  that, [BHHHP] gives
+  `2√((d+2)·(Adv^{IND-CPA}_{K-PKE} + 8(q+1)·2^-256)) + ((4d+1)δ + √(3ε))(q+q_dec) + 4√(dq·2^-256) + 2ε`,
+  with `δ = 2^-164.8` and `ε` the probability that derandomized K-PKE is not injective, for which no proof
+  exists (§4.2). At `2^64`: the message-search part is `2^-61.5`, the failure part `2^-33.8`, the rejection
+  part `2^-62`. The commit–reveal coin of threshold-mlkem, outside the main theorem, loses its per-attempt `ε`
+  to `4(q+2)(q+1)ε` without extraction; with the late-corruption term as `ε` that is vacuous at `2^64` (§4.3).
 - **Threshold IBE** (lattice-tibe): the identity-hash steps carry over only with Zhandry's techniques: the
   small-range hop `√(216 Q³ Adv^NTRU)` and the semi-constant guess `ε ≤ 2√((q_E + (32/3)Q⁴)·Adv)`. Those are vacuous
   at any realistic `Q_id`. A QROM proof with a useful bound for this scheme is **open**. [KYY]'s technique, which
@@ -92,17 +100,23 @@ threshold-mlkem and tske key generation are equalities of this kind (Sections 3 
   oracles. For any oracle algorithm `A` of query depth `d`, `|Pr[1 ← A^H(z)] − Pr[1 ← A^G(z)]| ≤ 2√((d+1)·P_find)`
   and `|√P_left − √P_right| ≤ 2√((d+1)·P_find)`. Here `P_find = Pr[Find : A^{G∖S}(z)] = Pr[Find : A^{H∖S}(z)]`
   (Lemma 1), and `H∖S` first applies the semi-classical oracle that measures `[x ∈ S]`.
-- **[AHU] Theorem 2.** For any `A` with `q` queries to the semi-classical oracle for `S`,
-  `Pr[Find] ≤ 4d·Pr[S ∩ T ≠ ∅ : T ← B(z)]`. Here `B` runs `A` with the empty semi-classical oracle up to a random
-  query and measures its input. **Corollary 1:** if `S` is independent of `z`, `Pr[Find] ≤ 4q·max_x Pr[x ∈ S]`.
+- **[AHU] Theorem 2.** Let `A` make at most `q` queries, at depth `d`, to a semi-classical oracle for `S`, with
+  `(S, z)` jointly distributed in any way. Let `B(z)` pick a round `i` of the `d` rounds at random, run `A` with
+  the empty semi-classical oracle up to that round, and measure the inputs of all queries of the round: a set
+  `T`. Then `Pr[Find] ≤ 4d·Pr[S ∩ T ≠ ∅]`. **Corollary 1:** if `S` is independent of `z`,
+  `Pr[Find] ≤ 4q·max_x Pr[x ∈ S]`.
 - **[AHU] Lemma 2 (search).** If `Pr[H(x) = 1] ≤ λ` for every `x`, then any `A` with `q` queries at depth `d`
   outputs `x` with `H(x) = 1` with probability at most `4(d+2)(q+1)λ`.
 - **[AHU] §4.2.** A distinguisher that knows `S` can implement the semi-classical oracle. Therefore `P_find` can
   be moved by an indistinguishability hop whose distinguisher outputs `[Find]`. This is how computational
   hiding enters, without a guess.
-- **[GHHM] Theorem 1, Proposition 2.** Reprogramming at `R` positions, each drawn fresh with
-  `max_x p(x) ≤ p_max` at the moment of reprogramming, to fresh uniform values is distinguishable with advantage
-  at most `(3R/2)·√(q·p_max)`.
+- **[GHHM] Theorem 1.** A distinguisher makes `q` quantum queries to an oracle and `R` calls to `Reprogram`.
+  Call `r` names a distribution on positions with side information; a position `x` and its side information
+  are drawn and returned, and in the game `b = 1` the oracle's value at `x` is replaced by a fresh uniform one.
+  The two games are distinguished with advantage at most `Σ_r (√(q̂_r·p_r) + q̂_r·p_r/2)`, where `q̂_r` is the
+  number of queries before call `r` and `p_r` the expected maximal probability of a position of call `r`. The
+  bound holds for unbounded distinguishers. **Proposition 2:** with one distribution of maximal probability
+  `p_max < 1/q` for every call, `(3R/2)·√(q·p_max)`.
 - **[Z12a] Theorem 6.1.** A `2q`-wise independent function simulates a random oracle perfectly for `q` quantum
   queries. All our reductions simulate their oracles this way.
 - **[Z12a] Theorem 3.2, Lemma 4.2.** For the semi-constant distribution `SC_λ`, the distance from uniform is
@@ -124,7 +138,7 @@ threshold-mlkem and tske key generation are equalities of this kind (Sections 3 
 - **[CMS] Theorem 8.6.** The BCS transform of a public-coin IOP with round-by-round soundness `ε` has soundness
   `O(t²ε + t³/2^λ)` against `t`-query quantum adversaries.
 
-### 1.3 Lemma W: windowed puncturing
+### 1.3 Lemmas of ours: windows (W), bundles (B), programming at the challenge (R)
 
 The classical late-corruption proof leaves an oracle value undefined until an opening and then defines it. In
 the QROM we use instead: keep the real oracle as the reference; for each set of points, open a *window* during
@@ -165,11 +179,53 @@ with commuting projectors. So `P_find = Σ_t Pr[F_t]`, where `F_t` is "the first
 `Pr[F_t] = Pr[Find_{S_t} : A_t]` for the algorithm `A_t` that applies the other types' measurements internally
 and halts on them. Each `Pr[F_t]` is then bounded in one of two ways:
 
-- **(statistical)** by [AHU] Theorem 2, `≤ 4d·P_guess,t`, where `P_guess,t` is the probability that the input of a
+- **(statistical)** by [AHU] Theorem 2, `≤ 4q·P_guess,t`, where `P_guess,t` is the probability that the input of a
   random query of `A_t`, run without the type-`t` measurement, lies in `S_t` during its window;
 - **(hop)** by an indistinguishability hop whose distinguisher runs `A_t` and outputs `[F_t]`. This needs the
   distinguisher to know `S_t` and every other set while their windows are open, and to simulate `O'` by
   [Z12a] Theorem 6.1.
+
+**Queries and depth.** [AHU] Theorem 2 bounds `Find` by `4d` times the probability that the *set* of inputs of
+one randomly chosen round of parallel queries meets `S`. For a per-point probability `p` that is at most
+`4d·(q/d)·p = 4q·p`. Sections 2 and 4 write `4q·p`. Sections 3 and 5 write `4d·p` and are to be read for
+sequential queries (`d = q`), which is how their numbers are computed.
+
+**Windows and [AHU] Theorem 2.** The same routing reduces a windowed `Find` to Theorem 2: `B` passes `x` to the
+semi-classical oracle for the fixed set `S` when `x ∈ W(t)` and the dummy `x₀` otherwise, so
+`Pr[Find] ≤ 4d·Pr[the inputs of a random round, measured, meet W(t) at their time t]`, in the run without
+measurement.
+
+**Starting in the middle (auxiliary state).** [AHU] Theorem 1 puts no bound on `A` or on the length of `z`, and
+lets `(S, G, H, z)` be jointly distributed in any way. So `z` may contain a classical description of a quantum
+state that depends on the oracles, and `A` may start from that state. We use this for games with a challenge:
+the state of adversary and challenger when the challenge has been computed is the input, the algorithm is the
+rest of the game, and `S` may then depend on what the adversary chose before (its digest `h`). Lemma W holds in
+this form, with `d` the query depth after the starting point, and `P_find` is the probability of `Find` in the
+whole right game with the semi-classical oracle applied from the starting point on. A reduction that bounds
+`P_find` runs the game from its beginning.
+
+**Lemma B (bundles).** Let a family of oracle points be indexed as `(u, j)` with `j` in a finite set `J`, and let
+`Õ(u) = (O(u, j))_{j∈J}`. A quantum query to `O` at `(u, j)` is one query to `Õ`: put the response registers of
+the other coordinates in the uniform superposition, which XOR leaves unchanged. So programming `O` at all
+points `(u, ·)` is programming `Õ` at the one point `u`.
+
+**Lemma R (programming at the challenge, chained).** Let a classical challenger, at one moment of a game, read
+random oracles at positions `x_1, …, x_k` in this order, where `x_1` has maximal probability at most `p_1` given
+everything before, and each later `x_i` is a function of public data and of one coordinate of the value `y_j`
+read at an earlier position, a coordinate that nothing else has used when `x_i` is formed, such that `x_i` has
+maximal probability at most `p_i` when that coordinate is uniform. The positions lie in oracle families that
+are independent random functions. Let the game continue arbitrarily. Then replacing, at that moment, the value
+at every `x_i` by a fresh uniform value (for the challenger and for all later queries) changes the probability
+of any event by at most `Σ_i (√(q̂·p_i) + q̂·p_i/2)`, where `q̂` is the number of queries before that moment.
+
+*Proof.* One hop per position, each an instance of [GHHM] Theorem 1 with one reprogramming. Hop 1 is the theorem
+for `O₁` with the distinguisher "challenger and adversary together, simulating every other oracle". After hop
+`i − 1` every value `y_j` with `j < i` is fresh, uniform and independent of everything before the moment. That
+game is identical to one in which the distinguisher itself answers the oracle at `x_j` with a value it holds,
+and the coordinate `u` of that value on which `x_i` depends may be drawn inside the distribution that the
+theorem's `Reprogram` oracle samples: the distribution for hop `i` is "draw `u` uniform, output the position
+formed from `u` and, as side information, `u`". Its position has maximal probability `p_i`. With `b = 0` this is the game after hop `i − 1`, with `b = 1` the game after hop
+`i`. The theorem's `q̂_r` counts the queries before the reprogramming. ∎
 
 ## 2. Construction with silent setup (silent-release; Isabelle session Consensus_Release_A)
 
@@ -177,8 +233,8 @@ and halts on them. Each `Pr[F_t]` is then bounded in one of two ways:
 
 | # | step (theorem) | classical technique | QROM technique here |
 |---|---|---|---|
-| S1 | oracle on `(K, h)` yields coefficients, coins, body key (`rom_secrecy`, `stage2_until_bad`, `rom_until_bad`) | lazy sampling; identical until `(K, h)` is queried; the bad event used as a distinguisher in the same hybrid (`D_cap`); `2q_D/|K|` | Lemma W on `S_K = {K} × all digests`, its window from the challenge on; `F_K` bounded statistically after the T-argument (2.3) |
-| S2 | pad `X(ss_l ‖ h ‖ l)` (`Secrecy_Adaptive`: `orc`, `abad`, `cpa_redA`) | lazy sampling; programming at the opening; identical until a pad query hits `ss_l` while the atom is unopened; extraction of that query by the IND-CPA reduction; `q_P δ` | Lemma W on `S_l^all`, one point per digest, window from the challenge to the opening; the reduction implements the semi-classical oracle with the real-or-random key |
+| S1 | oracle on `(K, h)` yields coefficients, coins, body key (`rom_secrecy`, `stage2_until_bad`, `rom_until_bad`) | lazy sampling; identical until `(K, h)` is queried; the bad event used as a distinguisher in the same hybrid (`D_cap`); `2q_D/|K|` | Lemma R at the challenge (the bundle `ρ(K, h)` is fresh for the first stage), then Lemma W on the bundle point from the challenge on, bounded statistically after the T-argument (2.3) |
+| S2 | pad `X(ss_l ‖ h ‖ l)` (`Secrecy_Adaptive`: `orc`, `abad`, `cpa_redA`) | lazy sampling; programming at the opening; identical until a pad query hits `ss_l` while the atom is unopened; extraction of that query by the IND-CPA reduction; `q_P δ` | Lemma R at the challenge, then Lemma W on `g_l` (ML-KEM's hash) and `x_l` (the pad) from the challenge to the opening; the reduction to K-PKE holds both candidate messages and so can apply the semi-classical oracle |
 | S3 | mask in the static theorem (`mask`, `Adv^mask`) | abstract one-time mask | subsumed by S2 when the mask is the code's `X` |
 | S4 | published seed hash `H(σ)` (`leaf_secrecy`, `adaptive_hash_hop`) | identical until `H` is queried at a seed; `z` half uniform; `2a'(a+q_H)/|Z|` | Lemma W on `{σ_a}`, window from the start to the opening; tree hop, then statistical |
 | S5 | key tree `X(v)`, seeds `X(v_T ‖ i ‖ T)` (`puncture_forward_secure`) | standard-model PRG hybrids, explicit distinguishers | unchanged: post-quantum PRG assumptions, used as hops inside `P_find` |
@@ -191,153 +247,171 @@ and halts on them. Each `Pr[F_t]` is then bounded in one of two ways:
 ### 2.2 Theorem 1 (corruption after the ciphertext, quantum queries)
 
 The game is that of Result 5 (`adaptive_hash_secrecy_ggm`), with the code's derivations. Every value derived from
-`(K, h)` is `X(label ‖ K ‖ h ‖ index)`. The pad is `X("pqtr/v2/wrap" ‖ ss_l ‖ h ‖ l)`. The seed hash is
-`H(σ)`. The ML-KEM hashes are ML-KEM's own, and every party may query all of them in superposition. Let `O₀`
-be the initially opened set, which contains the rogue atoms, `L'` the number of leaves whose atom is outside
-`O₀`, and `A'` the number of such atoms. Let `d` be the adversary's query depth over both stages and `d₁` that
-of the second stage. Let `δ` be the largest probability, over the encapsulation coins and the random oracle `G`
-of ML-KEM, of any single shared secret of an honest key: for ML-KEM,
-`δ ≤ 100·2^-256 + 2^-268.8 ≤ 2^-249.3`, since a random function on `2^256` points has a value with 100
-preimages with probability at most `2^256/100! < 2^-268.7`. (Result 5 assumed shared secrets uniform among
-`2^256` values; in the code they are not exactly, and `δ` is the honest replacement.)
+`(K, h)` is `X(label ‖ K ‖ h ‖ index)`: by Lemma B, one bundle `ρ(K, h) = (cf, cn, bk)`. The pad is
+`X("pqtr/v2/wrap" ‖ ss_l ‖ h ‖ l)`. The seed hash is `H(σ)`.
+
+*How ML-KEM's hashes are modelled.* Encapsulation with coins `m` computes `(ss, r) = G(m ‖ H(ek))` and
+`c = K-PKE.Enc(ek, m; r)`. We model `G` on these 64-byte inputs as a random oracle that every party may query
+in superposition, and write `g_l = cn_l(h) ‖ H(ek_l)` for the point of leaf `l`. The other calls inside ML-KEM
+(SHA3-512 on the 33-byte input of key generation, the XOF and the PRF, `H(ek)`) are part of K-PKE and of its
+assumption, as in the standard's own analysis; they are separated from `g_l` by input length. `J` is never
+called: nobody decapsulates under a key before its seed is released.
+
+Let `O₀` be the initially opened set, which contains the rogue atoms, `L'` the number of leaves whose atom is
+outside `O₀`, and `A'` the number of such atoms. The adversary makes `q₀` queries before the challenge and `q₁`
+after it, `q = q₀ + q₁`, with depth `d` in all and `d₁` after the challenge.
 
 **Theorem 1.** Under the assumptions of Result 5, with the random oracles quantum-accessible,
 
-  `Adv ≤ Adv^body + Σ_{b∈{0,1}} [ 2√((d+1)·P₁ᵇ) + 2√((d₁+1)·P₂ᵇ) ]`,
+  `Adv ≤ Adv^body + Σ_{b∈{0,1}} [ 2√((d+1)·P_σᵇ) + ε_rep + 2√((d₁+1)·P₂ᵇ) ]`,
 
-  `P₁ᵇ ≤ 4d·κ + Σ_{a ∉ O₀} T^σ_{a,b}`,  `P₂ᵇ ≤ 4d₁·κ' + Σ_{l ∉ O₀} (C_{l,b} + T_{l,b})`,
+  `P_σᵇ ≤ 4q·A'·2^-256 + Σ_{a ∉ O₀} T^σ_{a,b}`,   `ε_rep = (1 + 2L')·(√(q₀·2^-256) + q₀·2^-257)`,
 
-with `κ = (1 + A')·2^-256 + δ` and `κ' = (1 + L')·2^-256 + δ`. `C_{l,b}` is the IND-CPA advantage of an
-explicit reduction `R_{l,b}` against ML-KEM with the encapsulation key alone, in its real-or-random form.
-`T_{l,b}` and `T^σ_{a,b}` are the tree's terms of Result 3 for the path to the atom, for explicit distinguishers.
-`Adv^body` is that of a one-time AEAD distinguisher. All these adversaries run the given adversary once.
-Several ciphertexts with corruption after the last one, a policy from a family of `N`, a ticket fixed in advance
-or chosen, and an excluded ticket: the bounds of Statements A.16, A.17 and A.20 to A.26, each with this bound in
-place of the classical one for one ciphertext, and with the query counts of those statements.
+  `P₂ᵇ ≤ 4q₁·(1 + L')·2^-256 + Σ_{l ∉ O₀} (C_{l,b} + T_{l,b})`.
+
+`C_{l,b}` is the IND-CPA advantage of an explicit adversary `B_{l,b}` against K-PKE, in the form with two
+uniform messages: it receives `(ek, m₀, m₁, Enc(ek, m_β; r))` with fresh coins `r` and guesses `β`. It makes no
+oracle queries of its own. `T_{l,b}` and `T^σ_{a,b}` are the tree's terms of Result 3 for the path to the atom,
+for explicit distinguishers. `Adv^body` is that of a one-time AEAD distinguisher. All these adversaries run the
+given adversary once. Several ciphertexts with corruption after the last one, a policy from a family of `N`, a
+ticket fixed in advance or chosen, and an excluded ticket: the bounds of Statements A.16, A.17 and A.20 to
+A.26, each with this bound in place of the classical one for one ciphertext, and with the query counts of
+those statements.
 
 The static theorem (Result 4) is the case without openings after the challenge. No window closes, and the
 same bound holds with the leak of Result 4 as the initial leak. In the static case `Adv^mask` disappears for
-the code's pad: the mask is S2.
+the code's pad: the mask is step S2.
+
+*Why K-PKE and not the KEM.* Result 5 is stated for an abstract KEM with indistinguishable keys. In the QROM the
+corresponding property of ML-KEM is itself a theorem with a square root (Proposition 3 applies to it verbatim:
+`4√((d+1)(Adv^cpa_{K-PKE} + 4q/2^256))`, at least `2^-61` at `2^64` queries whatever the lattice assumption).
+Putting that under the root of Theorem 1 gives nothing. The proof below opens the KEM instead: the point `g_l`
+of ML-KEM's hash joins the punctured set, the shared secret becomes a value the reduction draws itself, and
+what remains is K-PKE's indistinguishability, once, under one root.
 
 ### 2.3 Proof of Theorem 1
 
-Notation. `S_K = {(label, K, h', i) : h' any digest, any of the three labels, any index}`: every point that
-derives a value from `K`. `F = O|_{S_K}`. For a header digest `h'` let `ρ(h') = (cf, cn, bk)(h')` be the tuple
-that `F` gives at `(K, h')`, and `ss_l(h')` the shared secret of `Encaps(ek_l; cn_l(h'))`. For each leaf `l` with
-atom outside `O₀`, `S_l^all = {("wrap", ss_l(h'), h', l) : h' any digest}`, one point per digest. The actual
-pad point is `x_l = ("wrap", ss_l(h), h, l)` for the challenge digest `h`. `S_σ = {σ_a : a ∉ O₀}`.
-`S = S_K ∪ ⋃_l S_l^all ∪ S_σ`. Every one of these sets is a function of values sampled before the game: `K`
-(the challenger draws it, independent of stage 0, and may draw it first), `F`, the honest keys and the seeds.
-`O'` is `O` outside `S`, with independent uniform values on `S`.
+**H₀** is the real game, with one oracle `O` (all families) sampled at the start.
 
-**G₀** is the real game. The challenger reads `ρ(h)`, the pads `O(x_l)` and the seed hashes `O(σ_a)` from the
-sampled `O`.
+**H₁ (seed hashes punctured).** Let `S_σ = {σ_a : a ∉ O₀}`, a set fixed before the game, and `O'` equal to `O`
+with independent values on `S_σ`. In `H₁` a query at `σ_a` is answered by `O'` until the atom `a` is opened and
+by `O` afterwards; the published `y_a = O(σ_a)` is unchanged. Lemma W gives
+`|Pr[b' = 1 : H₀] − Pr[b' = 1 : H₁]| ≤ 2√((d+1)·P_σᵇ)`, with `P_σᵇ` the probability of `Find` in `H₁^∖`.
+To bound it, first a hop: a hybrid over the atoms with the tree distinguishers for their paths, each running
+`H₁^∖` and outputting `[Find]`. A distinguisher holds the candidate seeds, so it can apply the semi-classical
+oracle, and it simulates everything else honestly. This costs `Σ_a T^σ_{a,b}`. Afterwards every `σ_a` is
+fresh. Its half `z_a` is used nowhere: `ek_a` is a function of the other half, nobody decapsulates under `ek_a`
+before the opening, and the published `y_a` is independent of the answers `O'`. So in the run without
+measurement a measured 64-byte point equals one of the `A'` seeds with probability at most `A'·2^-256`, and by
+[AHU] Theorem 2 (in the windowed form of §1.3) this part is at most `4q·A'·2^-256`.
 
-**G₁ (stage 0 decoupled, seed hashes punctured).** Use Lemma W with windows: `S_K` and every `S_l^all` during
-stage 0 (from the start to the challenge), and `{σ_a}` from the start to the opening of `a`. In `G₁` those
-queries get `O'`, and all other queries get `O`. Lemma W gives
-`|Pr[b' = 1 : G₀] − Pr[b' = 1 : G₁]| ≤ 2√((d+1)·P₁ᵇ)`, with `P₁ᵇ` the Find probability of `G₁^∖`. Bound it by
-two types, each taken as one set:
-- *type KP* (stage 0: `S_K ∪ ⋃_l S_l^all`), statistical. Stage 0 runs before `K` is used, and its oracle on
-  these sets is `O'`. A measured point `(label, k, h', i)` lies in `S_K` with probability `Pr[K = k] = 2^-256`.
-  A point `("wrap", s, h', l)` names its leaf and digest, and lies in `S_l^all` iff `s = ss_l(h')`. `ss_l(h')`
-  is computed from `cn_l(h') = F(K, h')`, which stage 0 never reads, so this has probability at most `δ` for
-  every `h'`, including the digest that stage 0 will name. A point is of one label, so Theorem 2 gives
-  `≤ 4d·(2^-256 + δ)`.
-- *type σ* (`S_σ`, both stages, each `σ_a` until the opening of `a`). First a hop: a hybrid over the atoms with
-  the tree distinguishers for their paths, outputting `[first Find is of type σ]`. They get the punctured views
-  and the seeds and simulate everything else. This costs `Σ_a T^σ_{a,b}`. Afterwards every `σ_a` is fresh, and
-  its half `z_a` is used nowhere: `ek_a` is a function of the other half, nobody decapsulates under `ek_a`
-  before the opening, and the published `y_a = O(σ_a)` is independent of `O'`. A measured point equals one of
-  the `A'` seeds with probability `≤ A'·2^-256`, so this type contributes `≤ 4d·A'·2^-256`.
+**H₂ (the challenge values are fresh).** At the challenge the challenger draws `K`, reads the bundle `ρ(K, h)`,
+and for each leaf `l` outside `O₀` reads `G(g_l) = (ss_l, r_l)` and the pad `X(x_l)` at
+`x_l = ("wrap", ss_l, h, l)`. These are `1 + 2L'` positions as in Lemma R: `(K, h)` has probability `2^-256`
+because `K` is uniform and independent of the first stage; `g_l` is formed from the coordinate `cn_l` of the
+bundle's value and `x_l` from the coordinate `ss_l` of `G(g_l)`, each uniform on `2^256` values and used by
+nothing else at that moment. In `H₂` all of them are replaced by fresh values at the challenge. Lemma R:
+`|Pr[H₁] − Pr[H₂]| ≤ ε_rep`.
 
-Summing over the two types, `P₁ᵇ ≤ 4d·κ + Σ_a T^σ_{a,b}`.
+In `H₂` the first stage ran on an oracle `O⁻`, and the second stage runs on `O⁺`, which is `O⁻` except at the
+points `P = {(K, h)} ∪ {g_l, x_l : l ∉ O₀}`, where it has the fresh values from which the challenge was
+computed. On `P` the old values `O⁻` are independent of everything the challenger uses. The ciphertext of leaf
+`l` is `c_l = K-PKE.Enc(ek_l, cn_l; r_l)` with fresh coins: an ordinary randomized encryption of a uniform
+message.
 
-**G₂ (ideal).** Use Lemma W with left game `G₁` and windows: `S_K` from the challenge on (it never closes), and
-`S_l^all` from the challenge to the opening of `l`'s atom (never, if it is not opened). All other queries are
-answered as in `G₁`: `O'` on stage-0 queries to `S` and on seed points before their opening, `O` otherwise. Lemma
-W gives `|Pr[b' = 1 : G₁] − Pr[b' = 1 : G₂]| ≤ 2√((d₁+1)·P₂ᵇ)`.
+**H₃ (ideal).** Start at the challenge (auxiliary state, §1.3) and apply Lemma W to the second stage, with left
+game `H₂`, the set `P`, and windows: `(K, h)` from the challenge on, never closing; `g_l` and `x_l` from the
+challenge to the opening of `l`'s atom, never closing if it is not opened. Inside its window a point is
+answered by `O⁻`, outside by `O⁺`. Lemma W gives `|Pr[H₂] − Pr[H₃]| ≤ 2√((d₁+1)·P₂ᵇ)`.
 
-*What `G₂` is.* The challenge is computed from `ρ(h)` and from `O(x_l)`. In `G₂` the adversary never reads `F`,
-since `S_K` is answered by `O'` throughout. So `ρ(h)` is a fresh tuple, and so is `cn_l(h')` for every
-`h' ≠ h`. A pad value `O(x_l)` is read by the adversary only after the opening of its atom. Write
-`w_l = sh_l + O(x_l)` for the second part of the encrypted share. Before the opening, `w_l` is uniform and
-independent of everything else. After the opening, `O(x_l) = w_l − sh_l`. This is the classical `Ideal`:
-fresh coins, coefficients and body key, uniform encrypted shares, and the pads defined at the opening by the
-shares.
+*What `H₃` is.* Both stages are answered by the single function `O⁻`, except that when an atom is opened the
+points `g_l` and `x_l` of its leaves take their challenge values. The adversary never reads the bundle. It reads
+a pad only after the opening of its atom. Write `w_l = sh_l + X(x_l)` for the second part of the encrypted
+share: before the opening `w_l` is uniform and independent of everything else, and at the opening the pad is
+*defined* as `w_l − sh_l`. This is the classical `Ideal`: fresh coins, coefficients and body key, uniform
+encrypted shares, pads defined at the opening by the shares. A simulator needs one random function and
+classical reprogramming at points it knows; nothing in `H₃` requires a test of membership in a set that depends
+on unknown digests.
 
-*The T-argument (K-independence of G₂).* In `G₂` the triple `(K, F, O')` is independent: `K` is independent of
-`O`, the slice of `O` at `K` is independent of the rest of `O`, and `O'` is the rest together with fresh values.
-`K` enters only through the shares `sh = dist(K, cf)`. A share `sh_l` with `l ∉ O₀` enters only through
-`O(x_l) = w_l − sh_l` after the opening of `l`'s atom, and the opening oracle refuses any set that satisfies the
-formula. Fix a set `T` that does not satisfy the formula, and let `C_T` be the challenger that uses
-`view_T(sh)` in place of `sh` (Isabelle: `view`, `orcI_view`). On the event that the opened set stays inside
-`T` until the run stops, `G₂` and `C_T` apply the same operations given the same classical history. So the
-classical transcript, together with any measured query, has the same law in both on that event. By
-`share_private` (Statement A.1) the law of `view_T(sh)` does not depend on `K`. Summing over the final opened
-set, the law of the transcript, with any measured query, is the same for every `K`. Two consequences follow:
-(i) `|Pr[b' = 1 : G₂, b = 1] − Pr[b' = 1 : G₂, b = 0]| ≤ Adv^body`, since `b` enters only through the body,
-under the fresh `bk`, and a one-time AEAD distinguisher can simulate all the rest; (ii) the bound for type K
-below.
+*The T-argument (K-independence of H₃).* `K` enters only through the shares `sh = dist(K, cf)` and through the
+position `(K, h)`. A share `sh_l` with `l ∉ O₀` enters only through the pad `w_l − sh_l` after the opening of
+`l`'s atom, and the opening oracle refuses any set that satisfies the formula. Fix a set `T` that does not
+satisfy the formula, and let `C_T` be the challenger that uses `view_T(sh)` in place of `sh` (Isabelle: `view`,
+`orcI_view`). On the event that the opened set stays inside `T` until the run stops, `H₃` and `C_T` apply the
+same operations given the same classical history, so the classical transcript, together with any measured
+query, has the same law in both on that event. By `share_private` (Statement A.1) the law of `view_T(sh)` does
+not depend on `K`. Summing over the final opened set, the law of the transcript with any measured query is the
+same for every `K`. Two consequences: (i) `|Pr[b' = 1 : H₃, b = 1] − Pr[b' = 1 : H₃, b = 0]| ≤ Adv^body`,
+since `b` enters only through the body, under the fresh `bk`, and a one-time AEAD distinguisher can simulate all
+the rest; (ii) the bound for the type `(K, h)` below.
 
-*Bounding `P₂ᵇ` (the Find probability of `G₂^∖`) by types, all in stage 1:*
-- *type KP′* (`S_K` and every `S_l^all` without its point `x_l`), statistical, as one set. For `S_K`, by the
-  T-argument a measured query has `K` in its key position with probability `2^-256`: the transcript, the other
-  types' sets and `O'` are independent of `K`. The semi-classical measurements of the other types are part of
-  the algorithm and depend on `F` and the keys only. For a pad point with `h' ≠ h`, `cn_l(h')` is a fresh value
-  used nowhere, so the probability is at most `δ`. The bound is `≤ 4d₁·(2^-256 + δ)`.
-- *type `x_l`, one per leaf:* two hops. First the tree distinguisher for the path to `l`'s atom, outputting
-  `[F_{x_l}]`, at cost `T_{l,b}`. Then the IND-CPA reduction `R_{l,b}`. It receives `(ek*, c*, k*)`, with `k*`
-  the encapsulated key or an independent one. It draws everything else: `K`, `F` by a `2q`-wise independent
-  function, the other keys from the ideal punctured view, `O'`, uniform `w_l`, and the seed hash of `l`'s atom
-  uniform. It sets `ek_l := ek*` and `c_l := c*`. This is consistent because `cn_l(h)` is used nowhere else in
-  `G₂`. It runs `G₂^∖` and implements its semi-classical oracles as follows. `S_K` needs `K`. `S_{l'}^all` for
-  `l' ≠ l` needs coins it drew. In stage 1 the digest `h` is known, so `S_l^all` needs `k*` at `h` and
-  `Encaps(ek*; cn_l(h'))` at `h' ≠ h`. Seed points are not punctured in this step: they are answered by `O'` or
-  `O` as in `G₁`, and the reduction answers them with a uniform function, programming `σ_a` to `y_a` after the
-  opening for `a ≠` `l`'s atom. It stops at the opening of `l`'s atom, after which `F_{x_l}` cannot occur, and
-  it outputs `[F_{x_l}]`. With `k*` real it is `G₂^∖`. With `k*` independent, the point `("wrap", k*, h, l)` is
-  hit with probability `2^-256`, so the bound is `≤ C_{l,b} + T_{l,b} + 4d₁·2^-256`.
+*Bounding `P₂ᵇ`, the probability of `Find` in `H₃^∖`,* by the type of the first `Find` (§1.3):
+- *type `(K, h)`,* statistical. In the run without this type's measurement the transcript and the other types'
+  sets do not depend on `K` (T-argument; the other measurements depend on `cn_l`, `ss_l` and the keys only). A
+  measured bundle point has `K` in its key position with probability `2^-256`. The bound is `4q₁·2^-256`.
+- *type `l`, the two points `g_l` and `x_l` of one leaf:* two hops. First the tree distinguisher for the path
+  to `l`'s atom, at cost `T_{l,b}`; afterwards the atom's key is an honest K-PKE key from a fresh seed. Then
+  `B_{l,b}`. It receives `(ek*, m₀, m₁, c*)`. It draws everything else: `K`, the bundle's value, the other keys
+  from the ideal punctured view, one `2q`-wise independent function for `O⁻`, a uniform `ss_l`, uniform `w_l`,
+  and a uniform seed hash for `l`'s atom. It sets `ek_l := ek*` and `c_l := c*`. This is consistent with `H₃`
+  for `β = 0`, with `cn_l = m₀`, because after `H₂` the coins `r_l` and the secret `ss_l` are fresh and `cn_l`
+  is used nowhere else. Other leaves under the same key it encrypts itself. It runs `H₃^∖` and applies the
+  semi-classical oracle from what it holds: `K` for the bundle point; its own `cn_{l'}` and `ss_{l'}` for the
+  other leaves; `m₀ ‖ H(ek*)` and `("wrap", ss_l, h, l)` for leaf `l`. Seed points it answers with its function,
+  programming `σ_a` to `y_a` when it opens an atom whose seed it drew. It stops at the opening of `l`'s atom,
+  whose seed it does not have and after which this type cannot occur, and outputs `[first Find is of type l]`.
+  For `β = 0` this is the event in `H₃^∖`. For `β = 1` the ciphertext is independent of `m₀` and of `ss_l`, the
+  two points are uniform and independent of the run, and [AHU] Corollary 1 gives `4q₁·2^-256`. So the type
+  contributes at most `C_{l,b} + T_{l,b} + 4q₁·2^-256`.
 
-Summing, `P₂ᵇ ≤ 4d₁·κ' + Σ_l (C_{l,b} + T_{l,b})`. Then
-`Adv ≤ Σ_b |G₀ − G₁|_b + Σ_b |G₁ − G₂|_b + |G₂¹ − G₂⁰|` gives the theorem. ∎
+Summing, `P₂ᵇ ≤ 4q₁·(1 + L')·2^-256 + Σ_l (C_{l,b} + T_{l,b})`. Then
+`Adv ≤ Σ_b (|H₀ − H₁| + |H₁ − H₂| + |H₂ − H₃|)_b + |H₃¹ − H₃⁰|` gives the theorem. ∎
 
-**Why stage 0 needs its own step.** The pad points `S_l^all` depend, through the coins, on the digest that
-stage 0 names. `R_{l,b}` cannot decide during stage 0 whether a point belongs to the challenge digest, so it
-cannot simulate a measurement there. Step `G₁` handles stage 0 statistically, before any reduction is needed.
-The real-or-random key `k*` is what lets `R_{l,b}` implement the semi-classical oracle at `x_l`. With only
-OW-CPA a reduction cannot do that, and one is left with measuring a random query, which is the source of
-[PZ]'s `q√OW`. [PZ] Theorem 4.1 bounds sender opening for the analogous scheme `wPKE` by
+**Why the challenge needs two tools.** The pad point depends on the digest that the adversary names at the
+challenge. [AHU]'s theorem wants its set fixed independently of the adversary's run, and the first version of
+this note met that by puncturing one point *per digest*, for all digests. A reduction that holds only a
+ciphertext cannot decide membership in such a set without evaluating encapsulations in superposition, which
+costs it two quantum queries to ML-KEM's hash per adversary query and, once the hash point `g_l` is itself in
+the set, is not possible at all (`g_l` does not name its digest). Here the two jobs are separated. That the
+first stage knows nothing about the challenge points is a statement about *one moment* and high-entropy
+positions, which is what adaptive reprogramming measures, at `√(q₀·2^-256)` per point. That the second stage
+does not find them is a one-way-to-hiding statement about points that are fixed and known to the reduction
+when that stage begins.
+
+**Comparison.** What lets `B_{l,b}` apply the semi-classical oracle at `g_l` is that it holds both candidate
+messages. With only OW-CPA a reduction cannot do that, and one is left with measuring a random query, which is
+the source of [PZ]'s `q√OW`: [PZ] Theorem 4.1 bounds sender opening for the analogous scheme `wPKE` by
 `2(n_Op+1)²·q·√(2µ·Adv^OW) + …`. Theorem 1 has no factor in the number of openings and has `√(q·IND)` in place
 of `q·√OW`.
 
 ### 2.4 The hashed mask and body, and the seed hash: the parts that are ours
 
 The three steps the brief singles out are all inside the proof above.
-- *Hashed mask:* type `l` of `G₂`, with the window closing at the opening.
-- *Body:* the body key is the `bk` part of `ρ(h)`, fresh in `G₂`. `Adv^body` is a standard-model one-time AEAD
-  advantage, and the AEAD is not modelled as an oracle.
-- *Seed hash:* type `σ_a` of `G₁`, with a tree hop and then a statistical bound that uses that `z_a` reaches no
-  computation before the release.
+- *Hashed mask:* type `l` of `H₃`, with the window closing at the opening.
+- *Body:* the body key is the `bk` part of the bundle, fresh from `H₂` on. `Adv^body` is a standard-model
+  one-time AEAD advantage, and the AEAD is not modelled as an oracle.
+- *Seed hash:* `H₁`, with a tree hop and then a statistical bound that uses that `z_a` reaches no computation
+  before the release.
 
 The condition "nobody decapsulates under a key before its seed is released" is used exactly there, as in the
 classical theorem. With a decapsulation oracle, `z_a` would enter the implicit-rejection value `J(z_a ‖ c)`, and
 the argument would fail. The paper's rule that such keys carry no seed hash is still required.
 
 *Optional change.* The seed hash is `Keccak-256(σ)` with no index, so a measured point can match any of `A'`
-seeds. That is the `A'·2^-256` in `κ`, a multi-target term. Hashing `(i, T, σ)` in place of `σ` would make it
-`2^-256`. The gain is small: at `A' = L' = 2,000` the statistical total goes from `2^-54.5` to `2^-55.2`,
-because `κ'` keeps its `L'·2^-256` (one CPA hop per leaf). Cost: 41 more bytes of hash input, with the leaf and
-the evidence checks changed accordingly. Not recommended for the bound alone.
+seeds. That is the `A'·2^-256` in `P_σ`, a multi-target term. Hashing `(i, T, σ)` in place of `σ` would make it
+`2^-256`. The gain is small, because `P₂` keeps its `L'·2^-256` (one hop per leaf). Not recommended for the
+bound alone.
 
 ### 2.5 What Theorem 1 gives at concrete sizes
 
-For `d = d₁ = 2^64` and `δ = 2^-249.3`, the four statistical square roots together are `2^-56.6` for `L' = A' = 7`,
-`2^-56.1` for 128 and `2^-54.5` for 2,000. Classically the corresponding terms are below `2^-180`. With every
-`C_{l,b} + T_{l,b} ≤ ε`, the computational part is `Σ_b 2√((2^64+1)·L'ε) = 4√((2^64+1)·L'ε)`: `2^-28.6` for seven
-leaves at `ε = 2^-128`, `2^-44.6` at `ε = 2^-160`, and `2^-40.5` for 2,000 leaves at `ε = 2^-160`. The classical
-counterpart is `2L'ε`. The square root is the standard loss of O2H arguments ([AHU] §3, §4.2). We know no proof
-without it for derandomized encryption with opening.
+For `q = d = d₁ = 2^64`: the statistical square roots together (both bits; seeds, reprogramming, second stage)
+are `2^-58.5` for `L' = A' = 7`, `2^-56.5` for 128 and `2^-54.5` for 2,000; the reprogramming term alone is
+below `2^-84`. Classically the corresponding terms are below `2^-180`. With every `C_{l,b} + T_{l,b} ≤ ε`, the
+computational part is `Σ_b 2√((2^64+1)·L'ε) = 4√((2^64+1)·L'ε)`: `2^-28.6` for seven leaves at `ε = 2^-128`,
+`2^-44.6` at `ε = 2^-160`, and `2^-40.5` for 2,000 leaves at `ε = 2^-160`. The classical counterpart is `2L'ε`.
+Here `ε` is an advantage against K-PKE and the tree, with no oracle, so these figures are meaningful as they
+stand. The square root is the standard loss of O2H arguments ([AHU] §3, §4.2). We know no proof without it for
+derandomized encryption with opening.
 
 ### 2.6 Extensions
 
@@ -354,8 +428,8 @@ without it for derandomized encryption with opening.
   read as a random oracle, add `2√(d·q/2^256)` per expansion by the same corollary; read as a PRG, nothing
   changes.
 - *S9 (summed release, `lro_secure`):* the pad of a member in an order is `RO(ss, order digest)`, and a member is
-  corrupted before the batch. Lemma W applies, with puncture sets indexed by all order digests as in 2.3 and
-  windows that close at the corruption of the member. Two points differ from 2.3. Honest members decapsulate
+  corrupted before the batch. Lemma W applies, with reprogramming at the moment an order is fixed and windows
+  that close at the corruption of the member, as in 2.3. Two points differ from 2.3. Honest members decapsulate
   adversarial orders and evaluate the oracle classically, at points the challenger computes. And the classical
   reduction is single-key with one batched list of decapsulation queries, a special case of adaptive IND-CCA.
   Neither is an obstacle we know of, but the proof is **not written** here. Status: open.
@@ -471,26 +545,54 @@ Status: proved by Lemma W; the windows above are its whole input.
 
 ### 4.2 What they inherit: ML-KEM's IND-CCA in the QROM
 
-FIPS 203 is `FO^⊥̸_m`: `(K, r) = G(m ‖ H(ek))` (SHA3-512, split output) and implicit rejection
-`J(z ‖ c)` (SHAKE256). By [BHHHP]:
-- Theorem 1: OW-CPA of `T(K-PKE, G)` is `≤ (d+2)·Adv^{IND-CPA}_{K-PKE} + 8(q+1)/2^256`.
-- Theorem 2: `U^⊥̸` has `Adv^{IND-CCA} ≤ 2√(Adv^OW-CPA) + Adv^FFC + 2·Adv^PRF + ε`, for an `ε`-injective dPKE.
-- Theorem 5: `U^⊥̸_m` is equivalent to `U^⊥̸`.
-- Lemma 6: `Adv^FFC ≤ ((4d+1)δ + √(3ε))·(q + q_dec) + ε`.
-- Corollary 1: `Adv^PRF ≤ 2√(dq/2^256)` for `J` read as `H(z, ·)`.
+FIPS 203 derives `(K, r) = G(m ‖ H(ek))` (SHA3-512, split output), encrypts `m` with coins `r`, outputs `K` as
+the shared secret, and rejects implicitly with `J(z ‖ c)` (SHAKE256). This is the transform `FO^⊥̸_m` of
+[BHHHP], the composition of `T` (derandomize with `G`) and `U^⊥̸_m`, up to two points of modelling that
+Barbosa and Hülsing spell out for the same construction ([BH], introduction): an oracle with a split output is
+two independent oracles on the same input, and the constant `H(ek)` in the input can be ignored when there is
+one key. The theorems, as stated in the source:
 
-Together:
+- **Theorem 1.** For an OW-CPA adversary against `T(P, G)` with `q` queries to `G` at depth `d`:
+  `Adv^{OW-CPA}_{T(P,G)} ≤ (d+2)·(Adv^{IND-CPA}_P + 8(q+1)/|M|)`. The factor `d + 2` multiplies both terms.
+- **Theorem 2.** For an `ε`-injective deterministic `P'` and an adversary with at most `q_dec` decapsulation
+  queries: `Adv^{IND-CCA}_{U^⊥̸(P',F)} ≤ 2√(Adv^{OW-CPA}_{P'}) + Adv^{FFC}_{P'} + 2·Adv^{PRF}_F + ε`.
+- **Theorem 5.** `U^⊥̸_m` is IND-CCA secure if and only if `U^⊥̸` is, with the same advantage.
+- **Lemma 6.** If `P` is `δ`-correct and `T(P, G)` is `ε`-injective:
+  `Adv^{FFC}_{T(P,G)} ≤ ((4d+1)δ + √(3ε))·(q + q_dec) + ε`.
+- **Corollary 1.** `Adv^{PRF} ≤ 2√(dq/2^256)` for `J` read as `H(z, ·)` with a 256-bit `z`.
 
-  `Adv^{cca}_{ML-KEM} ≤ 2√((d+2)·Adv^{IND-CPA}_{K-PKE} + 8(q+1)·2^-256) + ((4d+1)δ + √(3ε))(q+q_dec) + 4√(dq·2^-256) + 2ε`.
+Together, with `P` = K-PKE and `|M| = 2^256`:
 
-With FIPS 203's `δ = 2^-164.8`, the failure term is `≈ 2^-33.8` at `q = q_dec = 2^64`, and the PRF term is
-`2^-62`. This is the bound that [BHHHP] gives for ML-KEM. The papers may write: "in the QROM, Results 4 to 6 (consensus-release) and 2 and 4
-(threshold-mlkem) hold with `Adv^cca` the QROM IND-CCA advantage of ML-KEM, which [BHHHP] bounds as above". Two remarks on the keys.
-(i) threshold-mlkem's keys have `ŝ, ê` exactly `CBD₂`, `z` within `2^-148` of uniform, and `Â` expanded from
-`ρ`. The bounds above hold for any key generation, and the IND-CPA of K-PKE for this one is MLWE with `Â`
-treated as uniform: the same assumption as for the standard's key generation, without its PRF. (ii) The
-abstract KEM of the theorems is not linked to the standard (the papers' own limitation). The inheritance is a
-statement about ML-KEM, not about the Isabelle model.
+  `Adv^{cca}_{ML-KEM} ≤ 2√((d+2)·(Adv^{IND-CPA}_{K-PKE} + 8(q+1)·2^-256)) + ((4d+1)δ + √(3ε))(q+q_dec) + 4√(dq·2^-256) + 2ε`.
+
+At `q = d = q_dec = 2^64`, with FIPS 203's `δ = 2^-164.8` for ML-KEM-768 and leaving `ε` aside: the first root
+is `2√(2^64·Adv^{IND-CPA}_{K-PKE})` plus a message-search part `2√((d+2)·8(q+1)·2^-256) = 2^-61.5`; the failure
+term is `2^-33.8`; the rejection term is `2^-62`. If `Adv^{IND-CPA}_{K-PKE} = 2^-160` the first part is `2^-47`.
+The failure term dominates everything statistical.
+
+Three remarks on what this bound is.
+
+1. *Injectivity is assumed.* [BHHHP] prove nothing about `ε` for lattice schemes; their Appendix D "outlines why
+   we expect" derandomized encryption to be injective. So the line above is a bound for ML-KEM under the
+   hypothesis that derandomized K-PKE is `ε`-injective with small `ε`, and `√(3ε)·(q + q_dec)` needs
+   `ε` far below `2^-130` to be invisible at `2^64`. An analysis that avoids injectivity for explicit rejection
+   is [HHM] (Corollary 8, with [BHHHP] Theorem 3 to pass to implicit rejection); it trades the term for an
+   FFP-CPA advantage in an extended oracle model, which we have not evaluated for K-PKE.
+2. *The message-search part is not tight, and it does not contradict the optimality of Grover's search.* A
+   search for `m` with `q` queries succeeds with probability about `q²/2^256`, which is `2^-128` at `2^64`; the
+   bound's `2^-61.5` is its square root, the usual loss. The first version of this note wrote Theorem 1 as
+   `(d+2)·Adv + 8(q+1)/2^256`. As a bound on one-wayness that *is* below what Grover's search achieves
+   (`2^-189` against `2^-128`), so it was false, and it made the message-search part `2^-93.5` instead of
+   `2^-61.5`.
+3. *The keys.* (i) threshold-mlkem's keys have `ŝ, ê` exactly `CBD₂`, `z` within `2^-148` of uniform, and `Â`
+   expanded from `ρ`. The bounds above hold for any key generation, and the IND-CPA of K-PKE for this one is
+   MLWE with `Â` treated as uniform: the same assumption as for the standard's key generation, without its PRF.
+   (ii) The abstract KEM of the theorems is not linked to the standard (the papers' own limitation). The
+   inheritance is a statement about ML-KEM, not about the Isabelle model.
+
+The papers may write: "in the QROM, Results 4 to 6 (consensus-release) and 2 and 4 (threshold-mlkem) hold with
+`Adv^cca` the QROM IND-CCA advantage of ML-KEM, for which [BHHHP] give the bound above under an injectivity
+hypothesis".
 
 ### 4.3 The hashes outside the main theorems
 
@@ -507,7 +609,11 @@ statement about ML-KEM, not about the Isabelle model.
   `4(d+2)(d+1)·ε + 2√((d+1)·4d·n·2^-256)`. At `ε = 3329^-13 = 2^-152.1` and `d = 2^64` that is `2^-22.1`, against
   `2^-151.1` classically. To recover `≈ ε` per attempt one needs the corrupt openings fixed at commit time:
   online extraction with [DFMS] Theorem 4.3, whose relation `f(x, h) = h` has `Γ = 1`, so that 2.c gives
-  `8√2·2^-128` per swap. The error term for the whole run has not been derived here: **open**.
+  `8√2·2^-128` per swap. The error term for the whole run has not been derived here: **open**. This matters
+  more since the repair of the checks: with a corruption after the coin the per-attempt error is the late
+  term, about `2^-125` at `n = 100` (docs/reeval/keygen-proofs.md), and `4(d+2)(d+1)·2^-125` exceeds 1 at
+  `2^64` queries (it is `2^-23` at `2^50`). Against quantum queries the coin therefore needs the extraction
+  argument, or a challenge field larger than the classical analysis asks for.
 - *The seed `ρ = H(beacon, slot)`.* `Â = XOF(ρ)` is treated as uniform, which is the standard's assumption. With
   an unpredictable beacon the point is fresh. Nothing to add.
 - *Packed (viii):* the simulator programs hash commitments at points with `3329^22 ≈ 2^257.4` of entropy. Lemma W
@@ -619,13 +725,13 @@ The Isabelle development has no quantum semantics, and CryptHOL's adversaries ar
    oracle, not about the adversary, and they are exactly the content of the T-argument (2.3). So is
    `pad_sharing_hides_secret` for 3.5.
 2. **Mechanizable with O2H as an assumption.** A locale over an abstract type of "quantum adversaries" and an
-   abstract measure of event probabilities, with [AHU] Theorem 1 and Theorem 2 and [Z12a] Theorem 6.1 as locale
+   abstract measure of event probabilities, with [AHU] Theorem 1 and Theorem 2, [GHHM] Theorem 1 and [Z12a] Theorem 6.1 as locale
    assumptions, specialized to the windowed form. One would then check in Isabelle: (i) Lemma W's reduction to
    [AHU] Theorem 1. The routing algorithm `B` is classical control around one oracle call, but the swap with
    `|φ₀⟩` is a quantum operation, so it would itself enter as an assumption: "a routed oracle is one query".
-   (ii) The decomposition of `P_find` by first-find types. (iii) The bookkeeping of Theorem 1: the sets `S_K`,
-   `S_l^all`, `S_σ`, their independence from the stage-0 view, the windows, and the arithmetic that combines the
-   bounds. (iv) That each reduction `R_{l,b}` and each tree distinguisher is a classical wrapper that needs only
+   (ii) The decomposition of `P_find` by first-find types. (iii) The bookkeeping of Theorem 1: the points `(K, h)`,
+   `g_l`, `x_l` and the set `S_σ`, the entropy of each position at the challenge, the windows, and the arithmetic that combines the
+   bounds. (iv) That each reduction `B_{l,b}` and each tree distinguisher is a classical wrapper that needs only
    what it is given. The probabilistic content, that a semi-classical measurement changes outputs by
    `√(d·P_find)`, would stay an assumption. This is worth having for (iii): the classical-to-quantum bookkeeping is
    where a proof like Theorem 1 can go wrong. It is a substantial development and has not been started.
@@ -643,16 +749,16 @@ Status: **proved here** (in this file), **cited** (follows from the named theore
 
 | step | classical bound | QROM bound | status | the paper may state |
 |---|---|---|---|---|
-| (K,h)-oracle: coefficients, coins, body key | `2q_D/2^256` plus the hybrid terms with distinguisher `D_cap` | inside `2√((d+1)P)` of Theorem 1 (type K, `4d·2^-256`) | proved here | Theorem 1 |
-| hashed mask (pad) under late corruption | `Σ_l (C + T + q_P/2^256)` per bit | `2√((d₁+1)(Σ_l (C_{l,b} + T_{l,b}) + 4d₁κ'))` per bit | proved here (Lemma W; reduction with real-or-random key) | Theorem 1, with "square-root loss, no factor in openings" |
+| (K,h)-oracle: coefficients, coins, body key | `2q_D/2^256` plus the hybrid terms with distinguisher `D_cap` | `√(q₀·2^-256) + q₀·2^-257` (Lemma R), then inside `2√((d₁+1)P₂)`: `4q₁·2^-256` | proved here | Theorem 1 |
+| hashed mask (pad) under late corruption | `Σ_l (C + T + q_P/2^256)` per bit | `2L'(√(q₀·2^-256) + q₀·2^-257) + 2√((d₁+1)(Σ_l (C_{l,b} + T_{l,b}) + 4q₁(1+L')2^-256))` per bit, `C` against K-PKE | proved here (Lemmas R and W; reduction to K-PKE with both candidate messages) | Theorem 1, with "square-root loss, no factor in openings" |
 | hashed mask, static (`Adv^mask`) | `Σ Adv^mask` (abstract) | subsumed by the line above | proved here | Theorem 1 without openings |
 | body | `Adv^body` | `Adv^body` | unchanged | as is |
-| published seed hash | `2a'(a+q_H)/2^256` (static), `2(a+q_H)/2^256` per atom (late) | inside `2√((d+1)P₁)`: `4d·A'·2^-256 + Σ T^σ` | proved here | Theorem 1 |
-| stage 0 before the challenge | (inside `2q_D/2^256`, `q_P δ`) | `2√((d+1)(4dκ + Σ T^σ))` per bit | proved here | Theorem 1 |
+| published seed hash | `2a'(a+q_H)/2^256` (static), `2(a+q_H)/2^256` per atom (late) | `2√((d+1)(4q·A'·2^-256 + Σ T^σ))` per bit | proved here | Theorem 1 |
+| the first stage, before the challenge | (inside `2q_D/2^256`, `q_P δ`) | `ε_rep = (1+2L')(√(q₀·2^-256) + q₀·2^-257)` per bit | proved here (Lemma R, from [GHHM] Theorem 1) | Theorem 1 |
 | punctured tree | PRG terms | the same, as hops inside `P_find` (under the root) | unchanged as an assumption | tree terms enter under the square root |
 | several ciphertexts, policy family, tickets, chosen ticket, ticket under late corruption | `k`, `N`, `M` sums of the single bound | the same sums of Theorem 1's bound | proved here (2.6) | sums of Theorem 1 |
 | ticket seed-leaf hash | `2m(m+c+mM+q_H)/2^256` | as the seed hash, with `A'` the number of honest keys of all tickets | proved here | as above |
-| recipient mode, mixers, cascade | IND-CCA + PRF + AEAD + failure | ML-KEM QROM IND-CCA (§4.2) + `2√(dq/2^256)` + AEAD + failure | cited ([BHHHP] Cor. 1; §4.2) | QROM with ML-KEM's QROM bound |
+| recipient mode, mixers, cascade | IND-CCA + PRF + AEAD + failure | ML-KEM QROM IND-CCA (§4.2) + `2√(dq/2^256)` + AEAD + failure | cited ([BHHHP] Cor. 1; §4.2), under §4.2's injectivity hypothesis | QROM with ML-KEM's QROM bound |
 | summed release, pad as RO, corruption before the batch | `2E(q₁+q₂+q₃+q_b+N)δ + …` | expected by Lemma W; not written | open | classical only |
 | agreement, evidence | collision and inversion advantages | unchanged (standard model); as QROM instances `O(q³/2^256)`, `O(q²/2^256)` | unchanged; [Z18] for instances | as is |
 
@@ -676,8 +782,8 @@ Status: **proved here** (in this file), **cited** (follows from the named theore
 | release game to single-key IND-CCA (consensus-release Result 4) | `M·Adv^cca`, exact | the same, exact; the reduction forwards ML-KEM's hashes | unchanged | holds for quantum adversaries, with `Adv^cca` ML-KEM's QROM advantage |
 | decision rule and vote rule end to end | `M(Adv^cca_KG + δ + 2ζ)` | the same | unchanged | as above |
 | session simulation, adaptive (threshold-mlkem Result 2) | `M·Adv^cca` | the same (equality of games) | unchanged | as above |
-| ML-KEM itself | (inherited) | `2√((d+2)Adv^{cpa}_{K-PKE} + 8(q+1)2^-256) + ((4d+1)δ+√(3ε))(q+q_dec) + 4√(dq2^-256) + 2ε` | cited ([BHHHP] Thms 1, 2, 5, L. 6, Cor. 1) | "inherits [BHHHP]'s QROM bound for `FO^⊥̸_m`" |
-| commit–reveal coin (outside the theorem; `κ` is that paper's abort budget) | `2M(κ+1)ε` | `2M(κ+1)·[4(d+2)(d+1)ε + 2√((d+1)4dn2^-256)]` (`2^-22.1` per attempt) | proved here, without binding | the weaker QROM term; `ε` per attempt needs extraction: open |
+| ML-KEM itself | (inherited) | `2√((d+2)(Adv^{cpa}_{K-PKE} + 8(q+1)2^-256)) + ((4d+1)δ+√(3ε))(q+q_dec) + 4√(dq2^-256) + 2ε`; `2^-33.8` from failures at `2^64` | cited ([BHHHP] Thms 1, 2, 5, L. 6, Cor. 1); `ε` (injectivity of derandomized K-PKE) is a hypothesis | "inherits [BHHHP]'s QROM bound for `FO^⊥̸_m`, under an injectivity hypothesis" |
+| commit–reveal coin (outside the theorem; `κ` is that paper's abort budget) | `2M(κ+1)ε` | `2M(κ+1)·[4(q+2)(q+1)ε + 2√((d+1)4qn2^-256)]`: `2^-22.1` per attempt at `ε = 3329^-13`; vacuous at `2^64` with the late-corruption term as `ε` | proved here, without binding | the weaker QROM term; `ε` per attempt needs extraction: open |
 | packed (viii) programmed commitments | `Q/3329^22` | `2√((d+1)4dN_c3329^-22)` | proved here (Lemma W) | QROM bound |
 | packed weights from SHAKE256 | not proved | not proved | open (as classically) | — |
 
@@ -711,3 +817,50 @@ Status: **proved here** (in this file), **cited** (follows from the named theore
    round-by-round soundness ([CMS] Def. 8.3), and explicit constants.
 6. tske grinding with an unpredictable `b₂`: the paper must model `b₂`. The argument here gives
    `Nε + 2√((d+1)·4d·Adv^find)`.
+7. ML-KEM in the QROM: a bound on the probability that derandomized K-PKE is not injective ([BHHHP]'s `ε`), or
+   an evaluation of [HHM]'s failure terms for K-PKE. Until then the inherited bound of §4.2 is conditional.
+
+## 8. What changed from the first version, and why
+
+The first version (22 December 2026) was written in one sitting and not reviewed. A cold audit named two
+errors (its findings QROM-C and QROM-A). Both were real. Checking every cited bound at its source, and redoing
+the proof of Theorem 1, found two more things.
+
+1. **§4.2, a dropped factor.** [BHHHP] Theorem 1 reads `(d+2)·(Adv + 8(q+1)/|M|)`. The first version applied
+   `d + 2` to the first term only. The corrected message-search part is `2^-61.5` at `2^64`, not `2^-93.5`. The
+   audit's diagnosis is right. Its sentence that the old figure "violates Grover's lower bound `q·2^-128`" is
+   right about the one-wayness statement and loose about the final line: Grover's success probability is
+   `q²·2^-256`, and no bound on the IND-CCA advantage was below that. The summary line of section 0 had also
+   lost the message-search term altogether and halved the failure term.
+2. **§4.2, an unstated hypothesis.** The bound assumes derandomized K-PKE is `ε`-injective. No proof of that
+   exists for ML-KEM. The first version wrote `ε` into the formula and then called the result "the bound that
+   [BHHHP] gives for ML-KEM".
+3. **Theorem 1, the puncture set of the second stage.** The first version punctured one pad point per digest,
+   for all digests, in both stages, and its reduction decided membership by evaluating encapsulations in
+   superposition: two quantum queries to ML-KEM's hash per adversary query, not counted. The audit proposed to
+   puncture only the challenge digest's point in the second stage. That is the right idea, and it needs a
+   different tool for the first stage, because the first-stage set cannot depend on a digest the adversary has
+   not yet named. The proof is now: adaptive reprogramming at the challenge ([GHHM] Theorem 1, through Lemma R)
+   for the first stage, at `√(q₀·2^-256)` per point, and one-way-to-hiding from the challenge on, with a set of
+   classically known points. The term `δ` for the most likely shared secret is gone.
+4. **Theorem 1, the assumption (not in the audit).** The first version reduced to "IND-CPA of ML-KEM with a
+   real-or-random key" and evaluated the bound at `ε = 2^-160` per leaf. In the QROM that property of ML-KEM is
+   itself only provable with a square-root loss and a term of order `q·2^-128`, so the figures were not
+   attainable from the lattice assumption, and nesting the two roots is vacuous at `2^64`. The theorem now
+   reduces to the IND-CPA security of K-PKE directly, by adding the point of ML-KEM's hash to the punctured
+   set. The form of the bound is unchanged and its figures now mean what they say.
+5. **Query counts.** [AHU] Theorem 2 is about one round of parallel queries. The first version wrote `4d·p` for
+   a per-point probability `p` with `d` the depth; the correct general form is `4q·p`. Sections 2 and 4 are
+   corrected; sections 3 and 5 are marked as written for sequential queries, where the two agree.
+6. **The coin (§4.3).** Added: with the late-corruption term as the per-attempt error, the bound without
+   extraction is vacuous at `2^64` queries.
+
+**What was checked this time, and how far.** Statements read at the source and compared with every use:
+[AHU] Lemma 1, Theorems 1 and 2, Corollary 1, Lemma 2; [BHHHP] Corollary 1, Theorems 1, 2, 3, 5, Lemma 6, and
+the proofs of Theorem 1 and Lemma 6 as far as the factors; [GHHM] Theorem 1 and Proposition 2; [DFMS] Theorem
+6.1; [HHM] Corollary 8; [PZ] Theorem 4.1; [Z12a] Theorem 3.2 and Corollary 4.3; [Z12b] Corollary 7.5; the
+introduction of [BH]. Re-derived: Lemma W, Lemmas B and R, Theorem 1, Proposition 3, §4.2, the coin's two
+steps. **Not re-derived:** the windows and numbers of §3.3 to §3.5, all of section 5 beyond the quoted
+statements, [CMS] Theorem 8.6 (quoted from the first version), [KYY] and [DFM]. Those sections are as the
+first version left them, apart from the reading of `4d` noted above, and should be treated as unreviewed
+derivations from correctly quoted theorems. Nothing in this file is machine-checked.
