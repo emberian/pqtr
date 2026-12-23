@@ -1,0 +1,58 @@
+# pqtr-sparse single-core measurements
+# Host: AMD Ryzen AI 9 HX PRO 370, one isolated Zen 5 core pinned at 4.0 GHz, 23 December 2026
+# Build: `cargo build --locked --release -p pqtr-sparse --example sparse_bench` (rustc 1.99.1, x86-64, no target-cpu flag)
+=== 1. 128-bit Cohort Parameterization (f = floor((n-1)/3), sec = 128) ===
+       n       f |  m_min  m_max    E[M]  E[M_h]  log2_cp  log2_hg | cl_min cl_E[M] |  v_E[M]   v_tD  v_yld
+     100      33 |     34    100    97.9    65.6  -128.00     -inf |     34    97.9 |    99.9     33   66.9
+    2000     666 |     78    598   357.9   238.7  -128.00  -128.32 |    551  1180.8 |  1323.5    587  736.5
+    4096    1365 |     80    638   375.4   250.3  -128.00  -129.11 |    811  1710.6 |  1920.4    880 1040.4
+   16384    5461 |     81    667   387.4   258.2  -128.00  -128.96 |   1204  2511.5 |  2819.9   1321 1498.9
+   32768   10922 |     81    671   389.0   259.3  -128.00  -128.68 |   1308  2723.5 |  3060.1   1439 1621.1
+   65536   21845 |     81    673   389.8   259.9  -128.00  -128.53 |   1367  2843.8 |  3193.0   1504 1689.0
+  100000   33333 |     81    674   390.1   260.0  -128.00  -128.48 |   1389  2888.5 |  3242.0   1528 1714.0
+         exact thresholds at n = 100,000 (p_sort = threshold / 2^128): rank-closed 1327279367951085179797203635622903808 (cap 674), censored-leader 9828943196090614893815783507638616064 (floor 1389)
+
+=== 2. NttShamirDomain Multi-Point Evaluation & Fast Lagrange Timing ===
+       n       f cosets | 1-poly(ms)   12*256(ms)  Horner(ms)*    speedup |  Lag(f+1)ms
+    4096    1365      1 |     0.0087         26.8        27.66    3165.6x |        2.24
+   16384    5461      1 |     0.0402        123.6       475.17   11810.8x |        7.46
+   32768   10922      1 |     0.1099        337.6      2062.31   18766.3x |       14.72
+   65536   21845      1 |     0.2894        889.1      9343.05   32282.1x |       33.96
+  100000   33333      2 |     0.6225       1912.4     20816.16   33437.8x |       73.48
+
+=== 3. BluesteinFp2Domain (GF(3329^2)) Multi-Point Evaluation Timing ===
+       n   deg=f |   1-poly(ms)    setup(ms)
+    4096    1365 |        0.441         2.29
+   16384    5461 |        2.318         9.91
+   32768   10922 |        4.976        20.32
+  100000   33333 |       20.575        68.50
+
+=== 4. SparseLatticePool Wire-Byte Scaling (sec = 128) ===
+       n |      env(B)      hdr(B) sparse(MiB) | dense_sn(MiB) dense_c1(MiB) |  vs_sign
+     100 |       10784        1516        1.15 |         1.21         23.5 |     1.0x
+    2000 |       10784        1644        4.25 |        23.97        470.5 |     5.6x
+    4096 |       10784        1676        4.47 |        49.09        963.6 |    11.0x
+   16384 |       10784        1740        4.63 |       196.34       3854.3 |    42.4x
+   32768 |       10784        1772        4.66 |       392.67       7708.7 |    84.2x
+   65536 |       10784        1804        4.68 |       785.34      15417.3 |   167.7x
+  100000 |       10784        1836        4.70 |      1198.33      23525.0 |   255.0x
+
+=== 5. SparsePackedKemCost Wire-Byte Scaling (batch = 7,680 keys, sec = 128) ===
+       n  ell bits |  ligero(B) sparse(B/k) silent(B/k) dense(B/k) |  savings
+     100   16   12 |    2599227      2771.8      3315.3     2795.4 |     1.0x
+    2000  256   12 |     412497       605.7       994.7     1213.6 |     2.0x
+    4096  384   24 |     705114       921.6      2044.5     2377.9 |     2.6x
+   16384  384   24 |     720519      1220.4      3151.8     8556.5 |     7.0x
+   32768  384   24 |     721845      1316.1      3462.1    16886.5 |    12.8x
+   65536  384   24 |     723327      1383.1      3644.2    33692.6 |    24.4x
+  100000  384   24 |     722274      1424.7      3724.3    51644.3 |    36.2x
+
+=== 6. Measured anonymous key + pool ceremony and signing (sec = 40) ===
+     n    f | m_min   key  pool |    key(ms)   pool(ms)   sign(ms) | verify(ms)  partial(B) |   sig(B)
+    64   21 |    18    57    53 |      359.8      422.9      0.114 |      0.169       36020 |     9256
+   256   85 |    24   104    90 |     2427.6     2685.3      0.115 |      0.172       36148 |     9256
+
+=== 7. Measured sparse packed dealing session (batch = 8 data polys, sec = 40) ===
+     n    f  ell  deg |   cut  t_D  yield |  total(ms) | env(B/seat) chk(B/seat)
+    64   21    8   28 |    60   21     39 |      417.9 |      15540      15528
+   256   85   32  116 |   196   85    111 |     2642.5 |      63308      16051

@@ -1,0 +1,52 @@
+lattice-estimator at commit 6876cd0
+== shape, read from crates/pqtr-sign/src/lattice.rs
+d = 256, q = 268,369,921, (k, l) = (6, 6), commitment (k0, m_r) = (4, 16): the stacked matrix has 10 rows and 16 columns
+m_r =  8: linear forms of the share left by a commitment = 2; rank of the Module-LWE instance that hides it = 0
+m_r = 10: linear forms of the share left by a commitment = 0; rank of the Module-LWE instance that hides it = 0
+m_r = 16: linear forms of the share left by a commitment = 0; rank of the Module-LWE instance that hides it = 6
+m_r = k0 + 2 l = 16: True
+== hiding: Module-LWE of rank 6 in normal form, secret and error of width sqrt(m_h) / 2
+m_h =  1 (a sparse cohort with one uncorrupted dealer), width 0.5000
+    verification key, 6 rows: primal uSVP beta = 484, dual hybrid beta = 462; the lower: beta = 462, Core-SVP 134.9 classical / 122.4 quantum
+    share commitment, 10 rows: primal uSVP beta = 484, dual hybrid beta = 462; the lower: beta = 462, Core-SVP 134.9 classical / 122.4 quantum
+m_h =  2 (n = 4), width 0.7071
+    verification key, 6 rows: primal uSVP beta = 507, dual hybrid beta = 493; the lower: beta = 493, Core-SVP 144.0 classical / 130.6 quantum
+    share commitment, 10 rows: primal uSVP beta = 507, dual hybrid beta = 493; the lower: beta = 493, Core-SVP 144.0 classical / 130.6 quantum
+m_h = 34 (n = 100), width 2.9155
+    verification key, 6 rows: primal uSVP beta = 614, dual hybrid beta = 608; the lower: beta = 608, Core-SVP 177.5 classical / 161.1 quantum
+    share commitment, 10 rows: primal uSVP beta = 613, dual hybrid beta = 608; the lower: beta = 608, Core-SVP 177.5 classical / 161.1 quantum
+== binding: a kernel vector of B_0 of Euclidean norm at most twice the bound on r_z
+infinity norm of a difference of two accepted r_z: at most 2 (2^23 - 1) = 16,777,214 < q / 2: True
+    3 dealers (n = 4), q = 2^28.00
+    B_0 4 x  8: norm 2^23.00: beta = 583, Core-SVP 170.2 classical / 154.5 quantum
+    B_0 4 x 16: norm 2^23.50: beta = 513, Core-SVP 149.8 classical / 135.9 quantum   <- the crate
+    B_0 5 x 17: norm 2^23.54: beta = 694, Core-SVP 202.6 classical / 183.9 quantum
+    B_0 6 x 18: norm 2^23.58: beta = 883, Core-SVP 257.8 classical / 234.0 quantum
+   11 dealers (n = 16), q = 2^28.00
+    B_0 4 x  8: norm 2^23.94: beta = 507, Core-SVP 148.0 classical / 134.4 quantum
+    B_0 4 x 16: norm 2^24.44: beta = 459, Core-SVP 134.0 classical / 121.6 quantum   <- the crate
+    B_0 5 x 17: norm 2^24.48: beta = 624, Core-SVP 182.2 classical / 165.4 quantum
+    B_0 6 x 18: norm 2^24.52: beta = 796, Core-SVP 232.4 classical / 210.9 quantum
+   67 dealers (n = 100), q = 2^28.00
+    B_0 4 x  8: norm 2^25.24: beta = 426, Core-SVP 124.4 classical / 112.9 quantum
+    B_0 4 x 16: norm 2^25.74: beta = 396, Core-SVP 115.6 classical / 104.9 quantum   <- the crate
+    B_0 5 x 17: norm 2^25.78: beta = 541, Core-SVP 158.0 classical / 143.4 quantum
+    B_0 6 x 18: norm 2^25.83: beta = 692, Core-SVP 202.1 classical / 183.4 quantum
+  674 dealers (largest sparse cut at n = 100,000), q = 2^28.00
+    B_0 4 x  8: norm 2^26.91: beta = 349, Core-SVP 101.9 classical / 92.5 quantum
+    B_0 4 x 16: norm 2^27.41: beta = 330, Core-SVP 96.4 classical / 87.5 quantum   <- the crate
+    B_0 5 x 17: norm 2^27.45: beta = 453, Core-SVP 132.3 classical / 120.0 quantum
+    B_0 6 x 18: norm 2^27.49: beta = 583, Core-SVP 170.2 classical / 154.5 quantum
+ 1333 dealers (n = 2,000), q = 2^28.00
+    B_0 4 x  8: norm 2^27.40: beta = 330, Core-SVP 96.4 classical / 87.5 quantum
+    B_0 4 x 16: norm 2^27.90: beta = 312, Core-SVP 91.1 classical / 82.7 quantum   <- the crate
+    B_0 5 x 17: norm 2^27.94: beta = 431, Core-SVP 125.9 classical / 114.2 quantum
+    B_0 6 x 18: norm 2^27.98: beta = 555, Core-SVP 162.1 classical / 147.1 quantum
+== for comparison, the forgery relation [A | I | -b] at twice the signature's norm bound
+    3 dealers (n = 4): norm 2^23.29: beta = 928, Core-SVP 271.0 classical / 245.9 quantum
+   11 dealers (n = 16): norm 2^24.23: beta = 827, Core-SVP 241.5 classical / 219.2 quantum
+   67 dealers (n = 100): norm 2^25.53: beta = 714, Core-SVP 208.5 classical / 189.2 quantum
+  674 dealers (largest sparse cut at n = 100,000): norm 2^27.20: beta = 600, Core-SVP 175.2 classical / 159.0 quantum
+ 1333 dealers (n = 2,000): norm 2^27.69: beta = 571, Core-SVP 166.7 classical / 151.3 quantum
+== sizes
+dense partial signature: 42 + 5,376 + 12,288 = 17,706 bytes (11,562 at m_r = 8)

@@ -1,5 +1,5 @@
 == constants read from the sources
-d = 256, (k, l) = (6, 6), BDLOP (k0, m_r) = (4, 8), q = 268,369,921 at 28 bits; one ring element = 896 bytes
+d = 256, (k, l) = (6, 6), BDLOP (k0, m_r) = (4, 16), q = 268,369,921 at 28 bits; one ring element = 896 bytes
 q - 1 = 4095 x 2^16: True; 3 divides 4095: True; seats on three cosets: 196,608
 ticket signature (WOTS+C, w = 16, 24-byte chains): 1,184 bytes
 envelope from one dealer to one seat: (6 + 6) x 896 + 32 = 10,784 bytes
@@ -14,14 +14,14 @@ n = 100,000: 2^128 C(33333, 81) <= C(100000, 81): True; at most one honest among
 Horner multiplications for one polynomial at n = 100,000: n f = 3.33e+09
 == expected cohort, and bytes per validator and pool
      n      f  floor   cap   E[M]  E[M_hon]  header  sparse MiB  dense MiB  ratio  partial B
-  2,000    666     78   598  357.9     238.7   1,644        4.25      23.97    5.6     30,196
-  4,096  1,365     80   638  375.4     250.3   1,676        4.47      49.09   11.0     30,260
- 16,384  5,461     81   667  387.4     258.2   1,740        4.63     196.34   42.4     30,388
- 65,536 21,845     81   673  389.8     259.9   1,804        4.68     785.34  167.7     30,516
-100,000 33,333     81   674  390.1     260.0   1,836        4.70    1198.33  255.0     30,580
-n = 100,000: one directory of n seat commitments = 896 MB; f + 1 = 33,334 partial signatures = 1.02 GB
+  2,000    666     78   598  357.9     238.7   1,644        4.25      23.97    5.6     36,340
+  4,096  1,365     80   638  375.4     250.3   1,676        4.47      49.09   11.0     36,404
+ 16,384  5,461     81   667  387.4     258.2   1,740        4.63     196.34   42.4     36,532
+ 65,536 21,845     81   673  389.8     259.9   1,804        4.68     785.34  167.7     36,660
+100,000 33,333     81   674  390.1     260.0   1,836        4.70    1198.33  255.0     36,724
+n = 100,000: one directory of n seat commitments = 896 MB; f + 1 = 33,334 partial signatures = 1.22 GB
 n = 100,000, no dissemination: expected cohort 2,888.5 = 7.4 x; 34.8 MiB
-one dealing: (6 + 6) x 256 = 3,072 polynomials; at 0.579 ms each: 1.78 s; 1,738.8 ms in the second run = 0.566 ms each, 2.2% below
+one dealing: (6 + 6) x 256 = 3,072 polynomials; the saved benchmark run has 0.6225 ms for one and 1,912.4 ms for all, 3,072 times as much; Horner's rule 20.8 s for one
 == the share commitments
-rows of (B_0; B_1) = k0 + l = 10, columns m_r = 8: linear forms of a share left by a commitment = 2
-dense partial signature at m_r = 8: 11,562 bytes; at m_r = k0 + 2l = 16: 17,706 bytes
+rows of (B_0; B_1) = k0 + l = 10, columns m_r = k0 + 2 l = 16: linear forms of a share left by a commitment = 0 (2 at m_r = 8); unknowns beyond the equations = 6
+dense partial signature: 42 + 5,376 + 12,288 = 17,706 bytes; one seat commitment = 8,960 bytes

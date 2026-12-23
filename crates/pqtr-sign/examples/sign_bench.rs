@@ -11,9 +11,9 @@ use pqtr_core::{
 use pqtr_sched::{Master, Winternitz};
 use pqtr_sign::{
     lattice::{
-        B_INF, D, EPOCH_SIGNATURE_CAPACITY, K, KAPPA, L, PartialSignature, Q, Seat, SeatSigner,
-        ShamirDomain, TAU_SQ, ThresholdSignature, VerifyKey, combine, deal_committee_key,
-        deal_pool, derive_challenge, verify,
+        B_INF, D, EPOCH_SIGNATURE_CAPACITY, K, K0, KAPPA, L, MR, PartialSignature, Q, Seat,
+        SeatSigner, ShamirDomain, TAU_SQ, ThresholdSignature, VerifyKey, combine,
+        deal_committee_key, deal_pool, derive_challenge, verify,
     },
     quorum_ots::{EpochRoot, EpochSeatSigner, HashOutcomeShare, HashQuorumSignature},
 };
@@ -45,7 +45,7 @@ fn median_us(mut samples: Vec<f64>) -> f64 {
 fn main() {
     println!("# pqtr-sign single-core measurements");
     println!(
-        "# Regime A parameters: d = {D}, (k, l) = ({K}, {L}), q = {Q}, kappa = {KAPPA}, tau_sq = {TAU_SQ}, B_inf = {B_INF}"
+        "# Regime A parameters: d = {D}, (k, l) = ({K}, {L}), share commitment (k0, m_r) = ({K0}, {MR}), q = {Q}, kappa = {KAPPA}, tau_sq = {TAU_SQ}, B_inf = {B_INF}"
     );
     println!(
         "# Regime A fixed wire sizes: vk = {} B, partial_sig = {} B, threshold_sig = {} B, epoch_capacity = {} sigs",

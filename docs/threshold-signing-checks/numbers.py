@@ -5,7 +5,8 @@
 The survivor tails of a dealer cohort (exact rationals), the expected cohort at the win threshold (binomial tail,
 double precision, bisected), and the byte counts of one sparse and one dense pool ceremony. The byte formulas are
 those of SparsePoolByteModel::analyze in crates/pqtr-sparse/src/pool.rs; the constants they use are read from the
-sources and printed. Timings are not recomputed here: they are in the benchmark of crates/pqtr-sparse.
+sources and printed. Timings are not recomputed here: they are read from the saved run of the benchmark,
+crates/pqtr-sparse/research/bench.out.
 """
 import re
 from fractions import Fraction
@@ -17,6 +18,7 @@ SIGN = (REPO / "crates/pqtr-sign/src/lattice.rs").read_text()
 SORT = (REPO / "crates/pqtr-sparse/src/sortition.rs").read_text()
 POOL = (REPO / "crates/pqtr-sparse/src/pool.rs").read_text()
 OTS = (REPO / "crates/pqtr-sched/src/ots.rs").read_text()
+BENCH = (REPO / "crates/pqtr-sparse/research/bench.out").read_text()
 SEC = 128
 
 
@@ -25,7 +27,9 @@ def const(name, text):
     return int(m[1].replace("_", ""))
 
 
-D, K, L, K0, MR, Q, Q_BITS = (const(x, SIGN) for x in ("D", "K", "L", "K0", "MR", "Q", "Q_BITS"))
+D, K, L, K0, Q, Q_BITS = (const(x, SIGN) for x in ("D", "K", "L", "K0", "Q", "Q_BITS"))
+assert "pub const MR: usize = K0 + 2 * L;" in SIGN
+MR = K0 + 2 * L
 N_OTS = const("N", OTS)
 assert "pub const TICKET_OTS: Winternitz = Winternitz::W16;" in SORT
 assert "pub const DEAL_DIM: usize = L + K;" in POOL
@@ -136,18 +140,20 @@ def main():
     p, header, sparse, dense, partial = rows[n]
     print(f"n = {n:,}: one directory of n seat commitments = {n * (K0 + L) * POLY / 1e6:.0f} MB; "
           f"f + 1 = {f + 1:,} partial signatures = {(f + 1) * partial / 1e9:.2f} GB")
-    censored = 2888.5                            # expected cohort without dissemination, from the crate's benchmark
+    row = re.search(r"^ *100000 +33333 \|.*\| +1389 +([\d.]+) \|", BENCH, re.M)
+    censored = float(row[1])                     # expected cohort without dissemination, from the crate's benchmark
     print(f"n = {n:,}, no dissemination: expected cohort {censored:,} = {censored / (n * p):.1f} x; "
           f"{(censored * (envelope + header) + K * POLY + 32) / 2**20:.1f} MiB")
-    print(f"one dealing: ({L} + {K}) x {D} = {(L + K) * D:,} polynomials; at 0.579 ms each: {(L + K) * D * 0.579 / 1e3:.2f} s; "
-          f"1,738.8 ms in the second run = {1738.8 / ((L + K) * D):.3f} ms each, {100 * (1 - 1738.8 / ((L + K) * D) / 0.579):.1f}% below")
+    row = re.search(r"^ *100000 +33333 +2 \| +([\d.]+) +([\d.]+) +([\d.]+) ", BENCH, re.M)
+    one, dealing, horner = (float(x) for x in row.groups())
+    print(f"one dealing: ({L} + {K}) x {D} = {(L + K) * D:,} polynomials; the saved benchmark run has {one} ms for one "
+          f"and {dealing:,} ms for all, {dealing / one:,.0f} times as much; Horner's rule {horner / 1e3:.1f} s for one")
     print("== the share commitments")
     dense_partial = 2 + 4 + 4 + 32 + L * POLY + MR * D * 3
-    print(f"rows of (B_0; B_1) = k0 + l = {K0 + L}, columns m_r = {MR}: linear forms of a share left by a commitment = "
-          f"{max(0, K0 + L - MR)}")
-    print(f"dense partial signature at m_r = {MR}: {dense_partial:,} bytes; at m_r = k0 + 2l = {K0 + 2 * L}: "
-          f"{dense_partial + (K0 + 2 * L - MR) * D * 3:,} bytes")
-
+    print(f"rows of (B_0; B_1) = k0 + l = {K0 + L}, columns m_r = k0 + 2 l = {MR}: linear forms of a share left by a "
+          f"commitment = {max(0, K0 + L - MR)} ({K0 + L - 8} at m_r = 8); unknowns beyond the equations = {MR - K0 - L}")
+    print(f"dense partial signature: 42 + {L * POLY:,} + {MR * D * 3:,} = {dense_partial:,} bytes; "
+          f"one seat commitment = {(K0 + L) * POLY:,} bytes")
 
 if __name__ == "__main__":
     main()

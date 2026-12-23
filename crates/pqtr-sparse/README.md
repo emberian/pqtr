@@ -76,3 +76,6 @@ cargo check -p pqtr-sparse --all-targets
 cargo test -p pqtr-sparse
 cargo run --release -p pqtr-sparse --example sparse_bench
 ```
+
+`research/bench.out` is a saved run of the benchmark on one isolated core; `HANDOFF-SPARSE.md`,
+section 5.4, reads it.

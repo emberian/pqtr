@@ -26,10 +26,30 @@ pub const D: usize = 256;
 pub const K: usize = 6;
 /// Module-LWE secret rank `l` (`s` and `z` have `l` ring elements).
 pub const L: usize = 6;
-/// BDLOP binding rows `k_0` for per-seat partial-signature commitments.
+/// Rows `k_0` of `B_0` in a seat's share commitment: the rank of the Module-SIS instance that
+/// binds the seat to its share.
 pub const K0: usize = 4;
-/// BDLOP short randomness rank `m_r` for per-seat partial-signature commitments.
-pub const MR: usize = 8;
+/// Columns `m_r` of a seat's share commitment `(t_0, t_1) = (B_0 r, B_1 r + x)`, with `B_0` and
+/// `B_1` uniform and `r` short: `K0 + L` ring equations in the `MR` unknowns of `r`.
+///
+/// Hiding. With `MR < K0 + L` the stacked matrix `[B_0; B_1]` has a left kernel of rank
+/// `K0 + L - MR`, and a kernel vector `(v_0, v_1)` gives `<v_1, x> = <v_0, t_0> + <v_1, t_1>`
+/// from the commitment alone: a linear form of every seat's share and, interpolated over
+/// `f + 1` seats, of the key. At `MR = K0 + L` no form is left, but `r` is then determined by
+/// `x`: the commitment is `K0 + L` Module-LWE rows with the share as their secret, and given
+/// `f` other shares the share is the key. With `MR = K0 + L + h`, `[B_0; B_1] r` is itself a
+/// Module-LWE sample of rank `h` in normal form (`h` coordinates of `r` are its secret, the
+/// other `K0 + L` its error), and a commitment is pseudorandom whatever `x` is. `h = L` is the
+/// rank the key `b = A s + e` rests on, with `K0 + L` rows where the key has `K`, and with the
+/// same ratio of pool to key width in `r_z = r_p + c r_s` as in `z = p + c s`.
+///
+/// Binding. Two openings of one commitment differ by a kernel vector of `B_0` of Euclidean norm
+/// at most twice [`bdlop_norm_bound_sq`]: Module-SIS of rank `K0` in `MR` columns. The bound
+/// grows as the square root of `MR` and of the number of dealers. Binding carries the blame of
+/// a wrong share, not unforgeability: [`verify`] reads no commitment.
+///
+/// Block sizes for both are in `docs/threshold-signing-checks/commitment.out`.
+pub const MR: usize = K0 + 2 * L;
 
 /// `q = 268,369,921 = 8190 * 2^15 + 1`: prime `< 2^28` supporting both complete
 /// degree-256 negacyclic NTT (`512 | q - 1`) and multiplicative Shamir FFT
@@ -483,7 +503,7 @@ pub const fn signature_norm_bound_sq(qualified_dealers: usize) -> u64 {
 }
 
 /// Squared Euclidean norm cap for per-seat BDLOP opening `r_{z,i}`
-/// (`MR * D = 2,048` coordinates) summed across `qualified_dealers` dealers.
+/// (`MR * D = 4,096` coordinates) summed across `qualified_dealers` dealers.
 pub const fn bdlop_norm_bound_sq(qualified_dealers: usize) -> u64 {
     4 * (MR * D) as u64 * (qualified_dealers as u64) * (VAR_P_DEAL + KAPPA as u64)
 }

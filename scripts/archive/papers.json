@@ -1832,12 +1832,15 @@
   "files": {
    "pqtr:crates/pqtr-sign/research/bench.out": "single-core release-build sizes and timings across committee sizes",
    "pqtr:docs/threshold-signing-checks/numbers.py": "recomputes the cohort tails and the bytes per validator of sparse dealing from constants read from the sources",
-   "pqtr:docs/threshold-signing-checks/numbers.out": "its saved output"
+   "pqtr:docs/threshold-signing-checks/numbers.out": "its saved output",
+   "pqtr:docs/threshold-signing-checks/commitment.py": "runs the lattice estimator on the Module-LWE and Module-SIS instances behind the key, a forgery, and the hiding and binding of a share commitment, with the commitment's shape read from the sources; it needs SageMath and a checkout of malb/lattice-estimator",
+   "pqtr:docs/threshold-signing-checks/commitment.out": "its saved output",
+   "pqtr:crates/pqtr-sparse/research/bench.out": "single-core release-build cohort sizes, times and byte counts of sparse dealing"
   },
   "reproduce": [
    {
     "id": "tests",
-    "shows": "six-round Tendermint precommit forgery vs decision rule, forked-board nonce-reuse recovery vs pre-sign Lock quorum, BDLOP share blame, and Rule P durable-puncture quorum accountability and closed-epoch erasure",
+    "shows": "six-round Tendermint precommit forgery vs decision rule, forked-board nonce-reuse recovery vs pre-sign Lock quorum, BDLOP share blame, the rank of the share commitment's matrix, and Rule P durable-puncture quorum accountability and closed-epoch erasure",
     "cwd": "code",
     "cmd": "cargo test --release -p pqtr-sign",
     "by_name": "a Rust build; runs the full unit and adversarial test suite of pqtr-sign"
@@ -1862,7 +1865,8 @@
     "shows": "cohort sizes, evaluation and interpolation times, and bytes per validator of sparse dealing from n = 100 to n = 100,000",
     "cwd": "code",
     "cmd": "cargo run --release -p pqtr-sparse --example sparse_bench",
-    "by_name": "a Rust build; prints times of the machine it runs on"
+    "saved": "crates/pqtr-sparse/research/bench.out",
+    "mixed": true
    },
    {
     "id": "numbers",

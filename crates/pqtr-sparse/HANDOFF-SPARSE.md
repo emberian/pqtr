@@ -253,8 +253,11 @@ theorem quantifies over the set and counts the bad ones. The moment-generating c
 
 ### 5.4 Numbers
 
-`cargo run --release -p pqtr-sparse --example sparse_bench`, on the same Mac as §2 (other jobs
-were running; the per-polynomial timings reproduce §2 within 4%).
+`cargo run --release -p pqtr-sparse --example sparse_bench`. The run saved in
+`research/bench.out` is the source of every figure below: one isolated Zen 5 core (AMD Ryzen AI 9
+HX PRO 370) pinned at 4.0 GHz, with the share commitment of `pqtr-sign` at
+`(k0, m_r) = (4, 16)`. It replaces the times of §2.2, which were taken on a Mac with other jobs
+running, and the partial-signature sizes measured at `m_r = 8` (29,876 / 30,004 B).
 
 Cohort (`sec = 128`): floor / cap / expected cohort under the voting rule, and the fallback.
 
@@ -268,9 +271,9 @@ Pool bytes per validator (`sec = 128`) and dealer time (12 polynomials of 256 co
 
 | `n` | Envelope (B) | Ticket + root (B) | Sparse pool (MiB/val) | vs dense `pqtr-sign` | Dealer (ms) | Sparse KEM (B/key) | vs dense KEM |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 4,096 | 10,784 | 1,676 | 4.47 | 11.0x | 27.7 | 921.6 | 2.6x |
-| 16,384 | 10,784 | 1,740 | 4.63 | 42.4x | 133.5 | 1,220.4 | 7.0x |
-| 100,000 | 10,784 | 1,836 | 4.70 | 255.0x | 1,738.8 | 1,424.7 | 36.2x |
+| 4,096 | 10,784 | 1,676 | 4.47 | 11.0x | 26.8 | 921.6 | 2.6x |
+| 16,384 | 10,784 | 1,740 | 4.63 | 42.4x | 123.6 | 1,220.4 | 7.0x |
+| 100,000 | 10,784 | 1,836 | 4.70 | 255.0x | 1,912.4 | 1,424.7 | 36.2x |
 
 (Before: 15,264 B envelope, 2,828 B ticket + root, 6.74 MiB and 177.9x at `n = 100,000`.)
 
@@ -278,10 +281,16 @@ Measured runs (`sec = 40`, one process simulating all seats):
 
 | Run | `n` | Cut | Total (ms) | Per-seat bytes | Notes |
 |---|---:|---:|---:|---:|---|
-| Key ceremony | 64 / 256 | 57 / 104 | 238 / 1,753 | | |
-| Pool ceremony | 64 / 256 | 53 / 90 | 257 / 1,798 | | |
-| Partial signature | 64 / 256 | | sign 0.10 / 0.12, verify 0.15 / 0.16 | 29,876 / 30,004 | combined signature 9,256 B |
-| Packed session, `ell = 8 / 32`, 8 data polys | 64 / 256 | 60 / 196 | 312 / 2,073 | envelopes 15,540 / 63,308; check 15,528 / 16,051 | yield 39 / 111 sharings per data poly |
+| Key ceremony | 64 / 256 | 57 / 104 | 360 / 2,428 | | |
+| Pool ceremony | 64 / 256 | 53 / 90 | 423 / 2,685 | | |
+| Partial signature | 64 / 256 | | sign 0.114 / 0.115, verify 0.169 / 0.172 | 36,020 / 36,148 | combined signature 9,256 B |
+| Packed session, `ell = 8 / 32`, 8 data polys | 64 / 256 | 60 / 196 | 418 / 2,643 | envelopes 15,540 / 63,308; check 15,528 / 16,051 | yield 39 / 111 sharings per data poly |
+
+Transform and interpolation times of the same run, for one polynomial at all seats and for the
+Lagrange coefficients at zero of `f + 1` seats (ms): 0.0087 and 2.24 at `n = 4,096`, 0.0402 and
+7.46 at 16,384, 0.2894 and 33.96 at 65,536, 0.6225 and 73.48 at 100,000, where Horner's rule,
+measured on 32 seats and extrapolated, takes 20,816 ms (33,438x). `BluesteinFp2Domain`, one
+polynomial: 0.441, 2.318, 4.976 and 20.575 ms at `n = 4,096`, 16,384, 32,768 and 100,000.
 
 ### 5.5 Open obligations
 

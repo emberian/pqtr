@@ -1,22 +1,23 @@
 # pqtr-sign single-core measurements
-# Host: AMD Zen 5 (single-core release build, `--locked --release`)
-# Regime A parameters: d = 256, (k, l) = (6, 6), q = 268369921, kappa = 32, tau_sq = 256, B_inf = 8388607
-# Regime A fixed wire sizes: vk = 5416 B, partial_sig = 11562 B, threshold_sig = 9256 B, epoch_capacity = 2796202 sigs
+# Host: AMD Ryzen AI 9 HX PRO 370, one isolated Zen 5 core pinned at 4.0 GHz, 23 December 2026
+# Build: `cargo build --locked --release -p pqtr-sign --example sign_bench` (rustc 1.99.1, x86-64, no target-cpu flag)
+# Regime A parameters: d = 256, (k, l) = (6, 6), share commitment (k0, m_r) = (4, 16), q = 268369921, kappa = 32, tau_sq = 256, B_inf = 8388607
+# Regime A fixed wire sizes: vk = 5416 B, partial_sig = 17706 B, threshold_sig = 9256 B, epoch_capacity = 2796202 sigs
 
 ## Regime A: Module-LWE 1-Post-Decision-Message Threshold Signatures
 n      f      k=f+1    sig_bytes  keygen_ms    pool_ms      sign_1_us    combine_us   verify_us   
-4      1      2        9256       0.94         0.60         142.6        255.2        267.7       
-16     5      6        9256       3.23         5.26         95.8         874.9        273.1       
-100    33     34       9256       73.79        180.96       89.0         4677.0       265.9       
-2000   666    667      9256       -            -            -            2230.7       265.6       
+4      1      2        9256       1.22         0.75         127.8        250.7        229.9       
+16     5      6        9256       3.73         8.90         108.9        746.7        232.1       
+100    33     34       9256       102.22       326.45       111.0        4360.5       240.2       
+2000   666    667      9256       -            -            -            2253.3       233.1       
 
 ## Regime B: Setup-Free Durable-Puncture Hash Quorum Signatures (epoch_root = 56 B/seat, slots = 16)
 n      quorum   W        roster_vk_B  quorum_sig_B   setup_seat_ms sign_1_us    verify_q_ms 
-4      3        W256     224          2606           66.08        2436.5       5.216       
-16     11       W256     896          9478           66.29        2602.8       19.421      
-100    67       W256     5600         57582          67.47        2559.0       118.267     
-2000   1333     W256     112000       1145076        same         same         2351.215    
-4      3        W16      224          4334           14.43        725.2        0.638       
-16     11       W16      896          15814          14.42        706.9        2.302       
-100    67       W16      5600         96174          14.48        696.0        14.130      
-2000   1333     W16      112000       1912884        same         same         278.256     
+4      3        W256     224          2606           68.64        2492.3       5.409       
+16     11       W256     896          9478           68.88        2661.6       19.620      
+100    67       W256     5600         57582          67.88        2609.3       119.211     
+2000   1333     W256     112000       1145076        same         same         2376.029    
+4      3        W16      224          4334           14.52        710.7        0.658       
+16     11       W16      896          15814          14.94        718.5        2.365       
+100    67       W16      5600         96174          14.55        711.5        14.634      
+2000   1333     W16      112000       1912884        same         same         291.331     

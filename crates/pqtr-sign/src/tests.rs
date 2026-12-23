@@ -4,10 +4,10 @@ use crate::bft_coupling::{
     voucher_payload_for_block,
 };
 use crate::lattice::{
-    BlameReason, CommitteePublic, LockCertificate, PartialSignature, PoolPublic, Seat,
-    SeatKeyShare, SeatSigner, ThresholdSignature, VerifyKey, combine, deal_committee_key,
-    deal_pool, forge_with_recovered_secret, lock_message_digest, recover_secret_from_pool_fork,
-    verify,
+    BlameReason, CommitteePublic, D, K0, L, LockCertificate, MR, PartialSignature, PoolPublic,
+    PublicMatrices, Seat, SeatKeyShare, SeatSigner, ThresholdSignature, VerifyKey, ZQ, combine,
+    deal_committee_key, deal_pool, forge_with_recovered_secret, lock_message_digest,
+    recover_secret_from_pool_fork, verify,
 };
 use crate::quorum_ots::{
     DoubleSignEvidence, EpochRoot, EpochSeatSigner, HashOutcomeShare, HashQuorumSignature,
@@ -42,6 +42,55 @@ fn setup_committee(n: usize, pool_count: u32) -> SetupFixture {
         .map(|p| deal_pool(&committee, p, &seed(b"pool", (n as u64) * 100 + p as u64)))
         .collect();
     (committee, keys, pools)
+}
+
+/// Rank over `Z_q` of the stacked commitment matrix `[B_0; B_1]` at one NTT slot.
+fn commitment_matrix_rank(matrices: &PublicMatrices, slot: usize) -> usize {
+    let mut rows: Vec<Vec<u32>> = matrices
+        .b0_hat
+        .iter()
+        .chain(&matrices.b1_hat)
+        .map(|row| row.iter().map(|p| p[slot]).collect())
+        .collect();
+    let mut rank = 0;
+    for col in 0..MR {
+        let Some(pivot) = (rank..rows.len()).find(|&r| rows[r][col] != 0) else {
+            continue;
+        };
+        rows.swap(rank, pivot);
+        let pivot_row = rows[rank].clone();
+        let inv = ZQ.inv_public(pivot_row[col]);
+        for (r, row) in rows.iter_mut().enumerate() {
+            if r != rank && row[col] != 0 {
+                let factor = ZQ.mul(row[col], inv);
+                for (x, &y) in row.iter_mut().zip(&pivot_row) {
+                    *x = ZQ.sub(*x, ZQ.mul(factor, y));
+                }
+            }
+        }
+        rank += 1;
+        if rank == rows.len() {
+            break;
+        }
+    }
+    rank
+}
+
+/// A left kernel vector `(v_0, v_1)` of `[B_0; B_1]` turns a seat's public commitment into
+/// `<v_1, x>`, a linear form of its share. There is none when the rows are independent at every
+/// NTT slot, which needs `MR >= K0 + L`.
+#[test]
+fn a_seat_commitment_gives_no_linear_form_of_its_share() {
+    for n in [4u64, 100] {
+        let matrices = PublicMatrices::expand(&seed(b"rho_a", n));
+        for slot in 0..D {
+            assert_eq!(
+                commitment_matrix_rank(&matrices, slot),
+                K0 + L,
+                "NTT slot {slot}"
+            );
+        }
+    }
 }
 
 #[test]
