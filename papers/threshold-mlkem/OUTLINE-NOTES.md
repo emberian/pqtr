@@ -664,3 +664,20 @@ The mapping for the four dead theorem names is the section "mpc-proof4: dispute 
 - "An honest run passes the checks" as a theorem: it is the hypothesis `complete`.
 - Any per-draw figure of the form C(e, 14)·3329⁻¹⁴.
 - Rule (b) at privacy 2f as something the committee produces: the code shares at degree f.
+
+## mpc-proof5: changes to what the paper may state (22 December 2026)
+
+Lane `mpc-proof5`, report `CR/lanes/L4-crypthol-games/report-isa-mpc-5.md`. All theories below are in `CR/isabelle/mpc_active/`, session `MPC_Active`, built under a private session name with the tree's layout (uncommitted). MC = machine-checked. This section supersedes the rows of "mpc-proof4: what the papers may state" that it names.
+
+| Claim | Status now | Isabelle |
+|---|---|---|
+| The packed session is a session of several keys, so the adaptive theorem (aborts, adaptive corruptions, erasures, release game) covers the packed mode | MC, without checks (`ok = True`), dealing idealised as uniform sharings; the squaring step is the code's (refill, dead slots, closure `bit`) | `packed_chunk ⊆ ch: chunk_keygen` (`Packed_Chunk`), `code_squaring ⊆ cps: packed_session`, `code_chunk ⊆ cpc: packed_chunk`, `code_packed_real_is_ideal`, `code_packed_secure` (`Packed_Code_Session`) |
+| First check, member corrupted between the check coin and the check posts: (R·((2e + f + 1)·e + 1) + e)/3329¹³ per first check (R rows, e corruptions left, degree f; < 2⁻¹¹⁹ at n = 2000, R = 6192) | MC at the code's numbers, nothing left ideal: GF(3329)[X]/(X¹³ − 2) is built as a type and X¹³ − 2 is proved irreducible | `c1_error_caught_late_3329` (`Late_Check`); `check_gap`, `rows_gap`, `line_gap` (`Proximity_Gap`); `late_check_count`, locale `ext_basis` (`Proximity_Ext`); `fm_irreducible`, `gf13_basis` (`GF3329_Ext`) |
+| `core_active_secure` for a deviating set that grows inside an attempt (the staged game) | NOT. Only the per-check bound above is MC; the composed theorem is still for a set fixed before the attempt | |
+| `complete`, unpacked mode (an honest run passes `check_values`) | MC for a functional model of the honest program (`Party::deal` … `Party::check`, `check_values`); structured message bodies, the interpolation test taken as "on degree k" | `unpacked_complete`, `uplan ⊆ ud: dispute` (`Complete_Unpacked`) |
+| A failed check names somebody, unpacked mode | MC with no hypothesis on the programs (for that model) | `unpacked_failed_check_names_someone` |
+| `complete`, packed mode | NOT; and it can hold only outside the exposing fold challenge | |
+
+Wording that is now exact, replacing the E bullet "for that case we have a proof on paper …": "The soundness of the first check against members corrupted after its challenge is machine-checked, with the term (R·((2e + f + 1)·e + 1) + e)/3329¹³ per check; the composition of that bound into the active-security theorem is not yet machine-checked." Sentences of F that no longer apply: "An honest run passes the checks as a theorem" may now be said of the unpacked mode with the model's abstractions named (it is still the hypothesis `complete` for the packed mode); "The packed mode is proved" may be said of adaptive security without checks, with the dealing idealised, not of active security.
+
+The proof of the per-check bound is not that of Ben-Sasson et al. (ePrint 2020/654, Theorem 4.1), and its constant is worse; it does not rely on that paper.
