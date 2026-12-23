@@ -29,7 +29,6 @@ pub use master::Master;
 pub use mint::{Cascade, Class, KeyList, Mint, Mixer, PadMint, Purchase, Spend};
 pub use opening::KeyOpening;
 pub use ots::{OneTimeKey, OneTimeSignature, Winternitz};
-pub use vote::{Body, DoubleVote, Layout, MAX_VIEWS, Position, Vote, VoteKind, VoteRecord, Voter};
 pub use policy::{Formula, Roster, RosterName};
 pub use pqtr_core::Slot;
 pub use reservation::{
@@ -40,10 +39,11 @@ pub use rows::{RowEntry, RowFraud, RowOpening, RowRecord, TicketColumn, TicketRo
 pub use schedule::*;
 pub use tag::{Kind, Tag};
 pub use tickets::{
-    CoverNode, Disclosed, ExcludedTicket, IndexedEquivocation, MAX_TICKET_BITS, PublishedTicketKey, SealedOpening, Span,
-    TICKET_BITS, Ticket, TicketEquivocation, TicketFraud, TicketOpening, TicketRelease, cover,
-    sealed_seeds,
+    CoverNode, Disclosed, ExcludedTicket, IndexedEquivocation, MAX_TICKET_BITS, PublishedTicketKey,
+    SealedOpening, Span, TICKET_BITS, Ticket, TicketEquivocation, TicketFraud, TicketOpening,
+    TicketRelease, cover, sealed_seeds,
 };
+pub use vote::{Body, DoubleVote, Layout, MAX_VIEWS, Position, Vote, VoteKind, VoteRecord, Voter};
 use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,16 +131,15 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-/// Where a member keeps its secret state ([Master::export]). Every rule
-/// that erases a position before it gives out what the position held
-/// ([Master::release_indexed], [Voter::vote]) persists the erased state here
-/// first and gives nothing out unless this returns `Ok`. A node restored
-/// from what was last persisted therefore never holds a position it has
-/// already used. An implementation returns `Ok` only once the state is on
-/// stable storage, and must not keep older copies.
-pub trait Durable {
-    fn persist(&mut self, state: &[u8]) -> Result<(), Error>;
-}
+/// Where a member keeps its secret state ([Master::export]):
+/// `pqtr_core::durable`'s, the one facility for a record that is on storage
+/// before the message that depends on it leaves (`Record` is one record of a
+/// `FileStore` or `MemStore`). Every rule that erases a position before it
+/// gives out what the position held ([Master::release_indexed],
+/// [Voter::vote]) persists the erased state here first and gives nothing out
+/// unless this returns `Ok`. A node restored from what was last persisted
+/// therefore never holds a position it has already used.
+pub use pqtr_core::durable::Durable;
 
 fn random() -> Result<Zeroizing<[u8; 32]>, Error> {
     let mut key = Zeroizing::new([0; 32]);

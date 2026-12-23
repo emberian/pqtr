@@ -62,7 +62,7 @@ fn keys(
 struct Disk(Vec<Vec<u8>>);
 
 impl Durable for Disk {
-    fn persist(&mut self, state: &[u8]) -> Result<(), Error> {
+    fn persist(&mut self, state: &[u8]) -> std::io::Result<()> {
         self.0.push(state.to_vec());
         Ok(())
     }
@@ -72,8 +72,8 @@ impl Durable for Disk {
 struct Broken;
 
 impl Durable for Broken {
-    fn persist(&mut self, _: &[u8]) -> Result<(), Error> {
-        Err(Error::Random)
+    fn persist(&mut self, _: &[u8]) -> std::io::Result<()> {
+        Err(std::io::Error::other("the disk fails"))
     }
 }
 

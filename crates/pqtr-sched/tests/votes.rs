@@ -2,6 +2,7 @@
 //! tree: one use per position, erasure at each decided height and at the
 //! handover, evidence for two uses of one position, and restarts at every
 //! point between erasure and send.
+use pqtr_core::durable::{MemStore, Name, Record, Store, every_crash_point};
 use pqtr_core::{Hash, Slot, keccak};
 use pqtr_sched::*;
 use zeroize::Zeroizing;
@@ -32,17 +33,22 @@ fn at(height: u64, view: u32, kind: VoteKind) -> Position {
 struct Disk(Vec<Vec<u8>>);
 
 impl Durable for Disk {
-    fn persist(&mut self, state: &[u8]) -> Result<(), Error> {
+    fn persist(&mut self, state: &[u8]) -> std::io::Result<()> {
         self.0.push(state.to_vec());
         Ok(())
     }
 }
 
-struct Broken;
+/// The name of the one record a member keeps: its master.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct State;
 
-impl Durable for Broken {
-    fn persist(&mut self, _: &[u8]) -> Result<(), Error> {
-        Err(Error::Random)
+impl Name for State {
+    fn name(&self) -> String {
+        "master".into()
+    }
+    fn parse(name: &str) -> Option<Self> {
+        (name == "master").then_some(State)
     }
 }
 
@@ -317,50 +323,52 @@ fn a_restart_at_any_point_never_uses_a_position_twice() {
     let record = voter0.record();
     let tree = voter0.leaves().to_vec();
     let initial = fresh.export().to_vec();
-    // kill = (step, before the durable write?) ; the run stops there.
-    for step in 0..plan.len() {
-        for before_durable in [true, false] {
-            let mut disk = Disk(vec![initial.clone()]);
-            let mut m = Master::import(disk.0.last().unwrap()).unwrap();
-            let voter = Voter::from_parts(record, tree.clone()).unwrap();
-            let mut sent: Vec<Vote> = Vec::new();
-            for (i, (p, d)) in plan.iter().enumerate() {
-                let d = (!d.is_empty()).then(|| digest(d));
-                if i == step && before_durable {
-                    assert_eq!(
-                        voter.vote(&mut m, *p, d.as_ref(), &mut Broken).err(),
-                        Some(Error::NotDurable)
-                    );
+    // The member's master is one record of a store that dies after its k-th
+    // write (`pqtr_core::durable`): killed before its first durable write,
+    // and right after each, before the vote that write made room for leaves.
+    let tried = every_crash_point(|crash| {
+        let store = MemStore::<State>::new();
+        let mut w = store.clone();
+        w.put(State, &initial).unwrap();
+        if let Some(k) = crash {
+            store.crash_after_writes(k);
+        }
+        let voter = Voter::from_parts(record, tree.clone()).unwrap();
+        let read = |s: &MemStore<State>| Master::import(&s.get(State).unwrap().unwrap()).unwrap();
+        let mut m = read(&store);
+        let mut sent: Vec<Vote> = Vec::new();
+        for (p, d) in &plan {
+            let d = (!d.is_empty()).then(|| digest(d));
+            match voter.vote(&mut m, *p, d.as_ref(), &mut Record::new(&mut w, State)) {
+                Ok(v) if !store.crashed() => sent.push(v),
+                // Killed between the durable write and the send.
+                Ok(_) => break,
+                Err(e) => {
+                    assert_eq!(e, Error::NotDurable);
                     break;
-                }
-                let v = voter.vote(&mut m, *p, d.as_ref(), &mut disk).unwrap();
-                if i == step {
-                    // Killed between the durable write and the send.
-                    drop(v);
-                    break;
-                }
-                sent.push(v);
-            }
-            // Restart from the disk and try every position again, with
-            // other digests.
-            let mut m = Master::import(disk.0.last().unwrap()).unwrap();
-            for (p, d) in &plan {
-                let d = (!d.is_empty()).then(|| digest(&format!("{d} again")));
-                if let Ok(v) = voter.vote(&mut m, *p, d.as_ref(), &mut disk) {
-                    sent.push(v);
-                }
-            }
-            for (i, a) in sent.iter().enumerate() {
-                assert!(record.verify(a).is_ok());
-                for b in &sent[i + 1..] {
-                    assert_ne!(
-                        a.position, b.position,
-                        "step {step}, before durable {before_durable}"
-                    );
                 }
             }
         }
-    }
+        let writes = store.puts() - 1;
+        // Restart from the store and try every position again, with other
+        // digests.
+        store.revive();
+        let mut m = read(&store);
+        for (p, d) in &plan {
+            let d = (!d.is_empty()).then(|| digest(&format!("{d} again")));
+            if let Ok(v) = voter.vote(&mut m, *p, d.as_ref(), &mut Record::new(&mut w, State)) {
+                sent.push(v);
+            }
+        }
+        for (i, a) in sent.iter().enumerate() {
+            assert!(record.verify(a).is_ok());
+            for b in &sent[i + 1..] {
+                assert_ne!(a.position, b.position, "crash after {crash:?} writes");
+            }
+        }
+        writes
+    });
+    assert_eq!(tried, plan.len() as u64 + 1);
     // The hazard the rule exists for: a node restored from a copy older
     // than its last vote signs that position again, and is convicted.
     let mut m = Master::import(&initial).unwrap();

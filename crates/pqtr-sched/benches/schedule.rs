@@ -328,7 +328,7 @@ fn extensions(c: &mut Criterion) {
 struct Nowhere;
 
 impl Durable for Nowhere {
-    fn persist(&mut self, _: &[u8]) -> Result<(), pqtr_sched::Error> {
+    fn persist(&mut self, _: &[u8]) -> std::io::Result<()> {
         Ok(())
     }
 }

@@ -208,7 +208,7 @@ pub struct Disk {
 }
 
 impl Durable for Disk {
-    fn persist(&mut self, state: &[u8]) -> Result<(), Error> {
+    fn persist(&mut self, state: &[u8]) -> std::io::Result<()> {
         self.state = Some(zeroize::Zeroizing::new(state.to_vec()));
         self.writes += 1;
         Ok(())
@@ -502,7 +502,9 @@ impl Member {
             // seen ticket, nothing to open: the slot is erased all the same.
             if seen.included().is_empty() {
                 self.master.puncture_lane(self.tag(slot));
-                self.disk.persist(&self.master.export())?;
+                self.disk
+                    .persist(&self.master.export())
+                    .map_err(|_| Error::NotDurable)?;
                 return Ok(Action::Empty);
             }
             let tag = self.tag(slot);
