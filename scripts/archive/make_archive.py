@@ -467,7 +467,8 @@ class Archive:
         pools = {k: sorted(set(v)) for k, v in pools.items()}
 
         def known(x, dec, unit):
-            scales = {"kB": (1, 1e3), "MB": (1, 1e3, 1e6), "GB": (1, 1e6, 1e9), "MiB": (1, 2**20), "ms": (1,), "s": (1, 1e3)}.get(unit, (1,))
+            # an output may hold the number in a smaller unit than the paper prints: a time of 0.230 ms saved as 229.7 µs
+            scales = {"kB": (1, 1e3), "MB": (1, 1e3, 1e6), "GB": (1, 1e6, 1e9), "MiB": (1, 2**20), "ms": (1, 1e3, 1e6), "s": (1, 1e3, 1e6), "µs": (1, 1e-3, 1e3)}.get(unit, (1,))
             for pool, vals in pools.items():
                 for sc in scales:
                     tol = 0.5000001 * 10 ** -dec * sc
